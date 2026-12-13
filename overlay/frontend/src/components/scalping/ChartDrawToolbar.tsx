@@ -104,7 +104,7 @@ export function ChartDrawToolbar({
       className={
         compact
           ? 'pointer-events-auto absolute right-1.5 top-1 z-30 flex max-w-[calc(100vw-12px)] flex-nowrap items-center gap-0.5 overflow-x-auto whitespace-nowrap rounded-md border border-[#2D3137] bg-[#10141A]/82 px-1 py-0.5 shadow-xl backdrop-blur-md'
-          : 'pointer-events-auto absolute left-1/2 top-1.5 z-30 flex max-w-[calc(100vw-12px)] -translate-x-1/2 flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap rounded-lg border border-[#2D3137] bg-[#10141A]/90 px-2 py-1 shadow-2xl backdrop-blur-md md:flex-wrap md:overflow-visible'
+          : 'pointer-events-auto absolute left-1/2 top-1.5 z-30 flex w-max max-w-[calc(100vw-12px)] -translate-x-1/2 flex-nowrap items-center gap-1 overflow-x-auto whitespace-nowrap rounded-lg border border-[#2D3137] bg-[#10141A]/90 px-2 py-1 shadow-2xl backdrop-blur-md'
       }
     >
       {!compact && (
