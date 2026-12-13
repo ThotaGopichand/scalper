@@ -120,6 +120,18 @@ const VERTICAL_POINTS_TOOL: DrawingTool = {
 
 let cachedDrawTier: typeof import('openalgo-charts/draw') | null = null
 
+export function applyScalpDrawTool(
+  ctrl: Pick<DrawingController, 'activeTool' | 'setTool' | 'erasing' | 'setEraser'>,
+  tool: ScalpDrawTool
+): void {
+  if (tool === 'eraser') {
+    if (!ctrl.erasing()) ctrl.setEraser(true)
+    return
+  }
+  if (ctrl.erasing()) ctrl.setEraser(false)
+  if (ctrl.activeTool() !== tool) ctrl.setTool(tool)
+}
+
 export async function attachScalpDrawings(chart: Chart): Promise<DrawingController | null> {
   const tier = cachedDrawTier ?? (await import('openalgo-charts/draw'))
   cachedDrawTier = tier

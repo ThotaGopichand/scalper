@@ -42,6 +42,7 @@ import { type MutableRefObject, useEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { useMarketData } from '@/hooks/useMarketData'
 import {
+  applyScalpDrawTool,
   attachScalpDrawings,
   drawingStorageKey,
   loadStoredDrawings,
@@ -320,6 +321,7 @@ export function ScalpChart({
   activeDrawToolRef.current = activeDrawTool
   const onDrawToolChangeRef = useRef(onDrawToolChange)
   onDrawToolChangeRef.current = onDrawToolChange
+  const syncingDrawToolRef = useRef(false)
   const candleRef = useRef<SeriesApi | null>(null)
   const volRef = useRef<SeriesApi | null>(null)
   const priceLinesRef = useRef<IPrimitive[]>([])
@@ -1159,23 +1161,36 @@ export function ScalpChart({
             },
           }
         }
+        const syncToolToController = (tool: ScalpDrawTool) => {
+          syncingDrawToolRef.current = true
+          try {
+            applyScalpDrawTool(ctrl, tool)
+          } finally {
+            syncingDrawToolRef.current = false
+          }
+        }
         if (activeDrawToolRef.current) {
-          ctrl.setTool(activeDrawToolRef.current)
+          syncToolToController(activeDrawToolRef.current)
         }
         const persistDrawings = () => {
           saveStoredDrawings(storageKey, ctrl.toJSON())
+        }
+        const syncToolFromController = () => {
+          if (syncingDrawToolRef.current) return
+          const cur: ScalpDrawTool = ctrl.erasing()
+            ? 'eraser'
+            : ((ctrl.activeTool() as ScalpDrawTool) ?? null)
+          if (cur !== activeDrawToolRef.current) {
+            onDrawToolChangeRef.current?.(cur)
+          }
         }
         if (typeof chart.on === 'function') {
           cleanups.push(
             chart.on('draw:add', persistDrawings),
             chart.on('draw:remove', persistDrawings),
             chart.on('drawing:change', persistDrawings),
-            chart.on('draw:tool', () => {
-              const cur = (ctrl.activeTool() as ScalpDrawTool) ?? null
-              if (cur !== activeDrawToolRef.current) {
-                onDrawToolChangeRef.current?.(cur)
-              }
-            })
+            chart.on('draw:tool', syncToolFromController),
+            chart.on('draw:eraser', syncToolFromController)
           )
         }
       })
@@ -1192,8 +1207,14 @@ export function ScalpChart({
   }, [enableDrawings, enabled, symbol, exchange, interval, drawApiRef])
 
   useEffect(() => {
-    if (!enableDrawings) return
-    drawCtrlRef.current?.setTool(activeDrawTool ?? null)
+    const ctrl = drawCtrlRef.current
+    if (!enableDrawings || !ctrl) return
+    syncingDrawToolRef.current = true
+    try {
+      applyScalpDrawTool(ctrl, activeDrawTool ?? null)
+    } finally {
+      syncingDrawToolRef.current = false
+    }
   }, [enableDrawings, activeDrawTool])
 
   // Render horizontal Entry / SL / Target lines and per-position Index Spot Trigger lines.

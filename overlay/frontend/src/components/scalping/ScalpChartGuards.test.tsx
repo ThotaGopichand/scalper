@@ -132,6 +132,7 @@ vi.mock('@/hooks/useMarketData', () => ({
   useMarketData: () => ({ data: mockTickState.data }),
 }))
 
+import { applyScalpDrawTool } from '@/lib/scalpingDrawings'
 import { SCALP_THEMES } from '@/lib/scalpingThemes'
 import { isValidOhlc, parseTickEpochSec, ScalpChart } from './ScalpChart'
 
@@ -797,5 +798,36 @@ describe('ScalpChart guards and recovery', () => {
     )
     c.emit('click', { price: 25740 })
     expect(onPickEntryPrice).not.toHaveBeenCalled()
+  })
+
+  it('activates eraser via setEraser(true) instead of setTool("eraser") and clears cleanly', () => {
+    let erasing = false
+    let currentTool: string | null = 'rectangle'
+    const ctrl = {
+      activeTool: () => currentTool,
+      setTool: vi.fn((t: string | null) => {
+        currentTool = t
+      }),
+      erasing: () => erasing,
+      setEraser: vi.fn((on: boolean) => {
+        erasing = on
+        if (on) currentTool = null
+      }),
+    }
+
+    applyScalpDrawTool(ctrl, 'eraser')
+    expect(ctrl.setTool).not.toHaveBeenCalledWith('eraser')
+    expect(ctrl.setEraser).toHaveBeenCalledWith(true)
+    expect(ctrl.erasing()).toBe(true)
+
+    applyScalpDrawTool(ctrl, 'vertical-points')
+    expect(ctrl.setEraser).toHaveBeenLastCalledWith(false)
+    expect(ctrl.setTool).toHaveBeenLastCalledWith('vertical-points')
+
+    applyScalpDrawTool(ctrl, 'eraser')
+    applyScalpDrawTool(ctrl, null)
+    expect(ctrl.setEraser).toHaveBeenLastCalledWith(false)
+    expect(ctrl.erasing()).toBe(false)
+    expect(ctrl.activeTool()).toBe(null)
   })
 })
