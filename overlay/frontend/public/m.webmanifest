@@ -1,0 +1,26 @@
+{
+  "name": "OpenAlgo Mobile Scalper",
+  "short_name": "Scalper",
+  "description": "Mobile F&O options scalping terminal powered by OpenAlgo",
+  "start_url": "/m",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#10141A",
+  "theme_color": "#10141A",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

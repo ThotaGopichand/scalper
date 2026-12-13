@@ -1,0 +1,705 @@
+import {
+  Activity,
+  AlertCircle,
+  Ban,
+  CheckCircle2,
+  Clock,
+  TrendingDown,
+  TrendingUp,
+  X,
+} from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { priceDecimals } from '@/lib/scalpingPrice'
+import type { ScalpingPositionRow } from '@/types/scalping'
+
+export interface DrawerOrderRow {
+  orderid: string
+  symbol: string
+  action: string
+  quantity: number
+  pricetype: string
+  order_status: string
+  timestamp?: string
+  price?: number
+}
+
+export interface DrawerTradeRow {
+  orderid: string
+  symbol: string
+  action: string
+  quantity: number
+  average_price?: number
+  exchange?: string
+  timestamp?: string
+}
+
+interface PositionDrawerProps {
+  open: boolean
+  onClose: () => void
+  positionRows: ScalpingPositionRow[]
+  orders: DrawerOrderRow[]
+  trades: DrawerTradeRow[]
+  mtm: number
+  onCloseRow: (row: ScalpingPositionRow) => void
+  onEditSL: (row: ScalpingPositionRow) => void
+  onCancelAll: () => void
+  onCloseAll: () => void
+}
+
+type DrawerTab = 'positions' | 'orders' | 'trades'
+type OrdersFilter = 'all' | 'complete' | 'issues'
+type TradesView = 'summary' | 'fills'
+
+export interface ParsedOptionSymbol {
+  kind: 'CE' | 'PE' | 'OTHER'
+  display: string
+  subtitle: string
+}
+
+export function parseContractLabel(symbol: string): ParsedOptionSymbol {
+  const clean = (symbol || '').trim().toUpperCase()
+  const match = clean.match(/^([A-Z]+?)(\d{2}[A-Z]{3}\d{2})(\d+(?:\.\d+)?)(CE|PE)$/)
+  if (match) {
+    const [, root, expiry, strike, opt] = match
+    return {
+      kind: opt as 'CE' | 'PE',
+      display: `${strike} ${opt}`,
+      subtitle: `${root} ${expiry}`,
+    }
+  }
+  if (/\dCE$/.test(clean)) return { kind: 'CE', display: clean, subtitle: '' }
+  if (/\dPE$/.test(clean)) return { kind: 'PE', display: clean, subtitle: '' }
+  return { kind: 'OTHER', display: clean || symbol, subtitle: '' }
+}
+
+export function normalizeOrderCategory(
+  status?: string
+): 'complete' | 'cancelled' | 'rejected' | 'open' {
+  const s = (status || '').trim().toLowerCase()
+  if (s === 'complete' || s === 'filled' || s === 'executed' || s === 'traded') return 'complete'
+  if (s === 'cancelled' || s === 'canceled') return 'cancelled'
+  if (s === 'rejected') return 'rejected'
+  return 'open'
+}
+
+export function formatShortTime(ts?: string): string {
+  if (!ts) return ''
+  const m = ts.match(/(\d{2}:\d{2}:\d{2})/)
+  return m ? m[1] : ts.slice(0, 12)
+}
+
+function ContractTypeIcon({ kind }: { kind: ParsedOptionSymbol['kind'] }) {
+  if (kind === 'CE') {
+    return (
+      <span
+        title="Call Option (CE)"
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#003824]/80 text-[#4EDEA3]"
+      >
+        <TrendingUp className="h-3.5 w-3.5" />
+      </span>
+    )
+  }
+  if (kind === 'PE') {
+    return (
+      <span
+        title="Put Option (PE)"
+        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#410002]/80 text-[#FFB4AB]"
+      >
+        <TrendingDown className="h-3.5 w-3.5" />
+      </span>
+    )
+  }
+  return (
+    <span
+      title="Futures / Equity"
+      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#262A31] text-[#86948A]"
+    >
+      <Activity className="h-3.5 w-3.5" />
+    </span>
+  )
+}
+
+function OrderStatusPill({ status }: { status?: string }) {
+  const cat = normalizeOrderCategory(status)
+  const label = (status || 'OPEN').toUpperCase()
+  if (cat === 'complete') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-[#003824]/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#4EDEA3]">
+        <CheckCircle2 className="h-3 w-3 shrink-0" />
+        {label}
+      </span>
+    )
+  }
+  if (cat === 'cancelled') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-[#262A31] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#BBCABF]">
+        <Ban className="h-3 w-3 shrink-0 text-[#9CA3AF]" />
+        {label}
+      </span>
+    )
+  }
+  if (cat === 'rejected') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded bg-[#410002] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#FFB4AB]">
+        <AlertCircle className="h-3 w-3 shrink-0 text-[#EF4444]" />
+        {label}
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded bg-[#2A1700] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#FFB95F]">
+      <Clock className="h-3 w-3 shrink-0" />
+      {label}
+    </span>
+  )
+}
+
+function formatInrSigned(value: number): string {
+  const sign = value >= 0 ? '+' : '−'
+  return `${sign}₹${Math.abs(value).toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+}
+
+export function PositionDrawer({
+  open,
+  onClose,
+  positionRows,
+  orders,
+  trades,
+  mtm,
+  onCloseRow,
+  onEditSL,
+  onCancelAll,
+  onCloseAll,
+}: PositionDrawerProps) {
+  const [tab, setTab] = useState<DrawerTab>('positions')
+  const [ordersFilter, setOrdersFilter] = useState<OrdersFilter>('all')
+  const [tradesView, setTradesView] = useState<TradesView>('summary')
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, onClose])
+
+  if (!open) return null
+
+  const openRows = positionRows.filter((r) => r.netQty !== 0)
+  const tradeSummaryRows = positionRows.filter(
+    (r) => r.buyQty > 0 || r.sellQty > 0 || r.netQty !== 0
+  )
+  const completeOrdersCount = orders.filter(
+    (o) => normalizeOrderCategory(o.order_status) === 'complete'
+  ).length
+  const issueOrdersCount = orders.filter((o) => {
+    const cat = normalizeOrderCategory(o.order_status)
+    return cat === 'cancelled' || cat === 'rejected'
+  }).length
+  const filteredOrders = orders.filter((o) => {
+    if (ordersFilter === 'all') return true
+    const cat = normalizeOrderCategory(o.order_status)
+    if (ordersFilter === 'complete') return cat === 'complete'
+    return cat === 'cancelled' || cat === 'rejected'
+  })
+
+  const totalRealized = positionRows.reduce((a, r) => a + r.realizedPnl, 0)
+  const totalUnrealized = positionRows.reduce((a, r) => a + r.unrealizedPnl, 0)
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-black/45" onClick={onClose}>
+      <aside
+        aria-label="Positions and Order Book"
+        className="flex h-full w-full max-w-[440px] flex-col border-l border-[#2D3137] bg-[#181C22] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-[#DFE2EB] shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between border-b border-[#2D3137] px-4 py-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[#DFE2EB]">Positions &amp; Books</h2>
+            <div className="flex flex-wrap items-baseline gap-2 font-mono text-xs text-[#86948A]">
+              <span>
+                MTM:{' '}
+                <span
+                  className={mtm >= 0 ? 'font-bold text-[#4EDEA3]' : 'font-bold text-[#EF4444]'}
+                >
+                  {formatInrSigned(mtm)}
+                </span>
+              </span>
+              {(totalRealized !== 0 || totalUnrealized !== 0) && (
+                <span className="text-[10px]">
+                  (R {formatInrSigned(totalRealized)} · U {formatInrSigned(totalUnrealized)})
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onCancelAll}
+              className="h-7 border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB] hover:bg-[#262A31]"
+            >
+              Cancel All · F7
+            </Button>
+            {openRows.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={onCloseAll}
+                className="h-7 bg-[#93000A] px-2 text-xs text-[#FFDAD6] hover:bg-[#EF4444]"
+              >
+                Exit All
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close drawer"
+              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#DFE2EB] hover:bg-[#262A31]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
+          <button
+            type="button"
+            onClick={() => setTab('positions')}
+            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+              tab === 'positions'
+                ? 'bg-[#262A31] text-[#4EDEA3]'
+                : 'text-[#86948A] hover:text-[#DFE2EB]'
+            }`}
+          >
+            Positions ({openRows.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('orders')}
+            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+              tab === 'orders'
+                ? 'bg-[#262A31] text-[#4EDEA3]'
+                : 'text-[#86948A] hover:text-[#DFE2EB]'
+            }`}
+          >
+            Orders ({orders.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('trades')}
+            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+              tab === 'trades'
+                ? 'bg-[#262A31] text-[#4EDEA3]'
+                : 'text-[#86948A] hover:text-[#DFE2EB]'
+            }`}
+          >
+            Trades ({tradeSummaryRows.length})
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-2 overflow-y-auto p-3">
+          {/* POSITIONS TAB (Clean: Open Positions Only) */}
+          {tab === 'positions' &&
+            (openRows.length > 0 ? (
+              openRows.map((r) => {
+                const dec = priceDecimals(r.exchange)
+                const isUp = r.totalPnl >= 0
+                const isBuySide = r.netQty > 0
+                const parsed = parseContractLabel(r.symbol)
+                const pts =
+                  r.avgPrice > 0 && r.ltp > 0
+                    ? isBuySide
+                      ? r.ltp - r.avgPrice
+                      : r.avgPrice - r.ltp
+                    : null
+
+                return (
+                  <article
+                    key={`${r.exchange}:${r.symbol}:${r.product}`}
+                    className={`space-y-2 rounded-md border border-[#2D3137] border-l-2 bg-[#1C2026] p-3 ${
+                      isBuySide ? 'border-l-[#10B981]' : 'border-l-[#EF4444]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <ContractTypeIcon kind={parsed.kind} />
+                        <div className="min-w-0">
+                          <div className="truncate font-mono text-xs font-bold text-[#DFE2EB]">
+                            {parsed.display}
+                          </div>
+                          {parsed.subtitle && (
+                            <div className="font-mono text-[10px] text-[#86948A]">
+                              {parsed.subtitle} · {r.product}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div
+                          className={`font-mono text-sm font-bold tabular-nums ${
+                            isUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                          }`}
+                        >
+                          {isUp ? '+' : ''}
+                          {r.totalPnl.toFixed(2)}
+                        </div>
+                        {pts !== null && (
+                          <div
+                            className={`font-mono text-[10px] tabular-nums ${
+                              pts >= 0 ? 'text-[#4EDEA3]/80' : 'text-[#FFB4AB]/80'
+                            }`}
+                          >
+                            {pts >= 0 ? '+' : ''}
+                            {pts.toFixed(dec)} pts
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#86948A]">
+                      <span>
+                        {!parsed.subtitle && `${r.product} · `}
+                        <span className={isBuySide ? 'text-[#4EDEA3]' : 'text-[#EF4444]'}>
+                          {r.side} {r.netQty > 0 ? `+${r.netQty}` : r.netQty}
+                        </span>
+                      </span>
+                      <span className="tabular-nums">
+                        Avg {r.avgPrice ? r.avgPrice.toFixed(dec) : '—'} → LTP{' '}
+                        <span className="font-semibold text-[#DFE2EB]">
+                          {r.ltp ? r.ltp.toFixed(dec) : '—'}
+                        </span>
+                      </span>
+                    </div>
+
+                    {(r.sl != null || r.target != null || r.trailingStep != null) && (
+                      <div className="flex flex-wrap gap-2 font-mono text-[11px]">
+                        {r.sl != null && r.sl > 0 && r.sl < 1_000_000_000 && (
+                          <span className="rounded bg-[#10141A] px-1.5 py-0.5 text-[#FFB4AB]">
+                            SL {r.sl.toFixed(dec)}
+                          </span>
+                        )}
+                        {r.target != null && r.target > 0 && (
+                          <span className="rounded bg-[#10141A] px-1.5 py-0.5 text-[#4EDEA3]">
+                            TGT {r.target.toFixed(dec)}
+                          </span>
+                        )}
+                        {r.trailingStep != null && (
+                          <span className="rounded bg-[#10141A] px-1.5 py-0.5 text-[#FFB95F]">
+                            TSL +{r.trailingStep}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 border-t border-[#2D3137] pt-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onEditSL(r)}
+                        className="h-6 border-[#2D3137] bg-[#10141A] px-2 text-[11px] text-[#DFE2EB] hover:bg-[#262A31]"
+                      >
+                        {r.sl != null || r.target != null ? 'Edit SL/TP' : 'Set SL/TP'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => onCloseRow(r)}
+                        className="h-6 bg-[#93000A] px-2.5 text-[11px] font-semibold text-[#FFDAD6] hover:bg-[#EF4444]"
+                      >
+                        Square Off
+                      </Button>
+                    </div>
+                  </article>
+                )
+              })
+            ) : (
+              <div className="space-y-2 py-10 text-center text-xs text-[#86948A]">
+                <div>No open positions</div>
+                {tradeSummaryRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTab('trades')}
+                    className="rounded border border-[#2D3137] bg-[#10141A] px-2.5 py-1 font-mono text-[11px] text-[#4EDEA3] hover:bg-[#262A31]"
+                  >
+                    View {tradeSummaryRows.length} traded position(s) in Trades →
+                  </button>
+                )}
+              </div>
+            ))}
+
+          {/* ORDERS TAB (Status Icons + CE/PE Icons + Filter Pills) */}
+          {tab === 'orders' && (
+            <>
+              {orders.length > 0 && (
+                <div className="flex items-center gap-1 pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setOrdersFilter('all')}
+                    className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                      ordersFilter === 'all'
+                        ? 'border-[#4EDEA3]/50 bg-[#262A31] text-[#DFE2EB]'
+                        : 'border-[#2D3137] bg-[#10141A] text-[#86948A]'
+                    }`}
+                  >
+                    All ({orders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrdersFilter('complete')}
+                    className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                      ordersFilter === 'complete'
+                        ? 'border-[#4EDEA3]/50 bg-[#003824]/50 text-[#4EDEA3]'
+                        : 'border-[#2D3137] bg-[#10141A] text-[#86948A]'
+                    }`}
+                  >
+                    Done ({completeOrdersCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOrdersFilter('issues')}
+                    className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                      ordersFilter === 'issues'
+                        ? 'border-[#EF4444]/50 bg-[#410002]/60 text-[#FFB4AB]'
+                        : 'border-[#2D3137] bg-[#10141A] text-[#86948A]'
+                    }`}
+                  >
+                    Cxl/Rej ({issueOrdersCount})
+                  </button>
+                </div>
+              )}
+              {filteredOrders.length > 0 ? (
+                filteredOrders.map((o) => {
+                  const parsed = parseContractLabel(o.symbol)
+                  const isBuy = (o.action || '').toUpperCase() === 'BUY'
+                  const timeStr = formatShortTime(o.timestamp)
+                  return (
+                    <article
+                      key={o.orderid}
+                      className="space-y-1.5 rounded-md border border-[#2D3137] bg-[#10141A] p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <ContractTypeIcon kind={parsed.kind} />
+                          <span
+                            className={`rounded px-1 py-0.5 font-mono text-[10px] font-bold ${
+                              isBuy
+                                ? 'bg-[#003824]/70 text-[#4EDEA3]'
+                                : 'bg-[#410002]/80 text-[#EF4444]'
+                            }`}
+                          >
+                            {o.action}
+                          </span>
+                          <span className="truncate font-mono text-xs font-semibold text-[#DFE2EB]">
+                            {parsed.display}
+                          </span>
+                          <span className="shrink-0 font-mono text-xs text-[#86948A]">
+                            · {o.quantity}
+                          </span>
+                        </div>
+                        <OrderStatusPill status={o.order_status} />
+                      </div>
+                      <div className="flex items-center justify-between font-mono text-[10px] text-[#86948A]">
+                        <span>
+                          {parsed.subtitle ? `${parsed.subtitle} · ` : ''}
+                          {o.pricetype}
+                          {o.price && o.price > 0 ? ` @ ₹${o.price}` : ''}
+                        </span>
+                        <span>
+                          {timeStr ? `${timeStr} · ` : ''}#{o.orderid}
+                        </span>
+                      </div>
+                    </article>
+                  )
+                })
+              ) : (
+                <div className="py-10 text-center text-xs text-[#86948A]">
+                  {orders.length > 0 ? 'No orders matching filter' : 'No orders today'}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* TRADES TAB (Summary with Buy Avg & Sell Avg | Raw Fills Toggle) */}
+          {tab === 'trades' && (
+            <>
+              {(tradeSummaryRows.length > 0 || trades.length > 0) && (
+                <div className="flex items-center justify-between pb-1">
+                  <div className="inline-flex rounded border border-[#2D3137] bg-[#10141A] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setTradesView('summary')}
+                      className={`rounded-sm px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                        tradesView === 'summary'
+                          ? 'bg-[#262A31] text-[#4EDEA3]'
+                          : 'text-[#86948A] hover:text-[#DFE2EB]'
+                      }`}
+                    >
+                      Summary ({tradeSummaryRows.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTradesView('fills')}
+                      className={`rounded-sm px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                        tradesView === 'fills'
+                          ? 'bg-[#262A31] text-[#4EDEA3]'
+                          : 'text-[#86948A] hover:text-[#DFE2EB]'
+                      }`}
+                    >
+                      Fills ({trades.length})
+                    </button>
+                  </div>
+                  <span className="font-mono text-[10px] text-[#86948A]">
+                    {tradesView === 'summary' ? 'Buy / Sell Avg' : 'Individual fills'}
+                  </span>
+                </div>
+              )}
+
+              {tradesView === 'summary' ? (
+                tradeSummaryRows.length > 0 ? (
+                  tradeSummaryRows.map((r) => {
+                    const dec = priceDecimals(r.exchange)
+                    const parsed = parseContractLabel(r.symbol)
+                    const isUp = r.totalPnl >= 0
+                    const isOpen = r.netQty !== 0
+                    const spreadPts = r.buyAvg > 0 && r.sellAvg > 0 ? r.sellAvg - r.buyAvg : null
+
+                    return (
+                      <article
+                        key={`${r.exchange}:${r.symbol}:${r.product}`}
+                        className="space-y-2 rounded-md border border-[#2D3137] bg-[#1C2026] p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <ContractTypeIcon kind={parsed.kind} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-mono text-xs font-bold text-[#DFE2EB]">
+                                  {parsed.display}
+                                </span>
+                                <span
+                                  className={`rounded px-1 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                                    isOpen
+                                      ? 'bg-[#003824]/70 text-[#4EDEA3]'
+                                      : 'bg-[#262A31] text-[#86948A]'
+                                  }`}
+                                >
+                                  {isOpen
+                                    ? `OPEN ${r.netQty > 0 ? `+${r.netQty}` : r.netQty}`
+                                    : 'CLOSED'}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[10px] text-[#86948A]">
+                                {parsed.subtitle ? `${parsed.subtitle} · ` : ''}
+                                {r.product}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-right">
+                            <div
+                              className={`font-mono text-xs font-bold tabular-nums ${
+                                isUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                              }`}
+                            >
+                              {formatInrSigned(r.totalPnl)}
+                            </div>
+                            {spreadPts !== null && (
+                              <div
+                                className={`font-mono text-[10px] tabular-nums ${
+                                  spreadPts >= 0 ? 'text-[#4EDEA3]/80' : 'text-[#FFB4AB]/80'
+                                }`}
+                              >
+                                {spreadPts >= 0 ? '+' : ''}
+                                {spreadPts.toFixed(dec)} pts
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1">
+                            <div className="font-mono text-[9px] font-semibold uppercase text-[#4EDEA3]/80">
+                              Buy Avg {r.buyQty > 0 ? `(${r.buyQty})` : ''}
+                            </div>
+                            <div className="font-mono text-xs font-semibold tabular-nums text-[#4EDEA3]">
+                              {r.buyAvg > 0 ? `₹${r.buyAvg.toFixed(dec)}` : '—'}
+                            </div>
+                          </div>
+                          <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1">
+                            <div className="font-mono text-[9px] font-semibold uppercase text-[#EF4444]/80">
+                              Sell Avg {r.sellQty > 0 ? `(${r.sellQty})` : ''}
+                            </div>
+                            <div className="font-mono text-xs font-semibold tabular-nums text-[#EF4444]">
+                              {r.sellAvg > 0 ? `₹${r.sellAvg.toFixed(dec)}` : '—'}
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    )
+                  })
+                ) : (
+                  <div className="py-10 text-center text-xs text-[#86948A]">No trades today</div>
+                )
+              ) : trades.length > 0 ? (
+                trades.map((t) => {
+                  const parsed = parseContractLabel(t.symbol)
+                  const isBuy = (t.action || '').toUpperCase() === 'BUY'
+                  const timeStr = formatShortTime(t.timestamp)
+                  return (
+                    <article
+                      key={`${t.orderid}-${t.timestamp ?? ''}`}
+                      className="space-y-1 rounded-md border border-[#2D3137] bg-[#10141A] p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <ContractTypeIcon kind={parsed.kind} />
+                          <span
+                            className={`rounded px-1 py-0.5 font-mono text-[10px] font-bold ${
+                              isBuy
+                                ? 'bg-[#003824]/70 text-[#4EDEA3]'
+                                : 'bg-[#410002]/80 text-[#EF4444]'
+                            }`}
+                          >
+                            {t.action}
+                          </span>
+                          <span className="truncate font-mono text-xs font-semibold text-[#DFE2EB]">
+                            {parsed.display}
+                          </span>
+                          <span className="shrink-0 font-mono text-xs text-[#86948A]">
+                            · {t.quantity}
+                          </span>
+                        </div>
+                        <span className="font-mono text-xs font-semibold text-[#DFE2EB] tabular-nums">
+                          ₹{Number(t.average_price || 0).toFixed(priceDecimals(t.exchange))}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between font-mono text-[10px] text-[#86948A]">
+                        <span>{parsed.subtitle}</span>
+                        <span>
+                          {timeStr ? `${timeStr} · ` : ''}#{t.orderid}
+                        </span>
+                      </div>
+                    </article>
+                  )
+                })
+              ) : (
+                <div className="py-10 text-center text-xs text-[#86948A]">No fills today</div>
+              )}
+            </>
+          )}
+        </div>
+      </aside>
+    </div>
+  )
+}
