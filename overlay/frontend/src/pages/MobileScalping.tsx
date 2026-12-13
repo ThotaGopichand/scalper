@@ -1553,6 +1553,7 @@ export default function MobileScalping() {
                       onUndo={() => indexDrawApiRef.current?.undo()}
                       onClearDrawings={() => indexDrawApiRef.current?.clearAll()}
                       onExitMaximize={exitFullscreenPane}
+                      compact
                       isIndexPane
                       armedEntryOption={armedEntryPick?.optionType ?? null}
                       onToggleArmEntry={(opt) => {
@@ -1730,6 +1731,7 @@ export default function MobileScalping() {
                       onUndo={() => optionDrawApiRef.current?.undo()}
                       onClearDrawings={() => optionDrawApiRef.current?.clearAll()}
                       onExitMaximize={exitFullscreenPane}
+                      compact
                     />
                   )}
                   {maximizedPane === 'OPTION' && !isLandscape && (
