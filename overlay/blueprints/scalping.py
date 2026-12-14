@@ -1271,13 +1271,22 @@ def _resolve_atm_option_contract(
     )
 
     exp = _normalize_expiry(expiry_date)
-    strikes = get_available_strikes(underlying, exp, option_type, fo_exchange)
+    base_underlying = underlying.strip().upper()
+    strikes = get_available_strikes(base_underlying, exp, option_type, fo_exchange)
+    if not strikes:
+        stripped = re.sub(r"\d{2}[A-Z]{3}\d{2}FUT$", "", base_underlying)
+        if stripped == base_underlying and base_underlying.endswith("FUT"):
+            stripped = base_underlying[:-3]
+        if stripped and stripped != base_underlying:
+            strikes = get_available_strikes(stripped, exp, option_type, fo_exchange)
+            if strikes:
+                base_underlying = stripped
     if not strikes:
         return None, f"No strikes found for {underlying} {exp} ({fo_exchange})"
     atm = find_atm_strike_from_actual(spot_ltp, strikes)
     if atm is None:
-        return None, f"Could not determine ATM strike for {underlying}"
-    opt_sym = construct_option_symbol(underlying, exp, atm, option_type)
+        return None, f"Could not determine ATM strike for {base_underlying}"
+    opt_sym = construct_option_symbol(base_underlying, exp, atm, option_type)
     rec = (
         symbol_session.query(SymToken)
         .filter(SymToken.symbol == opt_sym, SymToken.exchange == fo_exchange)

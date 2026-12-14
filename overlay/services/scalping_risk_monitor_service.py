@@ -196,6 +196,9 @@ class ScalpingRiskMonitor:
         self._sync_lock = threading.Lock()
         self._sync_pending = False
         self._sync_thread: threading.Thread | None = None
+        self._rule_seen_at: dict[str, float] = {}
+        self._reconcile_stop = threading.Event()
+        self._reconcile_thread: threading.Thread | None = None
         atexit.register(self.stop)
 
     # ------------------------------------------------------------------ lifecycle
@@ -232,6 +235,7 @@ class ScalpingRiskMonitor:
 
     def stop(self) -> None:
         """Tear down the feed subscription/connection (FD hygiene)."""
+        self._reconcile_stop.set()
         ws = self._ws
         if ws is not None:
             try:
@@ -345,12 +349,21 @@ class ScalpingRiskMonitor:
             cleared_ent = {k for k, g in self._cleared_entries.items() if g > started_at}
             entry_rows = [r for r in entry_rows if r["entry_id"] not in cleared_ent]
             self._index_entries = {r["entry_id"]: dict(r) for r in entry_rows}
+            now_mono = time.monotonic()
+            for k in self._states:
+                self._rule_seen_at.setdefault(f"sl:{k}", now_mono)
+            for k in self._index_triggers:
+                self._rule_seen_at.setdefault(f"idx:{k}", now_mono)
             wanted_syms = (
                 {_symkey(r["symbol"], r["exchange"]) for r in rows}
                 | {_symkey(r["symbol"], r["exchange"]) for r in self._index_triggers.values()}
                 | {_symkey(r["symbol"], r["exchange"]) for r in self._index_entries.values()}
             )
             to_remove = self._subscribed - wanted_syms
+            has_exit_rules = bool(self._states or self._index_triggers)
+
+        if has_exit_rules:
+            self._ensure_reconciler()
 
         if not wanted_syms:
             if to_remove:
@@ -945,7 +958,12 @@ class ScalpingRiskMonitor:
             effective_mode = ent_mode or cur_mode
 
             from blueprints.scalping import _place_entry_buy, _resolve_atm_option_contract
-            from database.scalping_db import track_symbol, upsert_index_trigger
+            from database.scalping_db import (
+                delete_index_triggers_for_leg,
+                delete_sl_state,
+                track_symbol,
+                upsert_index_trigger,
+            )
 
             contract, err_msg = _resolve_atm_option_contract(
                 symbol, fo_exchange, expiry, option_type, ltp
@@ -970,7 +988,21 @@ class ScalpingRiskMonitor:
                 )
                 return
 
-            track_symbol(opt_sym, fo_exchange, product, mode=effective_mode or "analyze")
+            eff_mode = effective_mode or "analyze"
+            # Wipe any stale leftover option SL from an earlier external-closed trade on this contract
+            old_sl_key = _slkey(opt_sym, fo_exchange, product)
+            delete_sl_state(opt_sym, fo_exchange, product, mode=eff_mode)
+            with self._lock:
+                self._states.pop(old_sl_key, None)
+                self._rule_seen_at.pop(f"sl:{old_sl_key}", None)
+            if not ((sl_price and sl_price > 0) or (tp_price and tp_price > 0)):
+                delete_index_triggers_for_leg(opt_sym, fo_exchange, product, mode=eff_mode)
+                ikey = _idxkey(symbol, exchange, opt_sym, fo_exchange, product)
+                with self._lock:
+                    self._index_triggers.pop(ikey, None)
+                    self._rule_seen_at.pop(f"idx:{ikey}", None)
+
+            track_symbol(opt_sym, fo_exchange, product, mode=eff_mode)
 
             # Promote pre-drawn Option-A SL/TP into live per-leg Index triggers BEFORE
             # clearing entry so the Spot WS stays continuously subscribed.
@@ -992,7 +1024,7 @@ class ScalpingRiskMonitor:
                         "leg_exchange": fo_exchange,
                         "leg_product": product,
                         "leg_side": "BUY",
-                        "mode": effective_mode,
+                        "mode": eff_mode,
                         "high_target": high_t,
                         "low_stop": low_s,
                         "is_active": True,
@@ -1002,7 +1034,9 @@ class ScalpingRiskMonitor:
                     ikey = _idxkey(symbol, exchange, opt_sym, fo_exchange, product)
                     with self._lock:
                         self._index_triggers[ikey] = dict(saved)
+                        self._rule_seen_at[f"idx:{ikey}"] = time.monotonic()
                     activated_trig = saved
+                    self._ensure_reconciler()
 
             self._clear_index_entry(
                 entry_id,
@@ -1088,10 +1122,94 @@ class ScalpingRiskMonitor:
                         "leg_exchange": activated_trig.get("leg_exchange"),
                         "leg_product": activated_trig.get("leg_product"),
                         "activated": True,
+                        "trigger": activated_trig,
                     },
                 )
         except Exception as e:
             logger.debug("scalping_index_entry_update emit failed: %s", e)
+
+    # ------------------------------------------------------------------ external exit reconciler
+    def _ensure_reconciler(self) -> None:
+        with self._lock:
+            if self._reconcile_thread is not None and self._reconcile_thread.is_alive():
+                return
+            self._reconcile_stop.clear()
+            self._reconcile_thread = threading.Thread(
+                target=self._reconcile_worker, name="scalping-reconcile", daemon=True
+            )
+            self._reconcile_thread.start()
+
+    def _reconcile_worker(self) -> None:
+        from services.positionbook_service import get_positionbook
+
+        while not self._reconcile_stop.wait(15.0):
+            with self._lock:
+                if not self._states and not self._index_triggers:
+                    return
+                states_snap = list(self._states.items())
+                triggers_snap = list(self._index_triggers.items())
+                seen_snap = dict(self._rule_seen_at)
+            try:
+                cur_mode = self._mode()
+                auth = self._resolve_auth()
+                if auth is None:
+                    continue
+                api_key, auth_token, broker = auth
+                ok, resp, _code = get_positionbook(
+                    api_key=api_key, auth_token=auth_token, broker=broker
+                )
+                if not ok or not isinstance(resp, dict) or not isinstance(resp.get("data"), list):
+                    continue
+                posmap: dict[tuple[str, str, str], int] = {}
+                for p in resp["data"]:
+                    k = (
+                        p.get("symbol") or "",
+                        (p.get("exchange") or "").upper(),
+                        (p.get("product") or "").upper(),
+                    )
+                    try:
+                        posmap[k] = int(float(p.get("quantity") or 0))
+                    except (TypeError, ValueError):
+                        posmap[k] = 0
+
+                now_mono = time.monotonic()
+                for key, state in states_snap:
+                    if now_mono - seen_snap.get(f"sl:{key}", now_mono) < 12.0:
+                        continue
+                    mode = state.get("mode")
+                    if mode and cur_mode is not None and mode != cur_mode:
+                        continue
+                    pk = (state["symbol"], state["exchange"].upper(), state["product"].upper())
+                    if posmap.get(pk, 0) == 0:
+                        self._clear_state(key, state["symbol"], state["exchange"], state["product"], mode)
+                        self._clear_index_triggers_for_leg(
+                            state["symbol"], state["exchange"], state["product"], mode
+                        )
+                        logger.info("External broker close detected for %s — cleared stale SL", state["symbol"])
+
+                for idxkey, trig in triggers_snap:
+                    if now_mono - seen_snap.get(f"idx:{idxkey}", now_mono) < 12.0:
+                        continue
+                    mode = trig.get("mode")
+                    if mode and cur_mode is not None and mode != cur_mode:
+                        continue
+                    pk = (
+                        trig["leg_symbol"],
+                        trig["leg_exchange"].upper(),
+                        trig["leg_product"].upper(),
+                    )
+                    if posmap.get(pk, 0) == 0:
+                        self._clear_index_trigger(
+                            idxkey, trig, mode=mode, reason=None, ltp=None, closed=0
+                        )
+                        logger.info(
+                            "External broker close detected for %s — cleared stale Spot SL/TP",
+                            trig["leg_symbol"],
+                        )
+            except Exception as e:
+                logger.debug("Scalping external-close reconcile skipped: %s", e)
+            finally:
+                self._remove_sessions()
 
     # ------------------------------------------------------------------ emit
     def _emit_update(

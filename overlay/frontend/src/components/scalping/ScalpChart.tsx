@@ -1154,7 +1154,10 @@ export function ScalpChart({
         }
         if (drawApiRef) {
           drawApiRef.current = {
-            undo: () => ctrl.undo(),
+            undo: () => {
+              ctrl.undo()
+              saveStoredDrawings(storageKey, ctrl.toJSON())
+            },
             clearAll: () => {
               ctrl.clear()
               saveStoredDrawings(storageKey, ctrl.toJSON())
@@ -1187,6 +1190,7 @@ export function ScalpChart({
         if (typeof chart.on === 'function') {
           cleanups.push(
             chart.on('draw:add', persistDrawings),
+            chart.on('draw:update', persistDrawings),
             chart.on('draw:remove', persistDrawings),
             chart.on('drawing:change', persistDrawings),
             chart.on('draw:tool', syncToolFromController),

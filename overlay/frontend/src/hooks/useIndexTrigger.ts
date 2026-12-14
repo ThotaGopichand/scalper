@@ -64,19 +64,22 @@ export function useIndexTrigger(reloadSignal?: unknown) {
       .then((resp) => {
         if (resp.status !== 'success') return
         const next: Record<string, IndexTriggerState> = {}
+        const now = Date.now()
         for (const r of resp.data) {
           if (!r.leg_symbol) continue
           const item = fromBackend(r)
           if (item.highTarget != null || item.lowStop != null) {
-            next[
-              indexTriggerKey(
-                item.symbol,
-                item.exchange,
-                item.legSymbol,
-                item.legExchange,
-                item.legProduct
-              )
-            ] = item
+            const k = indexTriggerKey(
+              item.symbol,
+              item.exchange,
+              item.legSymbol,
+              item.legExchange,
+              item.legProduct
+            )
+            next[k] = item
+            if (!(k in lastSetAtRef.current)) {
+              lastSetAtRef.current[k] = now
+            }
           }
         }
         setTriggerMap(next)
@@ -110,9 +113,26 @@ export function useIndexTrigger(reloadSignal?: unknown) {
       leg_exchange?: string
       leg_product?: string
       cleared?: boolean
+      activated?: boolean
+      trigger?: ScalpingIndexTrigger | null
       reason?: string | null
       trigger_ltp?: number | null
     }) => {
+      if (payload?.activated && payload.trigger && payload.trigger.leg_symbol) {
+        const item = fromBackend(payload.trigger)
+        if (item.highTarget != null || item.lowStop != null) {
+          const key = indexTriggerKey(
+            item.symbol,
+            item.exchange,
+            item.legSymbol,
+            item.legExchange,
+            item.legProduct
+          )
+          lastSetAtRef.current[key] = Date.now()
+          setTriggerMap((prev) => ({ ...prev, [key]: item }))
+        }
+        return
+      }
       if (!payload?.cleared || !payload.symbol || !payload.exchange) return
       if (payload.leg_symbol && payload.leg_exchange && payload.leg_product) {
         const key = indexTriggerKey(
@@ -263,12 +283,14 @@ export function useIndexTrigger(reloadSignal?: unknown) {
   }, [])
 
   const pruneClosedTriggers = useCallback(
-    (openKeys: Set<string>, graceMs = 4000) => {
+    (openKeys: Set<string>, posUpdatedAt = 0, graceMs = 15000) => {
       const now = Date.now()
       for (const [key, trig] of Object.entries(triggerMapRef.current)) {
         const legK = slKey(trig.legSymbol, trig.legExchange, trig.legProduct)
         if (openKeys.has(legK)) continue
-        if (now - (lastSetAtRef.current[key] ?? 0) < graceMs) continue
+        const setAt = lastSetAtRef.current[key] ?? 0
+        if (posUpdatedAt > 0 && setAt > 0 && posUpdatedAt < setAt) continue
+        if (now - setAt < graceMs) continue
         clearIndexTrigger(
           trig.symbol,
           trig.exchange,

@@ -126,6 +126,9 @@ const BOOK_EVENTS = [
   'close_position_event',
   'cancel_order_event',
   'modify_order_event',
+  'scalping_index_entry_update',
+  'scalping_index_trigger_update',
+  'scalping_sl_update',
 ] as const
 
 const TICK_STALE_MS = 5000
@@ -382,7 +385,7 @@ export default function Scalping() {
     [instrument]
   )
 
-  const { data: posResp } = useQuery({
+  const { data: posResp, dataUpdatedAt: posUpdatedAt } = useQuery({
     queryKey: ['scalping', 'positions', appMode],
     queryFn: () => tradingApi.getPositions(apiKey ?? ''),
     enabled: !!apiKey,
@@ -602,8 +605,8 @@ export default function Scalping() {
         .map((p) => slKey(p.symbol, p.exchange, (p.product || '').toUpperCase()))
     )
     pruneClosedSLs(openKeys)
-    pruneClosedTriggers(openKeys)
-  }, [posResp, positions, pruneClosedSLs, pruneClosedTriggers])
+    pruneClosedTriggers(openKeys, posUpdatedAt)
+  }, [posResp, posUpdatedAt, positions, pruneClosedSLs, pruneClosedTriggers])
 
   const positionRows = useMemo(
     () => buildPositionRows(positions, trades, slMap, liveLtp, trackedKeys),
@@ -713,7 +716,7 @@ export default function Scalping() {
   )
 
   const activeSpotTriggerItems: ScalpSpotTriggerItem[] = useMemo(() => {
-    if (!underlyingSym || !underlyingExch || openPositionRows.length === 0) return []
+    if (!underlyingSym || !underlyingExch) return []
     const posByKey = new Map(
       openPositionRows.map((p) => [legTriggerId(p.symbol, p.exchange, p.product), p])
     )
@@ -724,13 +727,17 @@ export default function Scalping() {
       if (trig.symbol.toUpperCase() !== idxSym || trig.exchange.toUpperCase() !== idxExch) continue
       const key = legTriggerId(trig.legSymbol, trig.legExchange, trig.legProduct)
       const pos = posByKey.get(key)
-      if (!pos) continue
       items.push({
         key,
-        shortLabel: shortLegLabel(pos.symbol),
+        shortLabel: shortLegLabel(pos?.symbol ?? trig.legSymbol),
         high: trig.highTarget,
         low: trig.lowStop,
-        bias: inferPositionSpotBias(pos),
+        bias: pos
+          ? inferPositionSpotBias(pos)
+          : inferPositionSpotBias({
+              symbol: trig.legSymbol,
+              netQty: trig.legSide === 'SELL' ? -1 : 1,
+            }),
       })
     }
     return items
@@ -742,13 +749,22 @@ export default function Scalping() {
       const pos = openPositionRows.find(
         (p) => legTriggerId(p.symbol, p.exchange, p.product) === key
       )
-      if (!pos) return
+      const fallback = Object.values(triggerMap).find(
+        (t) =>
+          t.symbol.toUpperCase() === underlyingSym.toUpperCase() &&
+          t.exchange.toUpperCase() === underlyingExch.toUpperCase() &&
+          legTriggerId(t.legSymbol, t.legExchange, t.legProduct) === key
+      )
+      const legSymbol = pos?.symbol ?? fallback?.legSymbol
+      const legExchange = pos?.exchange ?? fallback?.legExchange
+      const legProduct = pos?.product ?? fallback?.legProduct
+      if (!legSymbol || !legExchange || !legProduct) return
       const tKey = indexTriggerKey(
         underlyingSym,
         underlyingExch,
-        pos.symbol,
-        pos.exchange,
-        pos.product
+        legSymbol,
+        legExchange,
+        legProduct
       )
       const existing = triggerMap[tKey]
       const nextHigh = patch.high !== undefined ? patch.high : (existing?.highTarget ?? null)
@@ -756,15 +772,15 @@ export default function Scalping() {
       setIndexTrigger({
         symbol: underlyingSym,
         exchange: underlyingExch,
-        legSymbol: pos.symbol,
-        legExchange: pos.exchange,
-        legProduct: pos.product,
-        legSide: pos.netQty < 0 ? 'SELL' : 'BUY',
+        legSymbol,
+        legExchange,
+        legProduct,
+        legSide: pos ? (pos.netQty < 0 ? 'SELL' : 'BUY') : (existing?.legSide ?? 'BUY'),
         highTarget: nextHigh,
         lowStop: nextLow,
       })
       const dec = priceDecimals(underlyingExch)
-      const label = shortLegLabel(pos.symbol)
+      const label = shortLegLabel(legSymbol)
       if (patch.high !== undefined) {
         showToast.success(`${label} Spot ≥ ${patch.high.toFixed(dec)}`, 'orders')
       } else if (patch.low !== undefined) {
@@ -2216,10 +2232,14 @@ export default function Scalping() {
                     themeId={chartTheme}
                     spotTriggers={activeSpotTriggerItems}
                     onUpdateSpotTrigger={
-                      openPositionsCount > 0 ? handleIndexTriggerDragUpdate : undefined
+                      openPositionsCount > 0 || activeSpotTriggerItems.length > 0
+                        ? handleIndexTriggerDragUpdate
+                        : undefined
                     }
                     onClearSpotTrigger={
-                      openPositionsCount > 0 ? handleIndexTriggerClear : undefined
+                      openPositionsCount > 0 || activeSpotTriggerItems.length > 0
+                        ? handleIndexTriggerClear
+                        : undefined
                     }
                     spotEntries={activeSpotEntryItems}
                     onUpdateSpotEntry={handleSpotEntryDragUpdate}
