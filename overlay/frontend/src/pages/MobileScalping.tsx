@@ -71,6 +71,7 @@ const CHART_TF_STORAGE_KEY = 'scalping.chartTf'
 const SPLIT_STORAGE_KEY = 'scalping.mobile.split'
 const ZEN_STORAGE_KEY = 'scalping.mobile.zen'
 const VOL_STORAGE_KEY = 'scalping.mobile.vol'
+const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
 const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
 
 type MobileLayoutMode = 'split' | 'pip' | 'single'
@@ -106,6 +107,7 @@ const BOOK_EVENTS = [
 
 const TICK_STALE_MS = 5000
 const REFRESH_THROTTLE_MS = 400
+// Temporary daily starting MTM offset for mobile scalper only.
 const MOBILE_MTM_START_OFFSET = 0
 
 type ActiveChartSide = 'INDEX' | 'CE' | 'PE'
@@ -187,6 +189,9 @@ export default function MobileScalping() {
   const [layoutMode, setLayoutMode] = useState<MobileLayoutMode>(loadLayoutMode)
   const [zenMode, setZenMode] = useState<boolean>(() => loadBool(ZEN_STORAGE_KEY, false))
   const [showVolume, setShowVolume] = useState<boolean>(() => loadBool(VOL_STORAGE_KEY, true))
+  const [showIndexLevels, setShowIndexLevels] = useState<boolean>(() =>
+    loadBool(INDEX_LEVELS_STORAGE_KEY, true)
+  )
   const [chartTheme, setChartTheme] = useState<ScalpThemeId>(loadScalpThemeId)
   const [isLandscape, setIsLandscape] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -251,6 +256,14 @@ export default function MobileScalping() {
       // ignore storage failures
     }
   }, [showVolume])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(INDEX_LEVELS_STORAGE_KEY, showIndexLevels ? '1' : '0')
+    } catch {
+      // ignore storage failures
+    }
+  }, [showIndexLevels])
 
   useEffect(() => {
     saveScalpThemeId(chartTheme)
@@ -1543,6 +1556,19 @@ export default function MobileScalping() {
                     </button>
                     <button
                       type="button"
+                      aria-pressed={showIndexLevels}
+                      onClick={() => setShowIndexLevels((v) => !v)}
+                      title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
+                        showIndexLevels
+                          ? 'border-[#94A3B8]/60 bg-[#1E293B] text-[#E2E8F0]'
+                          : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
+                      }`}
+                    >
+                      50s
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => enterFullscreenPane('INDEX')}
                       title="Fullscreen horizontal chart with drawing tools & Auto-Entry"
                       aria-label="Fullscreen Index chart"
@@ -1583,6 +1609,8 @@ export default function MobileScalping() {
                       hasOpenPositions={openPositionsCount > 0}
                       pendingEntriesCount={activeSpotEntries.length}
                       activeSpotTriggersCount={activeSpotTriggerItems.length}
+                      showIndexLevels={showIndexLevels}
+                      onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
                     />
                   )}
                   {maximizedPane === 'INDEX' && !isLandscape && (
@@ -1635,6 +1663,8 @@ export default function MobileScalping() {
                     activeDrawTool={maximizedPane === 'INDEX' ? drawTool : null}
                     onDrawToolChange={setDrawTool}
                     drawApiRef={indexDrawApiRef}
+                    showIndexLevels={showIndexLevels}
+                    prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
                     onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
                   />
                 </div>
@@ -1852,6 +1882,8 @@ export default function MobileScalping() {
                     alignNonce={alignNonce}
                     spotTriggers={activeSpotTriggerItems}
                     spotEntries={activeSpotEntryItems}
+                    showIndexLevels={showIndexLevels}
+                    prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
                   />
                 </div>
               </section>

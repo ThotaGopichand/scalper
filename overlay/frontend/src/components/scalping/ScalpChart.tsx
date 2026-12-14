@@ -41,6 +41,7 @@ import type { DrawingController } from 'openalgo-charts/draw'
 import { type MutableRefObject, useEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { useMarketData } from '@/hooks/useMarketData'
+import { NiftyLevelsPrimitive } from '@/lib/niftyLevelsPrimitive'
 import {
   applyScalpDrawTool,
   attachScalpDrawings,
@@ -269,6 +270,8 @@ export function ScalpChart({
   hideTimeAxis = false,
   hideLegend = false,
   priceAxisWidth,
+  showIndexLevels = false,
+  prevClose = null,
 }: {
   symbol: string
   exchange: string
@@ -308,6 +311,8 @@ export function ScalpChart({
   hideTimeAxis?: boolean
   hideLegend?: boolean
   priceAxisWidth?: number
+  showIndexLevels?: boolean
+  prevClose?: number | null
 }) {
   const mode = useThemeStore((s) => s.mode)
   const appMode = useThemeStore((s) => s.appMode)
@@ -325,6 +330,12 @@ export function ScalpChart({
   const candleRef = useRef<SeriesApi | null>(null)
   const volRef = useRef<SeriesApi | null>(null)
   const priceLinesRef = useRef<IPrimitive[]>([])
+  const indexLevelsPrimRef = useRef<NiftyLevelsPrimitive | null>(null)
+  const indexLevelsOptsRef = useRef({
+    visible: Boolean(showIndexLevels),
+    compact: Boolean(compact),
+    prevClose: prevClose ?? null,
+  })
   const lineByIdRef = useRef<Map<ScalpLineId, ChartPriceLine>>(new Map())
   const draggingRef = useRef<{
     id: ScalpLineId
@@ -465,6 +476,17 @@ export function ScalpChart({
     volRef.current = vol
     linkGroupRef.current?.add(chart)
     appliedPriceKeyRef.current = ''
+
+    if (typeof chart.addPrimitive === 'function') {
+      const levelsPrim = new NiftyLevelsPrimitive({
+        visible: indexLevelsOptsRef.current.visible,
+        compact: indexLevelsOptsRef.current.compact,
+        baseStep: 50,
+        prevClose: indexLevelsOptsRef.current.prevClose,
+      })
+      chart.addPrimitive(levelsPrim)
+      indexLevelsPrimRef.current = levelsPrim
+    }
 
     const applyInitialViewport = (arr: Candle[]) => {
       chart.fitContent()
@@ -863,6 +885,14 @@ export function ScalpChart({
         }
       }
       priceLinesRef.current = []
+      if (indexLevelsPrimRef.current) {
+        try {
+          chart.removePrimitive?.(indexLevelsPrimRef.current)
+        } catch {
+          /* already detached */
+        }
+        indexLevelsPrimRef.current = null
+      }
       appliedPriceKeyRef.current = ''
       drawCtrlRef.current = null
       chart.destroy()
@@ -1248,6 +1278,25 @@ export function ScalpChart({
   const ltp = tick?.ltp
   const ts = tick?.timestamp
   const tickVol = typeof tick?.volume === 'number' ? tick.volume : null
+  const resolvedPrevClose =
+    prevClose != null && Number.isFinite(prevClose) && prevClose > 0
+      ? prevClose
+      : tick?.close != null && Number.isFinite(tick.close) && tick.close > 0
+        ? tick.close
+        : null
+  indexLevelsOptsRef.current = {
+    visible: Boolean(showIndexLevels),
+    compact: Boolean(compact),
+    prevClose: resolvedPrevClose,
+  }
+  useEffect(() => {
+    indexLevelsPrimRef.current?.setOptions({
+      visible: Boolean(showIndexLevels),
+      compact: Boolean(compact),
+      baseStep: 50,
+      prevClose: resolvedPrevClose,
+    })
+  }, [showIndexLevels, compact, resolvedPrevClose])
   if (ltp != null && Number.isFinite(ltp) && ltp > 0) {
     lastLtpRef.current = ltp
   }

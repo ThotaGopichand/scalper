@@ -37,6 +37,8 @@ interface ChartDrawToolbarProps {
   hasOpenPositions?: boolean
   pendingEntriesCount?: number
   activeSpotTriggersCount?: number
+  showIndexLevels?: boolean
+  onToggleIndexLevels?: () => void
 }
 
 export function ChartDrawToolbar({
@@ -56,6 +58,8 @@ export function ChartDrawToolbar({
   hasOpenPositions = false,
   pendingEntriesCount = 0,
   activeSpotTriggersCount = 0,
+  showIndexLevels,
+  onToggleIndexLevels,
 }: ChartDrawToolbarProps) {
   const [collapsed, setCollapsed] = useState(false)
 
@@ -263,6 +267,23 @@ export function ChartDrawToolbar({
             >
               {compact ? 'Spot' : 'Spot SL/TP'}
               {activeSpotTriggersCount > 0 ? `(${activeSpotTriggersCount})` : ''}
+            </button>
+          )}
+          {onToggleIndexLevels && (
+            <button
+              type="button"
+              aria-pressed={Boolean(showIndexLevels)}
+              title="Toggle 00/50 vertical scale levels & daily +/-50/+/-100 point lines"
+              onClick={onToggleIndexLevels}
+              className={`rounded border font-mono font-semibold transition-colors ${
+                compact ? 'h-6 px-1.5 text-[10px]' : 'px-2 py-1 text-[10px]'
+              } ${
+                showIndexLevels
+                  ? 'border-[#94A3B8]/60 bg-[#1E293B] text-[#E2E8F0]'
+                  : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
+              }`}
+            >
+              50s
             </button>
           )}
         </div>

@@ -97,6 +97,7 @@ const MAX_LOTS = 20
 const ORDER_COOLDOWN_MS = 120
 const ARMED_STORAGE_KEY = 'scalping.armed'
 const CHART_TF_STORAGE_KEY = 'scalping.chartTf'
+const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
 const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
 
 type ScalpingExchange = 'NSE' | 'BSE' | 'NFO' | 'BFO' | 'MCX' | 'CDS'
@@ -157,6 +158,14 @@ function loadChartTf(): string {
     // ignore storage failures
   }
   return '1m'
+}
+
+function loadIndexLevels(): boolean {
+  try {
+    return localStorage.getItem(INDEX_LEVELS_STORAGE_KEY) !== '0'
+  } catch {
+    return true
+  }
 }
 
 function apiErrorMessage(e: unknown): string {
@@ -231,6 +240,7 @@ export default function Scalping() {
 
   // Predefined SL / Target (auto-attached to entries when toggled on)
   const [chartTheme, setChartTheme] = useState<ScalpThemeId>(loadScalpThemeId)
+  const [showIndexLevels, setShowIndexLevels] = useState<boolean>(loadIndexLevels)
   const [predefSlOn, setPredefSlOn] = useState(false)
   const [predefSlValue, setPredefSlValue] = useState('')
   const [predefSlUnit, setPredefSlUnit] = useState<'PTS' | 'PCT'>('PTS')
@@ -257,6 +267,14 @@ export default function Scalping() {
   useEffect(() => {
     saveControllerArmed(controllerArmed)
   }, [controllerArmed])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(INDEX_LEVELS_STORAGE_KEY, showIndexLevels ? '1' : '0')
+    } catch {
+      // ignore storage failures
+    }
+  }, [showIndexLevels])
 
   useEffect(() => {
     saveGamepadBindings(bindings)
@@ -2145,6 +2163,19 @@ export default function Scalping() {
                           ? `Spot (${activeSpotTriggerItems.length})`
                           : 'Spot SL/TP'}
                       </button>
+                      <button
+                        type="button"
+                        aria-pressed={showIndexLevels}
+                        onClick={() => setShowIndexLevels((v) => !v)}
+                        title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
+                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                          showIndexLevels
+                            ? 'border-[#94A3B8]/60 bg-[#1E293B] text-[#E2E8F0]'
+                            : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                        }`}
+                      >
+                        50s
+                      </button>
                       <span className="text-xs font-bold text-[#DFE2EB]">
                         {underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : '—'}
                       </span>
@@ -2206,6 +2237,8 @@ export default function Scalping() {
                       hasOpenPositions={openPositionsCount > 0}
                       pendingEntriesCount={activeSpotEntries.length}
                       activeSpotTriggersCount={activeSpotTriggerItems.length}
+                      showIndexLevels={showIndexLevels}
+                      onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
                     />
                   )}
                   {armedEntryPick && maximizedPane !== 'INDEX' && (
@@ -2250,6 +2283,8 @@ export default function Scalping() {
                     activeDrawTool={maximizedPane === 'INDEX' ? drawTool : null}
                     onDrawToolChange={setDrawTool}
                     drawApiRef={indexDrawApiRef}
+                    showIndexLevels={showIndexLevels}
+                    prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
                     onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
                   />
                 </div>
