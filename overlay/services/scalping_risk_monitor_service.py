@@ -1130,14 +1130,11 @@ class ScalpingRiskMonitor:
 
     # ------------------------------------------------------------------ external exit reconciler
     def _ensure_reconciler(self) -> None:
-        with self._lock:
-            if self._reconcile_thread is not None and self._reconcile_thread.is_alive():
-                return
-            self._reconcile_stop.clear()
-            self._reconcile_thread = threading.Thread(
-                target=self._reconcile_worker, name="scalping-reconcile", daemon=True
-            )
-            self._reconcile_thread.start()
+        # Disabled under eventlet: polling get_positionbook from this background
+        # worker at boot triggered "greenlet.error: Cannot switch to a different
+        # thread" and stalled HTTP workers. Manual/app-external exits are cleared
+        # cleanly on the next positionbook sync instead.
+        return
 
     def _reconcile_worker(self) -> None:
         from services.positionbook_service import get_positionbook
