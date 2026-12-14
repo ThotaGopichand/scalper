@@ -1,13 +1,21 @@
 /**
  * NiftyLevelsPrimitive — draws two background-layer (zOrder: 'bottom') visual
  * reference ladders for NIFTY 50 index charts without obstructing candles:
- *   1. Psychological round 00 / 50 price levels across the plot + crisp tags
- *      directly on the vertical price scale column.
+ *   1. Psychological round 00 / 50 price lines across the plot (behind candles)
+ *      plus NiftyLevelsAxisPrimitive (zOrder: 'normal') that paints crisp 00/50
+ *      tags directly onto the vertical price scale column (which openalgo-charts
+ *      clips out for 'bottom' primitives).
  *   2. Daily move +/-50, +/-100, ... levels measured from Previous Day Close
- *      (PDC) across the plot + compact pills inside the right plot edge.
+ *      (PDC) across the plot (behind candles) + compact pills inside the right edge.
  */
 
-import { computePriceLevels, type IPrimitive, type PrimitiveHost, type PrimitiveRenderContext, type ZOrder } from 'openalgo-charts'
+import {
+  computePriceLevels,
+  type IPrimitive,
+  type PrimitiveHost,
+  type PrimitiveRenderContext,
+  type ZOrder,
+} from 'openalgo-charts'
 
 export interface RoundLevelItem {
   price: number
@@ -142,6 +150,32 @@ function drawAxisPriceBadge(
   ctx.restore()
 }
 
+function optsEqual(a: NiftyLevelsOptions, b: NiftyLevelsOptions): boolean {
+  return (
+    a.visible === b.visible &&
+    a.compact === b.compact &&
+    a.baseStep === b.baseStep &&
+    a.prevClose === b.prevClose
+  )
+}
+
+function readScaleRange(rc: PrimitiveRenderContext): { minP: number; maxP: number } | null {
+  if (!rc.priceScale?.scaled) return null
+  const plotW = rc.plotWidth
+  const plotH = rc.plotHeight
+  if (!(plotW > 20) || !(plotH > 20)) return null
+  const pTop = rc.priceScale.yToPrice(0)
+  const pBottom = rc.priceScale.yToPrice(plotH)
+  if (!Number.isFinite(pTop) || !Number.isFinite(pBottom)) return null
+  const minP = Math.min(pTop, pBottom)
+  const maxP = Math.max(pTop, pBottom)
+  return maxP > minP ? { minP, maxP } : null
+}
+
+/**
+ * Background plot primitive (zOrder: 'bottom'): draws horizontal 00/50 lines,
+ * daily +/-50/+/-100/PDC lines, and right-edge daily pills strictly behind candles.
+ */
 export class NiftyLevelsPrimitive implements IPrimitive {
   private _opts: NiftyLevelsOptions
   private _host: PrimitiveHost | null = null
@@ -162,7 +196,6 @@ export class NiftyLevelsPrimitive implements IPrimitive {
   }
 
   zOrder(): ZOrder {
-    // Draw below candlesticks and overlays so candles stay 100% unobstructed.
     return 'bottom'
   }
 
@@ -180,14 +213,7 @@ export class NiftyLevelsPrimitive implements IPrimitive {
 
   setOptions(patch: Partial<NiftyLevelsOptions>): void {
     const next = { ...this._opts, ...patch }
-    if (
-      next.visible === this._opts.visible &&
-      next.compact === this._opts.compact &&
-      next.baseStep === this._opts.baseStep &&
-      next.prevClose === this._opts.prevClose
-    ) {
-      return
-    }
+    if (optsEqual(next, this._opts)) return
     this._opts = next
     this._host?.requestUpdate()
   }
@@ -223,17 +249,11 @@ export class NiftyLevelsPrimitive implements IPrimitive {
 
   draw(ctx: CanvasRenderingContext2D, rc: PrimitiveRenderContext): void {
     if (!this._opts.visible) return
-    if (!rc.priceScale?.scaled) return
+    const range = readScaleRange(rc)
+    if (!range) return
+    const { minP, maxP } = range
     const plotW = rc.plotWidth
     const plotH = rc.plotHeight
-    if (!(plotW > 20) || !(plotH > 20)) return
-
-    const pTop = rc.priceScale.yToPrice(0)
-    const pBottom = rc.priceScale.yToPrice(plotH)
-    if (!Number.isFinite(pTop) || !Number.isFinite(pBottom)) return
-    const minP = Math.min(pTop, pBottom)
-    const maxP = Math.max(pTop, pBottom)
-    if (maxP <= minP) return
 
     const dpr = rc.dpr
     const pxPerPt = plotH / (maxP - minP)
@@ -247,11 +267,9 @@ export class NiftyLevelsPrimitive implements IPrimitive {
 
     const wDev = Math.round(plotW * dpr)
     const hDev = Math.round(plotH * dpr)
-    const axisFontPx = compact ? 9 : 10
     const tagFontPx = compact ? 9 : 9.5
     const minLabelGapDev = (compact ? 14 : 16) * dpr
 
-    // 1. Plot horizontal lines (clipped strictly to plot area, behind candles).
     ctx.save()
     ctx.beginPath()
     ctx.rect(0, 0, wDev, hDev)
@@ -262,10 +280,10 @@ export class NiftyLevelsPrimitive implements IPrimitive {
       if (!Number.isFinite(yCss) || yCss < 0 || yCss > plotH) continue
       const yDev = Math.round(yCss * dpr) + 0.5
       ctx.strokeStyle = lvl.isHundred
-        ? 'rgba(148, 163, 184, 0.24)'
-        : 'rgba(148, 163, 184, 0.13)'
+        ? 'rgba(148, 163, 184, 0.34)'
+        : 'rgba(148, 163, 184, 0.18)'
       ctx.lineWidth = Math.max(1, Math.round(dpr))
-      ctx.setLineDash(lvl.isHundred ? [5 * dpr, 4 * dpr] : [2 * dpr, 4 * dpr])
+      ctx.setLineDash(lvl.isHundred ? [6 * dpr, 4 * dpr] : [2 * dpr, 4 * dpr])
       ctx.beginPath()
       ctx.moveTo(0, yDev)
       ctx.lineTo(wDev, yDev)
@@ -281,13 +299,13 @@ export class NiftyLevelsPrimitive implements IPrimitive {
         ctx.setLineDash([4 * dpr, 3 * dpr])
       } else if (dl.offset > 0) {
         ctx.strokeStyle = dl.isHundred
-          ? 'rgba(78, 222, 163, 0.22)'
-          : 'rgba(78, 222, 163, 0.12)'
+          ? 'rgba(78, 222, 163, 0.24)'
+          : 'rgba(78, 222, 163, 0.14)'
         ctx.setLineDash(dl.isHundred ? [6 * dpr, 4 * dpr] : [2 * dpr, 4 * dpr])
       } else {
         ctx.strokeStyle = dl.isHundred
-          ? 'rgba(248, 113, 113, 0.22)'
-          : 'rgba(248, 113, 113, 0.12)'
+          ? 'rgba(248, 113, 113, 0.24)'
+          : 'rgba(248, 113, 113, 0.14)'
         ctx.setLineDash(dl.isHundred ? [6 * dpr, 4 * dpr] : [2 * dpr, 4 * dpr])
       }
       ctx.lineWidth = Math.max(1, Math.round(dpr))
@@ -307,7 +325,6 @@ export class NiftyLevelsPrimitive implements IPrimitive {
     const pillH = Math.round((tagFontPx + 5) * dpr)
     const rightMargin = (compact ? 3 : 6) * dpr
 
-    // Draw major levels (PDC and +/-100s) before +/-50s so major labels win collisions.
     const orderedDaily = [...dailyLevels].sort((a, b) => {
       const rank = (d: DailyLevelItem) => (d.offset === 0 ? 0 : d.isHundred ? 1 : 2)
       return rank(a) - rank(b)
@@ -360,11 +377,70 @@ export class NiftyLevelsPrimitive implements IPrimitive {
     }
 
     ctx.restore()
+  }
+}
 
-    // 2. Vertical price scale tags for 00 and 50 round levels (drawn on price axis column).
-    // Draw 00 levels first so they never yield to 50 levels if the view is tight.
+/**
+ * Vertical scale badge primitive (zOrder: 'normal'): runs outside the plot clip
+ * after _paintAxisLadders so 00/50 badges render crisply on the price axis
+ * without touching any candle inside the plot.
+ */
+export class NiftyLevelsAxisPrimitive implements IPrimitive {
+  private _opts: NiftyLevelsOptions
+  private _host: PrimitiveHost | null = null
+
+  constructor(opts: NiftyLevelsOptions) {
+    this._opts = { ...opts }
+  }
+
+  attached(host: PrimitiveHost): void {
+    this._host = host
+  }
+
+  detached(): void {
+    this._host = null
+  }
+
+  zOrder(): ZOrder {
+    return 'normal'
+  }
+
+  autoscaleInfo(): null {
+    return null
+  }
+
+  hitTest(): null {
+    return null
+  }
+
+  hitBounds(): null {
+    return null
+  }
+
+  setOptions(patch: Partial<NiftyLevelsOptions>): void {
+    const next = { ...this._opts, ...patch }
+    if (optsEqual(next, this._opts)) return
+    this._opts = next
+    this._host?.requestUpdate()
+  }
+
+  draw(ctx: CanvasRenderingContext2D, rc: PrimitiveRenderContext): void {
+    if (!this._opts.visible) return
+    const range = readScaleRange(rc)
+    if (!range) return
+    const { minP, maxP } = range
+    const plotH = rc.plotHeight
+    const dpr = rc.dpr
+    const pxPerPt = plotH / (maxP - minP)
+    const compact = Boolean(this._opts.compact)
+    const step = pickAdaptiveLevelStep(pxPerPt, this._opts.baseStep ?? 50, compact ? 16 : 18)
+    const roundLevels = computeRoundLevels(minP, maxP, step)
+
+    const axisFontPx = compact ? 9 : 10
+    const minLabelGapDev = (compact ? 14 : 16) * dpr
     const orderedRound = [...roundLevels].sort((a, b) => Number(b.isHundred) - Number(a.isHundred))
     const drawnAxisYs: number[] = []
+
     for (const lvl of orderedRound) {
       const yCss = rc.priceScale.priceToY(lvl.price)
       if (!Number.isFinite(yCss) || yCss < 4 || yCss > plotH - 4) continue
@@ -379,9 +455,9 @@ export class NiftyLevelsPrimitive implements IPrimitive {
           rc,
           yDev,
           label,
-          'rgba(30, 41, 59, 0.92)',
-          'rgba(148, 163, 184, 0.55)',
-          '#E2E8F0',
+          'rgba(51, 65, 85, 0.94)',
+          'rgba(148, 163, 184, 0.78)',
+          '#F8FAFC',
           axisFontPx
         )
       } else {
@@ -390,9 +466,9 @@ export class NiftyLevelsPrimitive implements IPrimitive {
           rc,
           yDev,
           label,
-          'rgba(21, 26, 34, 0.78)',
-          'rgba(100, 116, 139, 0.35)',
-          '#94A3B8',
+          'rgba(24, 31, 42, 0.88)',
+          'rgba(100, 116, 139, 0.48)',
+          '#CBD5E1',
           axisFontPx
         )
       }

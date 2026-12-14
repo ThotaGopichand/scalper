@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   computeDailyMoveLevels,
   computeRoundLevels,
+  NiftyLevelsAxisPrimitive,
   NiftyLevelsPrimitive,
   pickAdaptiveLevelStep,
 } from './niftyLevelsPrimitive'
@@ -38,10 +39,14 @@ describe('niftyLevelsPrimitive helpers', () => {
     expect(computeDailyMoveLevels(26000, 25800, 25900, 50)).toEqual([])
   })
 
-  it('NiftyLevelsPrimitive renders behind candles without affecting autoscale', () => {
+  it('NiftyLevelsPrimitive renders behind candles and NiftyLevelsAxisPrimitive draws axis badges unclipped', () => {
     const prim = new NiftyLevelsPrimitive({ visible: true, prevClose: 25920 })
+    const axisPrim = new NiftyLevelsAxisPrimitive({ visible: true, prevClose: 25920 })
     expect(prim.zOrder()).toBe('bottom')
     expect(prim.autoscaleInfo()).toBeNull()
     expect(prim.hitTest()).toBeNull()
+    expect(axisPrim.zOrder()).toBe('normal')
+    expect(axisPrim.autoscaleInfo()).toBeNull()
+    expect(axisPrim.hitTest()).toBeNull()
   })
 })

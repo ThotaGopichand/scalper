@@ -41,7 +41,10 @@ import type { DrawingController } from 'openalgo-charts/draw'
 import { type MutableRefObject, useEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { useMarketData } from '@/hooks/useMarketData'
-import { NiftyLevelsPrimitive } from '@/lib/niftyLevelsPrimitive'
+import {
+  NiftyLevelsAxisPrimitive,
+  NiftyLevelsPrimitive,
+} from '@/lib/niftyLevelsPrimitive'
 import {
   applyScalpDrawTool,
   attachScalpDrawings,
@@ -330,7 +333,10 @@ export function ScalpChart({
   const candleRef = useRef<SeriesApi | null>(null)
   const volRef = useRef<SeriesApi | null>(null)
   const priceLinesRef = useRef<IPrimitive[]>([])
-  const indexLevelsPrimRef = useRef<NiftyLevelsPrimitive | null>(null)
+  const indexLevelsPrimRef = useRef<{
+    bg: NiftyLevelsPrimitive
+    axis: NiftyLevelsAxisPrimitive
+  } | null>(null)
   const indexLevelsOptsRef = useRef({
     visible: Boolean(showIndexLevels),
     compact: Boolean(compact),
@@ -478,14 +484,17 @@ export function ScalpChart({
     appliedPriceKeyRef.current = ''
 
     if (typeof chart.addPrimitive === 'function') {
-      const levelsPrim = new NiftyLevelsPrimitive({
+      const opts = {
         visible: indexLevelsOptsRef.current.visible,
         compact: indexLevelsOptsRef.current.compact,
         baseStep: 50,
         prevClose: indexLevelsOptsRef.current.prevClose,
-      })
-      chart.addPrimitive(levelsPrim)
-      indexLevelsPrimRef.current = levelsPrim
+      }
+      const bg = new NiftyLevelsPrimitive(opts)
+      const axis = new NiftyLevelsAxisPrimitive(opts)
+      chart.addPrimitive(bg)
+      chart.addPrimitive(axis)
+      indexLevelsPrimRef.current = { bg, axis }
     }
 
     const applyInitialViewport = (arr: Candle[]) => {
@@ -887,7 +896,8 @@ export function ScalpChart({
       priceLinesRef.current = []
       if (indexLevelsPrimRef.current) {
         try {
-          chart.removePrimitive?.(indexLevelsPrimRef.current)
+          chart.removePrimitive?.(indexLevelsPrimRef.current.bg)
+          chart.removePrimitive?.(indexLevelsPrimRef.current.axis)
         } catch {
           /* already detached */
         }
@@ -1290,12 +1300,14 @@ export function ScalpChart({
     prevClose: resolvedPrevClose,
   }
   useEffect(() => {
-    indexLevelsPrimRef.current?.setOptions({
+    const opts = {
       visible: Boolean(showIndexLevels),
       compact: Boolean(compact),
       baseStep: 50,
       prevClose: resolvedPrevClose,
-    })
+    }
+    indexLevelsPrimRef.current?.bg.setOptions(opts)
+    indexLevelsPrimRef.current?.axis.setOptions(opts)
   }, [showIndexLevels, compact, resolvedPrevClose])
   if (ltp != null && Number.isFinite(ltp) && ltp > 0) {
     lastLtpRef.current = ltp
