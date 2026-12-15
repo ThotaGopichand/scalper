@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { buildTradeSessions, sortOrdersByTimeDesc } from '@/lib/scalpingBooks'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import type { ScalpingPositionRow } from '@/types/scalping'
 
@@ -31,6 +32,7 @@ export interface DrawerTradeRow {
   quantity: number
   average_price?: number
   exchange?: string
+  product?: string
   timestamp?: string
 }
 
@@ -49,7 +51,7 @@ interface PositionDrawerProps {
 
 type DrawerTab = 'positions' | 'orders' | 'trades'
 type OrdersFilter = 'all' | 'complete' | 'issues'
-type TradesView = 'summary' | 'fills'
+type TradesView = 'trades' | 'summary' | 'fills'
 
 export interface ParsedOptionSymbol {
   kind: 'CE' | 'PE' | 'OTHER'
@@ -177,7 +179,7 @@ export function PositionDrawer({
 }: PositionDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('positions')
   const [ordersFilter, setOrdersFilter] = useState<OrdersFilter>('all')
-  const [tradesView, setTradesView] = useState<TradesView>('summary')
+  const [tradesView, setTradesView] = useState<TradesView>('trades')
 
   useEffect(() => {
     if (!open) return
@@ -197,14 +199,17 @@ export function PositionDrawer({
   const tradeSummaryRows = positionRows.filter(
     (r) => r.buyQty > 0 || r.sellQty > 0 || r.netQty !== 0
   )
-  const completeOrdersCount = orders.filter(
+  const sortedOrders = sortOrdersByTimeDesc(orders)
+  const sortedFills = sortOrdersByTimeDesc(trades)
+  const tradeSessions = buildTradeSessions(trades, positionRows)
+  const completeOrdersCount = sortedOrders.filter(
     (o) => normalizeOrderCategory(o.order_status) === 'complete'
   ).length
-  const issueOrdersCount = orders.filter((o) => {
+  const issueOrdersCount = sortedOrders.filter((o) => {
     const cat = normalizeOrderCategory(o.order_status)
     return cat === 'cancelled' || cat === 'rejected'
   }).length
-  const filteredOrders = orders.filter((o) => {
+  const filteredOrders = sortedOrders.filter((o) => {
     if (ordersFilter === 'all') return true
     const cat = normalizeOrderCategory(o.order_status)
     if (ordersFilter === 'complete') return cat === 'complete'
@@ -303,7 +308,7 @@ export function PositionDrawer({
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
             }`}
           >
-            Trades ({tradeSummaryRows.length})
+            Trades ({tradeSessions.length})
           </button>
         </div>
 
@@ -530,12 +535,23 @@ export function PositionDrawer({
             </>
           )}
 
-          {/* TRADES TAB (Summary with Buy Avg & Sell Avg | Raw Fills Toggle) */}
+          {/* TRADES TAB (Per Round-Trip Trade | Contract Summary | Raw Fills Toggle) */}
           {tab === 'trades' && (
             <>
-              {(tradeSummaryRows.length > 0 || trades.length > 0) && (
+              {(tradeSessions.length > 0 || tradeSummaryRows.length > 0 || sortedFills.length > 0) && (
                 <div className="flex items-center justify-between pb-1">
                   <div className="inline-flex rounded border border-[#2D3137] bg-[#10141A] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setTradesView('trades')}
+                      className={`rounded-sm px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+                        tradesView === 'trades'
+                          ? 'bg-[#262A31] text-[#4EDEA3]'
+                          : 'text-[#86948A] hover:text-[#DFE2EB]'
+                      }`}
+                    >
+                      Trades ({tradeSessions.length})
+                    </button>
                     <button
                       type="button"
                       onClick={() => setTradesView('summary')}
@@ -556,16 +572,116 @@ export function PositionDrawer({
                           : 'text-[#86948A] hover:text-[#DFE2EB]'
                       }`}
                     >
-                      Fills ({trades.length})
+                      Fills ({sortedFills.length})
                     </button>
                   </div>
                   <span className="font-mono text-[10px] text-[#86948A]">
-                    {tradesView === 'summary' ? 'Buy / Sell Avg' : 'Individual fills'}
+                    {tradesView === 'trades'
+                      ? 'Per trade'
+                      : tradesView === 'summary'
+                        ? 'Contract avg'
+                        : 'Individual fills'}
                   </span>
                 </div>
               )}
 
-              {tradesView === 'summary' ? (
+              {tradesView === 'trades' ? (
+                tradeSessions.length > 0 ? (
+                  tradeSessions.map((s) => {
+                    const dec = priceDecimals(s.exchange)
+                    const parsed = parseContractLabel(s.symbol)
+                    const isUp = s.totalPnl >= 0
+                    const startStr = formatShortTime(s.startTimestamp)
+                    const endStr = formatShortTime(s.endTimestamp)
+                    const timeSpan =
+                      startStr && endStr
+                        ? startStr === endStr
+                          ? startStr
+                          : `${startStr} → ${endStr}`
+                        : startStr || endStr
+
+                    return (
+                      <article
+                        key={s.id}
+                        className="space-y-2 rounded-md border border-[#2D3137] bg-[#1C2026] p-2.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <ContractTypeIcon kind={parsed.kind} />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate font-mono text-xs font-bold text-[#DFE2EB]">
+                                  {parsed.display}
+                                </span>
+                                <span className="rounded bg-[#10141A] px-1 py-0.5 font-mono text-[9px] font-semibold text-[#86948A]">
+                                  #{s.tradeIndex}
+                                </span>
+                                <span
+                                  className={`rounded px-1 py-0.5 font-mono text-[9px] font-semibold uppercase ${
+                                    s.isOpen
+                                      ? 'bg-[#003824]/70 text-[#4EDEA3]'
+                                      : 'bg-[#262A31] text-[#86948A]'
+                                  }`}
+                                >
+                                  {s.isOpen
+                                    ? `OPEN ${s.netQty > 0 ? `+${s.netQty}` : s.netQty}`
+                                    : 'CLOSED'}
+                                </span>
+                              </div>
+                              <div className="font-mono text-[10px] text-[#86948A]">
+                                {timeSpan ? `${timeSpan} · ` : ''}
+                                {parsed.subtitle ? `${parsed.subtitle} · ` : ''}
+                                {s.product || 'NRML'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-right">
+                            <div
+                              className={`font-mono text-xs font-bold tabular-nums ${
+                                isUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                              }`}
+                            >
+                              {formatInrSigned(s.totalPnl)}
+                            </div>
+                            {s.spreadPts !== null && (
+                              <div
+                                className={`font-mono text-[10px] tabular-nums ${
+                                  s.spreadPts >= 0 ? 'text-[#4EDEA3]/80' : 'text-[#FFB4AB]/80'
+                                }`}
+                              >
+                                {s.spreadPts >= 0 ? '+' : ''}
+                                {s.spreadPts.toFixed(dec)} pts
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1">
+                            <div className="font-mono text-[9px] font-semibold uppercase text-[#4EDEA3]/80">
+                              Buy Avg {s.buyQty > 0 ? `(${s.buyQty})` : ''}
+                            </div>
+                            <div className="font-mono text-xs font-semibold tabular-nums text-[#4EDEA3]">
+                              {s.buyAvg > 0 ? `₹${s.buyAvg.toFixed(dec)}` : '—'}
+                            </div>
+                          </div>
+                          <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1">
+                            <div className="font-mono text-[9px] font-semibold uppercase text-[#EF4444]/80">
+                              Sell Avg {s.sellQty > 0 ? `(${s.sellQty})` : ''}
+                            </div>
+                            <div className="font-mono text-xs font-semibold tabular-nums text-[#EF4444]">
+                              {s.sellAvg > 0 ? `₹${s.sellAvg.toFixed(dec)}` : '—'}
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    )
+                  })
+                ) : (
+                  <div className="py-10 text-center text-xs text-[#86948A]">No trades today</div>
+                )
+              ) : tradesView === 'summary' ? (
                 tradeSummaryRows.length > 0 ? (
                   tradeSummaryRows.map((r) => {
                     const dec = priceDecimals(r.exchange)
@@ -651,8 +767,8 @@ export function PositionDrawer({
                 ) : (
                   <div className="py-10 text-center text-xs text-[#86948A]">No trades today</div>
                 )
-              ) : trades.length > 0 ? (
-                trades.map((t) => {
+              ) : sortedFills.length > 0 ? (
+                sortedFills.map((t) => {
                   const parsed = parseContractLabel(t.symbol)
                   const isBuy = (t.action || '').toUpperCase() === 'BUY'
                   const timeStr = formatShortTime(t.timestamp)

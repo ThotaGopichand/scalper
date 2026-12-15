@@ -117,17 +117,26 @@ describe('PositionDrawer formatting and tabs', () => {
     expect(screen.getByText('25800 CE')).toBeTruthy()
     expect(screen.queryByText('25700 PE')).toBeNull()
 
-    // Orders tab renders status badges, timestamps, and Done/Cxl filter pills.
+    // Orders tab sorts newest-first and renders status badges, timestamps, and Done/Cxl filter pills.
     fireEvent.click(screen.getByRole('button', { name: 'Orders (2)' }))
     expect(screen.getByText('COMPLETE')).toBeTruthy()
     expect(screen.getByText('CANCELLED')).toBeTruthy()
     expect(screen.getByText('10:05:12 · #ORD1')).toBeTruthy()
+    expect(screen.getByText('10:07:45 · #ORD2')).toBeTruthy()
+    const orderArticles = screen.getAllByRole('article')
+    expect(orderArticles[0].textContent).toContain('#ORD2')
+    expect(orderArticles[1].textContent).toContain('#ORD1')
     fireEvent.click(screen.getByRole('button', { name: 'Done (1)' }))
     expect(screen.queryByText('CANCELLED')).toBeNull()
     expect(screen.getByText('COMPLETE')).toBeTruthy()
 
-    // Trades tab defaults to Summary showing Buy Avg and Sell Avg across positions, with Fills toggle.
-    fireEvent.click(screen.getByRole('button', { name: 'Trades (2)' }))
+    // Trades tab defaults to per-trade view (showing open/reconstructed sessions + fallback carryforward row).
+    fireEvent.click(screen.getByRole('button', { name: 'Trades (1)' }))
+    expect(screen.getByText('25800 CE')).toBeTruthy()
+    expect(screen.getByText('#1')).toBeTruthy()
+
+    // Summary subview shows contract aggregate Buy Avg / Sell Avg including closed rows.
+    fireEvent.click(screen.getByRole('button', { name: 'Summary (2)' }))
     expect(screen.getByText('25700 PE')).toBeTruthy()
     expect(screen.getByText('₹90.00')).toBeTruthy()
     expect(screen.getByText('₹100.00')).toBeTruthy()
@@ -135,5 +144,116 @@ describe('PositionDrawer formatting and tabs', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Fills (1)' }))
     expect(screen.getByText('10:05:12 · #ORD1')).toBeTruthy()
+  })
+
+  it('displays 3 separate trades on the same strike instead of a single aggregate row', () => {
+    const aggRow: ScalpingPositionRow = {
+      symbol: 'NIFTY15DEC2625900CE',
+      exchange: 'NFO',
+      product: 'NRML',
+      side: '-',
+      netQty: 0,
+      ltp: 150,
+      sl: null,
+      target: null,
+      trailingStep: null,
+      realizedPnl: 1950,
+      unrealizedPnl: 0,
+      totalPnl: 1950,
+      avgPrice: 0,
+      buyQty: 195,
+      buyAvg: 110,
+      sellQty: 195,
+      sellAvg: 120,
+    }
+
+    render(
+      <PositionDrawer
+        open
+        onClose={vi.fn()}
+        positionRows={[aggRow]}
+        orders={[]}
+        trades={[
+          {
+            orderid: 'T4',
+            symbol: 'NIFTY15DEC2625900CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'SELL',
+            quantity: 65,
+            average_price: 118,
+            timestamp: '15-Dec-2026 10:15:00',
+          },
+          {
+            orderid: 'T1',
+            symbol: 'NIFTY15DEC2625900CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'BUY',
+            quantity: 65,
+            average_price: 95,
+            timestamp: '15-Dec-2026 09:20:00',
+          },
+          {
+            orderid: 'T5',
+            symbol: 'NIFTY15DEC2625900CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'BUY',
+            quantity: 65,
+            average_price: 125,
+            timestamp: '15-Dec-2026 11:00:00',
+          },
+          {
+            orderid: 'T3',
+            symbol: 'NIFTY15DEC2625900CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'BUY',
+            quantity: 65,
+            average_price: 110,
+            timestamp: '15-Dec-2026 10:05:00',
+          },
+          {
+            orderid: 'T2',
+            symbol: 'NIFTY15DEC2625900CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'SELL',
+            quantity: 65,
+            average_price: 112,
+            timestamp: '15-Dec-2026 09:30:00',
+          },
+          {
+            orderid: 'T6',
+            symbol: 'NIFTY15DEC2625900CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'SELL',
+            quantity: 65,
+            average_price: 130,
+            timestamp: '15-Dec-2026 11:10:00',
+          },
+        ]}
+        mtm={1950}
+        onCloseRow={vi.fn()}
+        onEditSL={vi.fn()}
+        onCancelAll={vi.fn()}
+        onCloseAll={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trades (3)' }))
+    const cards = screen.getAllByRole('article')
+    expect(cards).toHaveLength(3)
+    expect(cards[0].textContent).toContain('#3')
+    expect(cards[0].textContent).toContain('₹125.00')
+    expect(cards[0].textContent).toContain('₹130.00')
+    expect(cards[1].textContent).toContain('#2')
+    expect(cards[1].textContent).toContain('₹110.00')
+    expect(cards[1].textContent).toContain('₹118.00')
+    expect(cards[2].textContent).toContain('#1')
+    expect(cards[2].textContent).toContain('₹95.00')
+    expect(cards[2].textContent).toContain('₹112.00')
   })
 })
