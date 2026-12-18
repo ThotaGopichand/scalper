@@ -1,6 +1,64 @@
 import type { ScalpPositionLine } from '@/components/scalping/ScalpChart'
 import type { SLState } from '@/hooks/useTrailingSL'
-import type { ScalpingAction, ScalpingPositionRow, SelectedLeg } from '@/types/scalping'
+import type {
+  ScalpingAction,
+  ScalpingPositionRow,
+  ScalpingProduct,
+  SelectedLeg,
+} from '@/types/scalping'
+
+export interface PredefSLConfig {
+  slOn: boolean
+  slValue: string
+  slUnit: 'PTS' | 'PCT'
+  tgtOn: boolean
+  tgtValue: string
+  tgtUnit: 'PTS' | 'PCT'
+  trailStep?: string
+}
+
+export function buildPredefinedSLState(params: {
+  leg: SelectedLeg
+  action: ScalpingAction
+  quantity: number
+  product: ScalpingProduct
+  ltp: number
+  cfg: PredefSLConfig
+}): SLState | null {
+  const { leg, action, quantity, product, ltp, cfg } = params
+  if ((!cfg.slOn && !cfg.tgtOn) || !(ltp > 0)) return null
+  const toPts = (val: string, unit: 'PTS' | 'PCT') => {
+    const n = Number(val)
+    if (!Number.isFinite(n) || n <= 0) return 0
+    return unit === 'PCT' ? (ltp * n) / 100 : n
+  }
+  const slPts = cfg.slOn ? toPts(cfg.slValue, cfg.slUnit) : 0
+  const tgtPts = cfg.tgtOn ? toPts(cfg.tgtValue, cfg.tgtUnit) : 0
+  if (slPts <= 0 && tgtPts <= 0) return null
+
+  const isBuy = action === 'BUY'
+  const initialSl = slPts > 0 ? (isBuy ? ltp - slPts : ltp + slPts) : noSlValue(action)
+  const target = tgtPts > 0 ? (isBuy ? ltp + tgtPts : ltp - tgtPts) : 0
+  const rawTrail = Number(cfg.trailStep ?? '')
+  const trailVal = slPts > 0 && Number.isFinite(rawTrail) && rawTrail > 0 ? rawTrail : 0
+
+  return {
+    symbol: leg.symbol,
+    exchange: leg.exchange,
+    product,
+    side: action,
+    entry: ltp,
+    quantity,
+    initialSl,
+    trailingEnabled: trailVal > 0,
+    trailingStep: trailVal,
+    highestPrice: ltp,
+    lowestPrice: ltp,
+    currentSl: initialSl,
+    target,
+    active: true,
+  }
+}
 
 export const NO_SHORT_SL_SENTINEL = 1_000_000_000
 

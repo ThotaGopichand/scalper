@@ -40,6 +40,7 @@ import type { ScalpDrawTool } from '@/lib/scalpingDrawings'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import {
+  buildPredefinedSLState,
   buildUpdatedSLFromDrag,
   clearLevelFromSL,
   formatSLBadge,
@@ -76,13 +77,13 @@ const VOL_STORAGE_KEY = 'scalping.mobile.vol'
 const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
 const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
 
-type MobileLayoutMode = 'split' | 'pip' | 'single'
+type MobileLayoutMode = 'split' | 'single'
 
 function loadLayoutMode(): MobileLayoutMode {
   try {
     const v = localStorage.getItem(SPLIT_STORAGE_KEY)
-    if (v === 'pip' || v === 'single' || v === 'split') return v
-    if (v === '0') return 'single'
+    if (v === 'single' || v === '0') return 'single'
+    if (v === 'split' || v === 'pip') return 'split'
   } catch {
     // ignore storage failures
   }
@@ -211,6 +212,7 @@ export default function MobileScalping() {
   const [predefTgtOn, setPredefTgtOn] = useState(false)
   const [predefTgtValue, setPredefTgtValue] = useState('')
   const [predefTgtUnit, setPredefTgtUnit] = useState<'PTS' | 'PCT'>('PTS')
+  const [predefTrailStep, setPredefTrailStep] = useState('')
 
   useEffect(() => {
     try {
@@ -628,6 +630,7 @@ export default function MobileScalping() {
     tgtOn: predefTgtOn,
     tgtValue: predefTgtValue,
     tgtUnit: predefTgtUnit,
+    trailStep: predefTrailStep,
   }
   const predefRef = useRef(predefConfig)
   useInsertionEffect(() => {
@@ -1031,40 +1034,19 @@ export default function MobileScalping() {
 
   const attachPredefinedSL = useCallback(
     (leg: SelectedLeg, action: ScalpingAction, quantity: number, prod: ScalpingProduct) => {
-      const cfg = predefRef.current
-      if (!cfg.slOn && !cfg.tgtOn) return
       const ltp =
         liveLtpRef.current(leg.symbol, leg.exchange) ??
         marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
       if (!ltp || ltp <= 0) return
-      const toPts = (val: string, unit: 'PTS' | 'PCT') => {
-        const n = Number(val)
-        if (!Number.isFinite(n) || n <= 0) return 0
-        return unit === 'PCT' ? (ltp * n) / 100 : n
-      }
-      const slPts = cfg.slOn ? toPts(cfg.slValue, cfg.slUnit) : 0
-      const tgtPts = cfg.tgtOn ? toPts(cfg.tgtValue, cfg.tgtUnit) : 0
-      if (slPts <= 0 && tgtPts <= 0) return
-      const isBuy = action === 'BUY'
-      const initialSl =
-        slPts > 0 ? (isBuy ? ltp - slPts : ltp + slPts) : isBuy ? 0 : Number.MAX_SAFE_INTEGER
-      const target = tgtPts > 0 ? (isBuy ? ltp + tgtPts : ltp - tgtPts) : 0
-      setSL({
-        symbol: leg.symbol,
-        exchange: leg.exchange,
-        product: prod,
-        side: action,
-        entry: ltp,
+      const next = buildPredefinedSLState({
+        leg,
+        action,
         quantity,
-        initialSl,
-        trailingEnabled: false,
-        trailingStep: 0,
-        highestPrice: ltp,
-        lowestPrice: ltp,
-        currentSl: initialSl,
-        target,
-        active: true,
+        product: prod,
+        ltp,
+        cfg: predefRef.current,
       })
+      if (next) setSL(next)
     },
     [setSL]
   )
@@ -1202,7 +1184,7 @@ export default function MobileScalping() {
 
   const handleCycleLayout = () => {
     setLayoutMode((prev) => {
-      const next: MobileLayoutMode = prev === 'split' ? 'pip' : prev === 'pip' ? 'single' : 'split'
+      const next: MobileLayoutMode = prev === 'split' ? 'single' : 'split'
       if (next !== 'single' && activeSide === 'INDEX') setActiveSide('CE')
       return next
     })
@@ -1226,11 +1208,10 @@ export default function MobileScalping() {
   }
 
   const splitMode = layoutMode === 'split'
-  const pipMode = layoutMode === 'pip'
   const showIndexChart =
     splitMode || (layoutMode === 'single' && activeSide === 'INDEX') || maximizedPane === 'INDEX'
   const showOptionChart =
-    splitMode || pipMode || activeSide !== 'INDEX' || maximizedPane === 'OPTION'
+    splitMode || activeSide !== 'INDEX' || maximizedPane === 'OPTION'
 
   const lotSize = ceLeg?.lotsize || peLeg?.lotsize || 0
   const ceQty = lots * (ceLeg?.lotsize || 0)
@@ -1284,16 +1265,14 @@ export default function MobileScalping() {
             <button
               type="button"
               onClick={handleCycleLayout}
-              title="Cycle chart layout: 2-Chart → PiP → 1-Chart"
+              title="Toggle 2-Chart / 1-Chart layout"
               className={`rounded-full border px-2 py-1 text-[10px] font-semibold transition-colors ${
                 splitMode
                   ? 'border-[#4EDEA3] bg-[#3C4A42] text-[#4EDEA3]'
-                  : pipMode
-                    ? 'border-[#38BDF8] bg-[#0C2D48] text-[#38BDF8]'
-                    : 'border-[#2D3137] bg-[#1C2026] text-[#DFE2EB]'
+                  : 'border-[#2D3137] bg-[#1C2026] text-[#DFE2EB]'
               }`}
             >
-              {splitMode ? '2-Chart' : pipMode ? 'PiP' : '1-Chart'}
+              {splitMode ? '2-Chart' : '1-Chart'}
             </button>
 
             <button
@@ -1382,7 +1361,7 @@ export default function MobileScalping() {
                 <BarChart2 className="h-3 w-3" />
                 Vol
               </button>
-              {(splitMode || pipMode) && (
+              {splitMode && (
                 <button
                   type="button"
                   onClick={() => setAlignNonce((n) => n + 1)}
@@ -1833,7 +1812,7 @@ export default function MobileScalping() {
                     hideVolume={!showVolume}
                     themeId={chartTheme}
                     linkGroup={
-                      maximizedPane === null && (splitMode || pipMode) ? chartLinkGroup : null
+                      maximizedPane === null && splitMode ? chartLinkGroup : null
                     }
                     alignNonce={alignNonce}
                     positionLine={activeOptPosLine}
@@ -1846,76 +1825,6 @@ export default function MobileScalping() {
                     onDrawToolChange={setDrawTool}
                     drawApiRef={optionDrawApiRef}
                     onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
-                  />
-                </div>
-              </section>
-            )}
-
-            {/* Picture-in-Picture Index Mini-Chart Overlay when layoutMode === 'pip' */}
-            {pipMode && maximizedPane === null && (
-              <section
-                aria-label={`${underlying} mini chart`}
-                className="pointer-events-auto absolute right-12 top-9 z-20 flex h-[94px] w-[144px] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#10141A]/95 shadow-2xl"
-              >
-                <div className="flex shrink-0 items-center justify-between border-b border-[#2D3137] bg-[#181C22]/90 px-1.5 py-0.5 font-mono text-[9px] text-[#DFE2EB]">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectSide('INDEX')}
-                    title="Expand Index chart"
-                    className="flex flex-1 items-center justify-between pr-1 hover:text-[#4EDEA3]"
-                  >
-                    <span className="font-semibold">{underlying}</span>
-                    <span className={spotUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'}>
-                      {underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(0) : '—'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIndexTriggerOpen(true)}
-                    disabled={!underlyingSym || openPositionsCount === 0}
-                    title={
-                      openPositionsCount === 0
-                        ? 'Open a position to set Spot SL/TP'
-                        : 'Set Spot Exit Trigger'
-                    }
-                    className={`rounded px-1 text-[8px] font-bold disabled:cursor-not-allowed disabled:opacity-40 ${
-                      activeSpotTriggerItems.length > 0
-                        ? 'bg-[#003824] text-[#4EDEA3]'
-                        : 'bg-[#262A31] text-[#86948A]'
-                    }`}
-                  >
-                    {activeSpotTriggerItems.length > 0 ? activeSpotTriggerItems.length : 'X'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => enterFullscreenPane('INDEX')}
-                    title="Fullscreen horizontal Index chart"
-                    aria-label="Fullscreen mini Index chart"
-                    className="ml-0.5 rounded bg-[#262A31] p-0.5 text-[#86948A] hover:text-[#DFE2EB]"
-                  >
-                    <Maximize2 className="h-2.5 w-2.5" />
-                  </button>
-                </div>
-                <div className="relative flex-1 min-h-0">
-                  <ScalpChart
-                    symbol={underlyingSym}
-                    exchange={underlyingExch}
-                    interval={chartTf}
-                    title={underlying}
-                    showOhlc={false}
-                    hideLegend
-                    hideVolume
-                    hideTimeAxis
-                    compact
-                    priceAxisWidth={38}
-                    visibleBars={24}
-                    themeId={chartTheme}
-                    linkGroup={chartLinkGroup}
-                    alignNonce={alignNonce}
-                    spotTriggers={activeSpotTriggerItems}
-                    spotEntries={activeSpotEntryItems}
-                    showIndexLevels={showIndexLevels}
-                    prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
                   />
                 </div>
               </section>
@@ -2122,6 +2031,8 @@ export default function MobileScalping() {
         onPredefTgtValueChange={setPredefTgtValue}
         predefTgtUnit={predefTgtUnit}
         onPredefTgtUnitChange={setPredefTgtUnit}
+        predefTrailStep={predefTrailStep}
+        onPredefTrailStepChange={setPredefTrailStep}
         chartTheme={chartTheme}
         onChartThemeChange={setChartTheme}
       />

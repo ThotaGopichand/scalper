@@ -198,6 +198,7 @@ class ScalpingRiskMonitor:
         self._sync_thread: threading.Thread | None = None
         self._rule_seen_at: dict[str, float] = {}
         self._risk_snap: dict[str, dict] = {}  # mode -> live daily -20% MTM snapshot
+        self._boot_risk_hydrated: set[str] = set()
         self._risk_kill_inflight: set[str] = set()
         self._last_risk_kill_attempt: dict[str, float] = {}
         self._reconcile_stop = threading.Event()
@@ -374,6 +375,18 @@ class ScalpingRiskMonitor:
             )
             to_remove = self._subscribed - wanted_syms
             has_exit_rules = bool(self._states or self._index_triggers)
+            need_risk_boot = bool(
+                cur_mode
+                and cur_mode not in self._risk_snap
+                and cur_mode not in self._boot_risk_hydrated
+            )
+
+        if need_risk_boot and cur_mode:
+            auth = self._resolve_auth()
+            if auth is not None:
+                with self._lock:
+                    self._boot_risk_hydrated.add(cur_mode)
+                self._trigger_risk_resync(cur_mode, *auth)
 
         if has_exit_rules:
             self._ensure_reconciler()

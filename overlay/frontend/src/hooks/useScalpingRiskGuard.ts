@@ -63,27 +63,11 @@ export function useScalpingRiskGuard(appMode?: string) {
 
   const riskGuard = liveOverride ?? query.data ?? null
 
-  const saveConfig = useCallback(
-    async (cfg: {
-      max_trade_loss_pct?: number
-      reset_win_pct?: number
-      streak_limit?: number
-      max_daily_loss_pct?: number
-    }) => {
-      const resp = await scalpingApi.updateRiskGuardConfig(cfg)
-      setLiveOverride(resp.data)
-      qc.setQueryData([...RISK_GUARD_QUERY_KEY, appMode ?? 'default'], resp.data)
-      return resp.data
-    },
-    [appMode, qc]
-  )
-
   return {
     riskGuard,
     isLocked: Boolean(riskGuard?.is_locked),
     lockReason: riskGuard?.lock_reason ?? null,
     refreshRiskGuard,
-    saveConfig,
     isLoading: query.isLoading,
   }
 }

@@ -67,6 +67,7 @@ import {
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import {
+  buildPredefinedSLState,
   buildUpdatedSLFromDrag,
   clearLevelFromSL,
   formatSLBadge,
@@ -249,6 +250,7 @@ export default function Scalping() {
   const [predefTgtOn, setPredefTgtOn] = useState(false)
   const [predefTgtValue, setPredefTgtValue] = useState('')
   const [predefTgtUnit, setPredefTgtUnit] = useState<'PTS' | 'PCT'>('PTS')
+  const [predefTrailStep, setPredefTrailStep] = useState('')
 
   useEffect(() => {
     try {
@@ -585,6 +587,7 @@ export default function Scalping() {
     tgtOn: predefTgtOn,
     tgtValue: predefTgtValue,
     tgtUnit: predefTgtUnit,
+    trailStep: predefTrailStep,
   }
   const predefRef = useRef(predefConfig)
   useInsertionEffect(() => {
@@ -1004,40 +1007,19 @@ export default function Scalping() {
 
   const attachPredefinedSL = useCallback(
     (leg: SelectedLeg, action: ScalpingAction, quantity: number, prod: ScalpingProduct) => {
-      const cfg = predefRef.current
-      if (!cfg.slOn && !cfg.tgtOn) return
       const ltp =
         liveLtpRef.current(leg.symbol, leg.exchange) ??
         marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
       if (!ltp || ltp <= 0) return
-      const toPts = (val: string, unit: 'PTS' | 'PCT') => {
-        const n = Number(val)
-        if (!Number.isFinite(n) || n <= 0) return 0
-        return unit === 'PCT' ? (ltp * n) / 100 : n
-      }
-      const slPts = cfg.slOn ? toPts(cfg.slValue, cfg.slUnit) : 0
-      const tgtPts = cfg.tgtOn ? toPts(cfg.tgtValue, cfg.tgtUnit) : 0
-      if (slPts <= 0 && tgtPts <= 0) return
-      const isBuy = action === 'BUY'
-      const initialSl =
-        slPts > 0 ? (isBuy ? ltp - slPts : ltp + slPts) : isBuy ? 0 : Number.MAX_SAFE_INTEGER
-      const target = tgtPts > 0 ? (isBuy ? ltp + tgtPts : ltp - tgtPts) : 0
-      setSL({
-        symbol: leg.symbol,
-        exchange: leg.exchange,
-        product: prod,
-        side: action,
-        entry: ltp,
+      const next = buildPredefinedSLState({
+        leg,
+        action,
         quantity,
-        initialSl,
-        trailingEnabled: false,
-        trailingStep: 0,
-        highestPrice: ltp,
-        lowestPrice: ltp,
-        currentSl: initialSl,
-        target,
-        active: true,
+        product: prod,
+        ltp,
+        cfg: predefRef.current,
       })
+      if (next) setSL(next)
     },
     [setSL]
   )
@@ -1768,6 +1750,18 @@ export default function Scalping() {
                     <SelectItem value="PCT">%</SelectItem>
                   </SelectContent>
                 </Select>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-[62px] pl-5 text-xs text-[#86948A]">Trail</span>
+                <Input
+                  type="number"
+                  inputMode="decimal"
+                  disabled={!predefSlOn}
+                  value={predefTrailStep}
+                  onChange={(e) => setPredefTrailStep(e.target.value)}
+                  placeholder="0 (optional step)"
+                  className="h-7 flex-1 border-[#2D3137] bg-[#10141A] text-xs"
+                />
               </div>
             </PopoverContent>
           </Popover>

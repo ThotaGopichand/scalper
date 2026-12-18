@@ -223,14 +223,4 @@ export const scalpingApi = {
     const response = await webClient.get<RiskGuardResponse>('/scalping/api/risk_guard')
     return response.data
   },
-
-  updateRiskGuardConfig: async (cfg: {
-    max_trade_loss_pct?: number
-    reset_win_pct?: number
-    streak_limit?: number
-    max_daily_loss_pct?: number
-  }): Promise<RiskGuardResponse> => {
-    const response = await webClient.post<RiskGuardResponse>('/scalping/api/risk_guard/config', cfg)
-    return response.data
-  },
 }

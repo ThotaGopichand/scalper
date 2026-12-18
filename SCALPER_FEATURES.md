@@ -11,9 +11,9 @@ Built on [OpenAlgo](https://github.com/marketcalls/openalgo) (Python Flask + Soc
 | **Surfaces** | Desktop 3-Pane Split Terminal (`/scalping`) + Mobile Installable PWA (`/m`) |
 | **Order Execution** | 1-Click BUY/SELL, `SAFE` / `ARMED` guard, Freeze-Qty auto-slicing, Keyboard Arrows, `F6`/`F7` panic exit, Gamepad/Controller |
 | **Server-Side Spot Auto-Entry** | Place draggable **Buy ATM CE / PE** trigger + Pre-SL + Pre-TP lines on the Index chart; executes even with laptop/phone closed and promotes Pre-SL/TP into live Index exits |
-| **Server-Side Exit Automation** | Per-leg Spot SL/TP triggers on the Index chart (`ScalpingIndexTrigger`), Option SL/TP & Trailing SL (`ScalpingSLState`), whichever hits first cancels the counterpart cleanly |
-| **Charting & Drawing Studio** | Synchronized `openalgo-charts`, 6 selectable palettes, edge-to-edge Fullscreen (with auto-landscape on mobile), Rectangles, plain-number Vertical Points Scale, Horizontal Lines, Eraser, Undo, `localStorage` persistence |
-| **Positions, Orders & Trades Drawer** | Separate Open Positions, filtered Orders (status icons + CE/PE badges), and Trades (`Summary` buy/sell average per leg vs `Fills` history) |
+| **Server-Side Exit & Risk Guard** | Per-leg Spot SL/TP (`ScalpingIndexTrigger`), Option SL/TP & Trailing SL (`ScalpingSLState`), live `±pts` labels while dragging, server-enforced daily lock (`3` consecutive `>= 2%` losses with `+2%` reset, `-20%` daily max-loss auto-exit + lock) |
+| **Charting & Drawing Studio** | Synchronized `openalgo-charts`, 6 selectable palettes, NIFTY `00`/`50` scale grid & daily `±50`/`±100` markers, edge-to-edge Fullscreen (auto-landscape on mobile), Rectangles, plain-number Vertical Points Scale, Horizontal Lines, Eraser, Undo, `localStorage` persistence |
+| **Positions, Orders & Trades Drawer** | Open Positions, chronological `Orders` (status icons + CE/PE badges), and reconstructed per-trade `Trades` (plus `Summary` contract avg & `Fills` history) |
 
 ---
 
@@ -50,14 +50,13 @@ Built on [OpenAlgo](https://github.com/marketcalls/openalgo) (Python Flask + Soc
 | <img src="./docs/images/scalper/mobile-2chart.png" alt="Mobile 2-Chart Split" width="300" /> | <img src="./docs/images/scalper/mobile-zen.png" alt="Mobile 1-Chart Zen Dock" width="300" /> |
 
 - **Installable Standalone App**: Configured via `frontend/public/m.webmanifest` (`display: standalone`, `display_override: ["fullscreen", "standalone"]`, safe-area inset handling).
-- **Three Compact Chart Layouts**:
+- **Two Fast Chart Layouts**:
   - **2-Chart Split**: Spot Index (top) + active CE/PE Option (bottom) with hidden redundant top time axis in portrait to maximize candle height.
-  - **PiP (Picture-in-Picture)**: Full option chart with floating mini Index overlay (plus quick `X` Spot SL/TP and Fullscreen expand buttons).
-  - **Single Chart**: Full-height view toggleable between `CE`, `PE`, and `INDEX`.
+  - **Single Chart**: Full-height view toggleable in one tap between `2-Chart` and `1-Chart` (`CE`, `PE`, `INDEX`).
 - **Zen Dock Mode & Landscape Thumb Rail**: Collapses chrome to a single-row dock in portrait (`Zen`) and automatically flips to a right-hand thumb rail (`landscape:w-[132px]`) in horizontal orientation.
 - **One-Tap Option Flip (`CE <-> PE`)**, strike stepper (`−`, `+`, `ATM`), Option Chain bottom sheet with live CE/PE LTPs, and Volume toggle (`Show/Hide Volume`) for compact mobile screens.
 - **Horizontal Fullscreen Chart + Same Drawing Toolbar**:
-  - Tap Maximize on the Index chart, Option chart, or PiP mini-chart to expand `fixed inset-0 z-50`.
+  - Tap Maximize on the Index or Option chart to expand `fixed inset-0 z-50`.
   - Automatically requests native browser fullscreen (`requestFullscreen`) and `screen.orientation.lock('landscape')` so supported mobile browsers rotate horizontally with the exact same `ChartDrawToolbar`.
 
 ---
@@ -85,8 +84,11 @@ Every open position gets dual protection — whichever level hits first exits th
   - Configure independent Spot `High` and `Low` levels for **each open position** (not a blunt close-all) so a Call leg and Put leg each follow their own bullish (`High = TP`, `Low = SL`) or bearish (`High = SL`, `Low = TP`) Index bias.
   - Draggable directly on the Index chart (`×` close pill per line) with automatic cleanup if a position is closed manually.
 - **Option Premium SL, Target & Trailing SL (`ScalpingSLState` + `SetSLDialog`)**:
-  - Supports initial SL, Target, Trailing Step/Lock (`trail_points`), and Predefined SL/Target auto-attached on every new entry.
-  - Drag **SL** and **TP** lines directly on CE/PE/Single option charts (`ScalpChart`) with instant validation (`onInvalidLevel`), 0.05 tick snapping, and `×` clear pills.
+  - Supports initial SL, Target, Trailing Step/Lock (`trail_points`), Predefined SL/Target + optional auto-trailing step on entry, live `±pts from entry` readouts, and 1-tap quick-pts presets (`-10/-15/-20/-30` SL, `+15/+25/+40/+60` TP).
+  - Drag **SL** and **TP** lines directly on CE/PE/Single option charts (`ScalpChart`) with live `±pts` distance labels on static & dragged lines, instant validation (`onInvalidLevel`), 0.05 tick snapping, and `×` clear pills.
+- **Server-Enforced Daily Risk Guard (`scalping_risk_guard.py`)**:
+  - Auto-snapshots start-of-day capital once per IST day; locks new entries for the rest of the day on **3 consecutive closed losses >= 2% of capital** (reset only by a `>= +2%` winning trade).
+  - Monitors live daily P&L (realized + unrealized) tick-by-tick on the server (`ScalpingRiskMonitor`) and automatically exits all open scalping legs + locks trading if total daily P&L reaches **-20%** (closing/reducing exits always remain allowed).
 - **Synchronized Cleanup**:
   - If Spot SL/TP triggers an exit, any Option SL/Trailing rule on that leg is cleared immediately.
   - If Option SL/Target triggers or the user exits manually, any Spot trigger on that leg is cleared immediately.
@@ -97,8 +99,9 @@ Every open position gets dual protection — whichever level hits first exits th
 
 ![Desktop Fullscreen Index Chart & Drawing Toolbar](./docs/images/scalper/desktop-fullscreen-toolbar.png)
 
-### Edge-to-Edge Fullscreen Toolbar (`ChartDrawToolbar`)
-Available on Desktop (`CE`, `INDEX`, `PE`, `SINGLE`) and Mobile (`INDEX`, `OPTION`, PiP):
+### Edge-to-Edge Fullscreen Toolbar (`ChartDrawToolbar`) & Index Levels
+Available on Desktop (`CE`, `INDEX`, `PE`, `SINGLE`) and Mobile (`INDEX`, `OPTION`):
+- **NIFTY `00`/`50` & Daily `±50`/`±100` Markers (`niftyLevelsPrimitive.ts`)**: Optional toggle on Spot charts highlights psychological `00`/`50` scale levels and intraday `±50`/`±100` point moves from previous close.
 - **Cursor**: Pointer & line drag mode (`Esc`).
 - **Rect (`rectangle`)**: Draw zone rectangles.
 - **Pts (`vertical-points`)**: Custom 2-point vertical ruler (`registerDrawingTool` in `scalpingDrawings.ts`) displaying **only** the clean numeric point distance between point A and point B (no `+`, `%`, or bar count noise).
@@ -120,8 +123,8 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 ## 6. Positions, Orders & Trades Drawer (`PositionDrawer`)
 
 - **Positions Tab**: Shows open legs cleanly with live MTM, side/quantity, SL/Target badges, quick **Edit SL**, and **Close Leg**, plus header **Close All** & **Cancel All**.
-- **Orders Tab**: Filter pills (`All`, `Complete`, `Issues`), distinct option leg badges (Call/Put icons), and visual order-status icons (`complete`, `cancelled`, `rejected`, `open`).
-- **Trades Tab**: Toggle between **Summary** (default clean view showing per-leg Buy Avg, Sell Avg, Net Qty, and Realized/Total summary — keeping the Positions tab uncluttered) and **Fills** (chronological execution list).
+- **Orders Tab**: Sorted chronologically newest-first (`scalpingBooks.ts`) with filter pills (`All`, `Done`, `Cxl/Rej`), option leg badges (CE/PE icons), and order-status icons.
+- **Trades Tab**: Defaults to **Per-Trade** round-trip reconstruction (`buildTradeSessions`, splitting multiple trades on the same strike into individual cards `#1`, `#2`, `#3` with Buy/Sell Avg, `pts`, `P&L`, and time span), plus **Summary** (daily contract aggregate) and **Fills** (sorted raw executions) toggles.
 
 ---
 
@@ -136,15 +139,17 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 | `/scalping/api/sl` | `GET`, `POST`, `DELETE` | Per-leg Option SL / Target / Trailing SL rules |
 | `/scalping/api/index_trigger` | `GET`, `POST`, `DELETE` | Per-leg Spot Index SL / TP exit rules |
 | `/scalping/api/index_entry` | `GET`, `POST`, `DELETE` | Server-side Spot Auto-Entry (`BUY ATM CE / PE`) rules |
+| `/scalping/api/risk_guard` | `GET` | Read-only daily risk status (`opening_capital`, streak, `-20%` limit, lock) |
 
 ### Architecture Map
 - **Backend**:
-  - `database/scalping_db.py` (`ScalpingSLState`, `ScalpingTrackedSymbol`, `ScalpingIndexTrigger`, `ScalpingIndexEntry`)
-  - `blueprints/scalping.py` (API endpoints, ATM resolution, freeze-safe order placement)
-  - `services/scalping_risk_monitor_service.py` (Real-time WebSocket tick monitor, trailing SL, Spot exit triggers, Spot auto-entry worker + promotion)
+  - `database/scalping_db.py` (`ScalpingSLState`, `ScalpingTrackedSymbol`, `ScalpingIndexTrigger`, `ScalpingIndexEntry`, `ScalpingDailyRiskState`)
+  - `blueprints/scalping.py` (API endpoints, ATM resolution, freeze-safe order placement, lock enforcement)
+  - `services/scalping_risk_guard.py` (Start-of-day capital snapshot, round-trip streak engine, `-20%` daily cap)
+  - `services/scalping_risk_monitor_service.py` (Real-time WebSocket tick monitor, trailing SL, Spot exit triggers, Spot auto-entry worker + promotion, live `-20%` kill-switch)
 - **Frontend**:
   - `frontend/src/pages/Scalping.tsx` & `frontend/src/pages/MobileScalping.tsx`
-  - `frontend/src/components/scalping/` (`ScalpChart.tsx`, `ChartDrawToolbar.tsx`, `ChartThemePicker.tsx`, `CostEstimate.tsx`, `SpotEntryDialog.tsx`, `IndexTriggerDialog.tsx`, `SetSLDialog.tsx`, `PositionDrawer.tsx`, `GamepadConfigDialog.tsx`, `MobileConfigDialog.tsx`)
-  - `frontend/src/hooks/` (`useTrailingSL.ts`, `useIndexTrigger.ts`, `useIndexEntry.ts`, `useGamepadScalper.ts`, `useOrderEventRefresh.ts`)
-  - `frontend/src/lib/` (`scalpingDrawings.ts`, `scalpingSL.ts`, `scalpingThemes.ts`, `scalpingGamepad.ts`)
+  - `frontend/src/components/scalping/` (`ScalpChart.tsx`, `ChartDrawToolbar.tsx`, `ChartThemePicker.tsx`, `CostEstimate.tsx`, `SpotEntryDialog.tsx`, `IndexTriggerDialog.tsx`, `SetSLDialog.tsx`, `PositionDrawer.tsx`, `RiskGuardPanel.tsx`, `GamepadConfigDialog.tsx`, `MobileConfigDialog.tsx`)
+  - `frontend/src/hooks/` (`useTrailingSL.ts`, `useIndexTrigger.ts`, `useIndexEntry.ts`, `useGamepadScalper.ts`, `useOrderEventRefresh.ts`, `useScalpingRiskGuard.ts`)
+  - `frontend/src/lib/` (`scalpingDrawings.ts`, `scalpingSL.ts`, `scalpingBooks.ts`, `niftyLevelsPrimitive.ts`, `scalpingThemes.ts`, `scalpingGamepad.ts`)
   - `frontend/public/m.webmanifest`

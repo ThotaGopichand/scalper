@@ -53,7 +53,7 @@ def patch_order_event_refresh(openalgo: Path, backup_root: Path, patched: list[s
         print(f"WARN: skipped missing {rel}")
         return
     text = target.read_text(encoding="utf-8")
-    if "scalping_index_entry_update" in text:
+    if "scalping_risk_lock_update" in text:
         return
     _backup_patch_target(target, backup_root, rel, patched)
 
@@ -62,8 +62,14 @@ def patch_order_event_refresh(openalgo: Path, backup_root: Path, patched: list[s
         addition += "\n  // Pushed when an index spot trigger fires/clears on the server.\n  | 'scalping_index_trigger_update'"
     if "scalping_index_entry_update" not in text:
         addition += "\n  // Pushed when a spot auto-entry trigger executes/clears on the server.\n  | 'scalping_index_entry_update'"
+    if "scalping_risk_lock_update" not in text:
+        addition += "\n  // Pushed when daily risk guard locks or updates.\n  | 'scalping_risk_lock_update'"
 
-    if "| 'scalping_sl_update'" in text:
+    if "| 'scalping_index_entry_update'" in text:
+        updated = text.replace(
+            "| 'scalping_index_entry_update'", f"| 'scalping_index_entry_update'{addition}", 1
+        )
+    elif "| 'scalping_sl_update'" in text:
         updated = text.replace("| 'scalping_sl_update'", f"| 'scalping_sl_update'{addition}", 1)
     elif "| 'modify_order_event'" in text:
         updated = text.replace("| 'modify_order_event'", f"| 'modify_order_event'{addition}", 1)

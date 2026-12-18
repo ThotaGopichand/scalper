@@ -98,6 +98,27 @@ export function SetSLDialog({
     }
   }
 
+  const ptsFromEntry = (priceVal: number): string | null => {
+    if (!(entryPrice > 0) || !Number.isFinite(priceVal) || priceVal <= 0) return null
+    const pts = side === 'BUY' ? priceVal - entryPrice : entryPrice - priceVal
+    return `${pts >= 0 ? '+' : ''}${pts.toFixed(decimals)} pts from entry`
+  }
+
+  const slPtsHint = ptsFromEntry(slNum)
+  const tgtPtsHint = ptsFromEntry(tgtNum)
+
+  const applyPresetSL = (pts: number) => {
+    if (!(refPrice > 0)) return
+    const next = side === 'BUY' ? Math.max(0.05, refPrice - pts) : refPrice + pts
+    setStoploss((Math.round(next * 20) / 20).toFixed(decimals))
+  }
+
+  const applyPresetTgt = (pts: number) => {
+    if (!(refPrice > 0)) return
+    const next = side === 'BUY' ? refPrice + pts : Math.max(0.05, refPrice - pts)
+    setTargetPrice((Math.round(next * 20) / 20).toFixed(decimals))
+  }
+
   // Trailing enabled with a non-positive step would appear active but never move.
   const stepNum = Number(trailingStep)
   const trailingError =
@@ -181,9 +202,20 @@ export function SetSLDialog({
           )}
 
           <div className="space-y-1">
-            <Label htmlFor="sl-price" className="text-xs text-[#86948A]">
-              Stop-loss price
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="sl-price" className="text-xs text-[#86948A]">
+                Stop-loss price
+              </Label>
+              {slPtsHint && (
+                <span
+                  className={`font-mono text-[11px] tabular-nums ${
+                    slPtsHint.startsWith('+') ? 'text-[#4EDEA3]' : 'text-[#FFB4AB]'
+                  }`}
+                >
+                  {slPtsHint}
+                </span>
+              )}
+            </div>
             <Input
               id="sl-price"
               type="number"
@@ -193,6 +225,20 @@ export function SetSLDialog({
               placeholder="e.g. 270"
               className="border-[#2D3137] bg-[#10141A] font-mono text-sm text-[#DFE2EB]"
             />
+            {refPrice > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {[10, 15, 20, 30].map((pts) => (
+                  <button
+                    key={pts}
+                    type="button"
+                    onClick={() => applyPresetSL(pts)}
+                    className="rounded border border-[#2D3137] bg-[#10141A] px-1.5 py-0.5 font-mono text-[10px] text-[#FFB4AB] hover:border-[#EF4444]/60 hover:bg-[#410002]/60"
+                  >
+                    -{pts} pts
+                  </button>
+                ))}
+              </div>
+            )}
             {directionError && <p className="text-xs text-[#FFB4AB]">{directionError}</p>}
           </div>
 
@@ -226,9 +272,20 @@ export function SetSLDialog({
           )}
 
           <div className="space-y-1">
-            <Label htmlFor="sl-target" className="text-xs text-[#86948A]">
-              Target price (optional)
-            </Label>
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="sl-target" className="text-xs text-[#86948A]">
+                Target price (optional)
+              </Label>
+              {tgtPtsHint && (
+                <span
+                  className={`font-mono text-[11px] tabular-nums ${
+                    tgtPtsHint.startsWith('+') ? 'text-[#4EDEA3]' : 'text-[#FFB4AB]'
+                  }`}
+                >
+                  {tgtPtsHint}
+                </span>
+              )}
+            </div>
             <Input
               id="sl-target"
               type="number"
@@ -238,6 +295,20 @@ export function SetSLDialog({
               placeholder={side === 'BUY' ? 'above entry' : 'below entry'}
               className="border-[#2D3137] bg-[#10141A] font-mono text-sm text-[#DFE2EB]"
             />
+            {refPrice > 0 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {[15, 25, 40, 60].map((pts) => (
+                  <button
+                    key={pts}
+                    type="button"
+                    onClick={() => applyPresetTgt(pts)}
+                    className="rounded border border-[#2D3137] bg-[#10141A] px-1.5 py-0.5 font-mono text-[10px] text-[#4EDEA3] hover:border-[#10B981]/60 hover:bg-[#003824]/60"
+                  >
+                    +{pts} pts
+                  </button>
+                ))}
+              </div>
+            )}
             {targetError && <p className="text-xs text-[#FFB4AB]">{targetError}</p>}
           </div>
         </div>

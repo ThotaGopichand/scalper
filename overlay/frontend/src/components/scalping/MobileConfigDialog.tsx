@@ -53,6 +53,8 @@ interface MobileConfigDialogProps {
   onPredefTgtValueChange: (val: string) => void
   predefTgtUnit: 'PTS' | 'PCT'
   onPredefTgtUnitChange: (unit: 'PTS' | 'PCT') => void
+  predefTrailStep: string
+  onPredefTrailStepChange: (val: string) => void
   chartTheme: ScalpThemeId
   onChartThemeChange: (id: ScalpThemeId) => void
 }
@@ -85,6 +87,8 @@ export function MobileConfigDialog({
   onPredefTgtValueChange,
   predefTgtUnit,
   onPredefTgtUnitChange,
+  predefTrailStep,
+  onPredefTrailStepChange,
   chartTheme,
   onChartThemeChange,
 }: MobileConfigDialogProps) {
@@ -273,6 +277,18 @@ export function MobileConfigDialog({
                   <SelectItem value="PCT">%</SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+            <div className="flex items-center gap-2 pt-0.5">
+              <span className="w-[54px] pl-6 text-[11px] text-[#86948A]">Trail</span>
+              <Input
+                type="number"
+                inputMode="decimal"
+                disabled={!predefSlOn}
+                value={predefTrailStep}
+                onChange={(e) => onPredefTrailStepChange(e.target.value)}
+                placeholder="0 (optional step)"
+                className="h-7 flex-1 border-[#2D3137] bg-[#181C22] text-xs"
+              />
             </div>
           </div>
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SLState } from '@/hooks/useTrailingSL'
 import type { ScalpingPositionRow, SelectedLeg } from '@/types/scalping'
 import {
+  buildPredefinedSLState,
   buildUpdatedSLFromDrag,
   clearLevelFromSL,
   formatSLBadge,
@@ -132,5 +133,54 @@ describe('scalpingSL helpers', () => {
     expect(inferPositionSpotBias(longPos)).toBe('bullish')
     expect(inferPositionSpotBias(longPut)).toBe('bearish')
     expect(shortLegLabel('NIFTY15DEC2625800PE')).toBe('25800 PE')
+  })
+
+  it('builds predefined SL/Target with optional auto-trailing step', () => {
+    const withTrail = buildPredefinedSLState({
+      leg,
+      action: 'BUY',
+      quantity: 65,
+      product: 'NRML',
+      ltp: 120,
+      cfg: {
+        slOn: true,
+        slValue: '15',
+        slUnit: 'PTS',
+        tgtOn: true,
+        tgtValue: '25',
+        tgtUnit: 'PCT',
+        trailStep: '5',
+      },
+    })
+    expect(withTrail).toMatchObject({
+      initialSl: 105,
+      currentSl: 105,
+      target: 150,
+      trailingEnabled: true,
+      trailingStep: 5,
+    })
+
+    const noTrail = buildPredefinedSLState({
+      leg,
+      action: 'BUY',
+      quantity: 65,
+      product: 'NRML',
+      ltp: 100,
+      cfg: {
+        slOn: true,
+        slValue: '10',
+        slUnit: 'PTS',
+        tgtOn: false,
+        tgtValue: '',
+        tgtUnit: 'PTS',
+        trailStep: '0',
+      },
+    })
+    expect(noTrail).toMatchObject({
+      initialSl: 90,
+      target: 0,
+      trailingEnabled: false,
+      trailingStep: 0,
+    })
   })
 })
