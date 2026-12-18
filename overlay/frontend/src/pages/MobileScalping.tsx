@@ -642,7 +642,6 @@ export default function MobileScalping() {
     isLocked: riskLocked,
     lockReason: riskLockReason,
     refreshRiskGuard,
-    saveConfig: saveRiskConfig,
   } = useScalpingRiskGuard(appMode)
   const {
     triggerMap,
@@ -2093,8 +2092,6 @@ export default function MobileScalping() {
         }
         onCancelAll={doCancelAll}
         onCloseAll={doCloseAll}
-        riskGuard={riskGuard}
-        onSaveRiskConfig={saveRiskConfig}
       />
 
       <MobileConfigDialog
