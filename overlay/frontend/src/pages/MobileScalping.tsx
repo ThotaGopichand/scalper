@@ -107,8 +107,6 @@ const BOOK_EVENTS = [
 
 const TICK_STALE_MS = 5000
 const REFRESH_THROTTLE_MS = 400
-// Temporary daily starting MTM offset for mobile scalper only.
-const MOBILE_MTM_START_OFFSET = 0
 
 type ActiveChartSide = 'INDEX' | 'CE' | 'PE'
 
@@ -150,11 +148,6 @@ function loadChartTf(): string {
 function apiErrorMessage(e: unknown): string {
   const err = e as { response?: { data?: { message?: string } }; message?: string }
   return err.response?.data?.message || err.message || 'Order failed'
-}
-
-function formatSignedInr(amount: number): string {
-  const sign = amount >= 0 ? '+' : '-'
-  return `${sign}₹${Math.abs(Math.round(amount)).toLocaleString('en-IN')}`
 }
 
 function buildLeg(
@@ -671,7 +664,7 @@ export default function MobileScalping() {
   )
   const openPositionRows = useMemo(() => positionRows.filter((r) => r.netQty !== 0), [positionRows])
   const openPositionsCount = openPositionRows.length
-  const mtm = positionRows.reduce((a, r) => a + r.totalPnl, 0) + MOBILE_MTM_START_OFFSET
+  const mtm = positionRows.reduce((a, r) => a + r.totalPnl, 0)
 
   const [slDialogTarget, setSlDialogTarget] = useState<SLTarget | null>(null)
   const slDialogOpen = slDialogTarget !== null
@@ -1213,7 +1206,7 @@ export default function MobileScalping() {
     <div className="mx-auto flex h-[100dvh] max-h-[100dvh] w-full max-w-md flex-col overflow-hidden border-x border-[#2D3137] bg-[#10141A] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-[#DFE2EB] select-none landscape:max-w-none">
       {/* Compact Top Bar */}
       <header className="shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-col gap-1.5">
-        {/* Row 1: Live Dot + Index/Expiry Picker + MTM + ARM + Layout + Chain + Zen */}
+        {/* Row 1: Live Dot + Index/Expiry Picker + ARM + Layout + Chain + Zen */}
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex min-w-0 items-center gap-1">
             <span
@@ -1234,16 +1227,6 @@ export default function MobileScalping() {
                 {product}·{appMode === 'analyzer' ? 'SBX' : 'LIVE'}
               </span>
               <ChevronDown className="h-3 w-3 shrink-0 text-[#86948A]" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDrawerOpen(true)}
-              title="Open Positions & Books"
-              className={`rounded px-1 font-mono text-xs font-semibold tabular-nums hover:bg-[#262A31] ${
-                mtm >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
-              }`}
-            >
-              {formatSignedInr(mtm)}
             </button>
           </div>
 
