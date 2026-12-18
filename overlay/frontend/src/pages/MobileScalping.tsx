@@ -19,6 +19,7 @@ import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
 import { PositionDrawer } from '@/components/scalping/PositionDrawer'
+import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { newEntryId, SpotEntryDialog } from '@/components/scalping/SpotEntryDialog'
@@ -33,6 +34,7 @@ import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
+import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
 import type { ScalpDrawTool } from '@/lib/scalpingDrawings'
 import { priceDecimals } from '@/lib/scalpingPrice'
@@ -636,6 +638,13 @@ export default function MobileScalping() {
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
   const {
+    riskGuard,
+    isLocked: riskLocked,
+    lockReason: riskLockReason,
+    refreshRiskGuard,
+    saveConfig: saveRiskConfig,
+  } = useScalpingRiskGuard(appMode)
+  const {
     triggerMap,
     setIndexTrigger,
     clearIndexTrigger,
@@ -780,6 +789,7 @@ export default function MobileScalping() {
         shortLabel: shortLegLabel(pos?.symbol ?? trig.legSymbol),
         high: trig.highTarget,
         low: trig.lowStop,
+        refSpotPrice: trig.entrySpotPrice,
         bias: pos
           ? inferPositionSpotBias(pos)
           : inferPositionSpotBias({
@@ -949,6 +959,14 @@ export default function MobileScalping() {
 
   const handlePickEntryPrice = useCallback(
     (price: number) => {
+      if (riskLocked) {
+        showToast.error(
+          `Trading locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
+          'orders'
+        )
+        setArmedEntryPick(null)
+        return
+      }
       if (!armedEntryPick || !underlyingSym || !underlyingExch || !expiry) return
       const spot = underlyingTick?.ltp
       const rounded = Math.round(price * 20) / 20
@@ -1054,6 +1072,13 @@ export default function MobileScalping() {
 
   const submitOrder = useCallback(
     async (leg: SelectedLeg | null, action: ScalpingAction) => {
+      if (riskLocked) {
+        showToast.error(
+          `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
+          'orders'
+        )
+        return
+      }
       if (!armed) {
         showToast.error('Tap SAFE → ARMED to enable One-Click orders', 'orders')
         return
@@ -1086,15 +1111,29 @@ export default function MobileScalping() {
         })
         if (res.status === 'success') {
           attachPredefinedSL(leg, action, quantity, product)
+          void refreshRiskGuard()
         } else if (appMode === 'live') {
           showToast.error(res.message ?? 'Order rejected', 'orders')
         }
       } catch (e) {
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
+        const err = e as { response?: { status?: number } }
+        if (err.response?.status === 403) {
+          void refreshRiskGuard()
+        }
+        const handledGlobally = appMode === 'analyzer' && !!err.response
         if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
       }
     },
-    [armed, lots, product, appMode, attachPredefinedSL]
+    [
+      armed,
+      lots,
+      product,
+      appMode,
+      attachPredefinedSL,
+      refreshRiskGuard,
+      riskLocked,
+      riskLockReason,
+    ]
   )
 
   const doCloseAll = useCallback(async () => {
@@ -1375,6 +1414,8 @@ export default function MobileScalping() {
         )}
       </header>
 
+      <RiskLockBanner riskGuard={riskGuard} compact />
+
       {/* Body Wrapper: Vertical in Portrait, Edge-Rail Beside Charts in Landscape */}
       <div className="flex flex-1 min-h-0 flex-col landscape:flex-row">
         {/* Main Chart Stage + Linked Floating Option Chain Overlay (Zero outer padding for max candles) */}
@@ -1506,7 +1547,7 @@ export default function MobileScalping() {
                     <button
                       type="button"
                       onClick={() => setSpotEntryOpen(true)}
-                      disabled={!underlyingSym || !expiry}
+                      disabled={!underlyingSym || !expiry || riskLocked}
                       title="Set Spot Auto-Entry (Buy ATM CE / PE)"
                       className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
                         activeSpotEntries.length > 0
@@ -1587,7 +1628,16 @@ export default function MobileScalping() {
                           cur?.optionType === opt ? null : { optionType: opt, slPts: 25, tpPts: 50 }
                         )
                       }}
-                      onOpenEntryDialog={() => setSpotEntryOpen(true)}
+                      onOpenEntryDialog={() => {
+                        if (riskLocked) {
+                          showToast.error(
+                            `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
+                            'orders'
+                          )
+                          return
+                        }
+                        setSpotEntryOpen(true)
+                      }}
                       onOpenSpotTriggers={() => setIndexTriggerOpen(true)}
                       hasOpenPositions={openPositionsCount > 0}
                       pendingEntriesCount={activeSpotEntries.length}
@@ -1905,7 +1955,7 @@ export default function MobileScalping() {
               </div>
               <button
                 type="button"
-                disabled={!ceLeg}
+                disabled={!ceLeg || riskLocked}
                 onClick={() => void submitOrder(ceLeg, 'BUY')}
                 className="flex-1 truncate rounded bg-[#10B981] px-1.5 py-1.5 text-xs font-bold text-[#002113] active:scale-95 disabled:opacity-50"
               >
@@ -1913,7 +1963,7 @@ export default function MobileScalping() {
               </button>
               <button
                 type="button"
-                disabled={!peLeg}
+                disabled={!peLeg || riskLocked}
                 onClick={() => void submitOrder(peLeg, 'BUY')}
                 className="flex-1 truncate rounded border border-[#EF4444] bg-[#93000A] px-1.5 py-1.5 text-xs font-bold text-[#FFDAD6] active:scale-95 disabled:opacity-50"
               >
@@ -1985,7 +2035,7 @@ export default function MobileScalping() {
                 <div className="flex flex-col items-center gap-0.5">
                   <button
                     type="button"
-                    disabled={!ceLeg}
+                    disabled={!ceLeg || riskLocked}
                     onClick={() => void submitOrder(ceLeg, 'BUY')}
                     className="w-full rounded bg-[#10B981] py-2 text-xs font-bold text-[#002113] transition-transform hover:bg-[#4EDEA3] active:scale-95 disabled:opacity-50 sm:text-sm"
                   >
@@ -2004,7 +2054,7 @@ export default function MobileScalping() {
                 <div className="flex flex-col items-center gap-0.5">
                   <button
                     type="button"
-                    disabled={!peLeg}
+                    disabled={!peLeg || riskLocked}
                     onClick={() => void submitOrder(peLeg, 'BUY')}
                     className="w-full rounded border border-[#EF4444] bg-[#93000A] py-2 text-xs font-bold text-[#FFDAD6] transition-transform hover:bg-[#EF4444] hover:text-white active:scale-95 disabled:opacity-50 sm:text-sm"
                   >
@@ -2043,6 +2093,8 @@ export default function MobileScalping() {
         }
         onCancelAll={doCancelAll}
         onCloseAll={doCloseAll}
+        riskGuard={riskGuard}
+        onSaveRiskConfig={saveRiskConfig}
       />
 
       <MobileConfigDialog

@@ -10,6 +10,7 @@ persists each active leg's SL config so it survives a page reload — keyed by
 """
 
 import logging
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy import (
     Boolean,
@@ -124,6 +125,7 @@ class ScalpingIndexTrigger(Base):
     mode = Column(String(10), nullable=False, default="analyze")
     high_target = Column(Float, nullable=True)  # close leg when Spot LTP >= high_target
     low_stop = Column(Float, nullable=True)  # close leg when Spot LTP <= low_stop
+    entry_spot_price = Column(Float, nullable=True)  # spot price when entered via Pre-Entry
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -154,6 +156,36 @@ class ScalpingIndexEntry(Base):
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ScalpingDailyRiskState(Base):
+    """Per-(IST trade date, mode) tamper-resistant daily risk controls & lock state."""
+
+    __tablename__ = "scalping_daily_risk_state"
+    __table_args__ = (
+        UniqueConstraint("trade_date", "mode", name="uq_scalping_daily_risk"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    trade_date = Column(String(10), nullable=False)  # YYYY-MM-DD (IST)
+    mode = Column(String(10), nullable=False, default="analyze")
+    opening_capital = Column(Float, nullable=False, default=0.0)
+    max_trade_loss_pct = Column(Float, nullable=False, default=2.0)
+    reset_win_pct = Column(Float, nullable=False, default=2.0)
+    streak_limit = Column(Integer, nullable=False, default=3)
+    max_daily_loss_pct = Column(Float, nullable=False, default=20.0)
+    first_trade_placed = Column(Boolean, nullable=False, default=False)
+    consecutive_losses = Column(Integer, nullable=False, default=0)
+    realized_pnl = Column(Float, nullable=False, default=0.0)
+    unrealized_pnl = Column(Float, nullable=False, default=0.0)
+    is_locked = Column(Boolean, nullable=False, default=False)
+    lock_reason = Column(String(255), nullable=True)
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    ignored_before_sec = Column(Float, nullable=False, default=0.0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 def init_db():
     """Create the scalping tables if they don't exist."""
     from database.db_init_helper import init_db_with_logging
@@ -285,6 +317,15 @@ def _migrate_add_columns():
                              "NOT NULL DEFAULT 'analyze'")
                     )
                 logger.info("Scalping DB: added mode column to scalping_tracked_symbol")
+
+        if "scalping_index_trigger" in inspector.get_table_names():
+            trig_cols = {c["name"] for c in inspector.get_columns("scalping_index_trigger")}
+            if "entry_spot_price" not in trig_cols:
+                with engine.begin() as conn:
+                    conn.execute(
+                        text("ALTER TABLE scalping_index_trigger ADD COLUMN entry_spot_price FLOAT")
+                    )
+                logger.info("Scalping DB: added entry_spot_price column to scalping_index_trigger")
     except Exception as e:
         logger.exception(f"Error migrating scalping columns: {e}")
 
@@ -457,6 +498,7 @@ def _index_trigger_to_dict(row: "ScalpingIndexTrigger") -> dict:
         "mode": row.mode,
         "high_target": row.high_target,
         "low_stop": row.low_stop,
+        "entry_spot_price": row.entry_spot_price,
         "is_active": row.is_active,
     }
 
@@ -520,6 +562,9 @@ def upsert_index_trigger(data: dict) -> dict | None:
         row.leg_side = leg_side
         row.high_target = high_val
         row.low_stop = low_val
+        if "entry_spot_price" in data:
+            esp = data.get("entry_spot_price")
+            row.entry_spot_price = float(esp) if esp is not None and float(esp) > 0 else None
         row.is_active = bool(data.get("is_active", True))
         db_session.commit()
         return _index_trigger_to_dict(row)
@@ -699,5 +744,200 @@ def delete_index_entry(entry_id: str, mode: str | None = None) -> bool:
         return deleted > 0
     except Exception as e:
         logger.exception(f"Error deleting scalping index entry: {e}")
+        db_session.rollback()
+        return False
+
+
+def clear_index_entries(mode: str | None = None) -> list[dict]:
+    """Remove all active Spot Auto-Entry triggers and return what was cleared."""
+    try:
+        q = db_session.query(ScalpingIndexEntry).filter_by(is_active=True)
+        if mode is not None:
+            q = q.filter_by(mode=mode)
+        rows = [_index_entry_to_dict(r) for r in q.all()]
+        if rows:
+            q.delete(synchronize_session=False)
+            db_session.commit()
+        return rows
+    except Exception as e:
+        logger.exception(f"Error clearing scalping index entries: {e}")
+        db_session.rollback()
+        return []
+
+
+_IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def current_ist_date_str() -> str:
+    """Current trading date string in IST (`YYYY-MM-DD`)."""
+    return datetime.now(_IST_TZ).strftime("%Y-%m-%d")
+
+
+def _risk_state_to_dict(row: "ScalpingDailyRiskState") -> dict:
+    cap = float(row.opening_capital or 0.0)
+    daily_loss_pct = float(row.max_daily_loss_pct or 20.0)
+    daily_pnl = float(row.realized_pnl or 0.0) + float(row.unrealized_pnl or 0.0)
+    return {
+        "trade_date": row.trade_date,
+        "mode": row.mode,
+        "opening_capital": cap,
+        "max_trade_loss_pct": float(row.max_trade_loss_pct or 2.0),
+        "reset_win_pct": float(row.reset_win_pct or 2.0),
+        "streak_limit": int(row.streak_limit or 3),
+        "max_daily_loss_pct": daily_loss_pct,
+        "first_trade_placed": bool(row.first_trade_placed),
+        "consecutive_losses": int(row.consecutive_losses or 0),
+        "realized_pnl": float(row.realized_pnl or 0.0),
+        "unrealized_pnl": float(row.unrealized_pnl or 0.0),
+        "daily_pnl": round(daily_pnl, 2),
+        "daily_loss_limit": round(-(daily_loss_pct / 100.0) * cap, 2) if cap > 0 else 0.0,
+        "trade_loss_threshold": (
+            round(-(float(row.max_trade_loss_pct or 2.0) / 100.0) * cap, 2) if cap > 0 else 0.0
+        ),
+        "trade_reset_threshold": (
+            round(+(float(row.reset_win_pct or 2.0) / 100.0) * cap, 2) if cap > 0 else 0.0
+        ),
+        "is_locked": bool(row.is_locked),
+        "lock_reason": row.lock_reason,
+        "locked_at": row.locked_at.isoformat() if row.locked_at else None,
+        "ignored_before_sec": float(row.ignored_before_sec or 0.0),
+    }
+
+
+def get_or_create_daily_risk_state(mode: str = "analyze", trade_date: str | None = None) -> dict:
+    """Return today's risk state row for `mode`, seeding defaults on first access."""
+    tdate = trade_date or current_ist_date_str()
+    try:
+        row = (
+            db_session.query(ScalpingDailyRiskState)
+            .filter_by(trade_date=tdate, mode=mode)
+            .first()
+        )
+        if row is None:
+            # Carry forward user's latest configured thresholds from prior days.
+            prev = (
+                db_session.query(ScalpingDailyRiskState)
+                .filter_by(mode=mode)
+                .order_by(ScalpingDailyRiskState.trade_date.desc())
+                .first()
+            )
+            row = ScalpingDailyRiskState(
+                trade_date=tdate,
+                mode=mode,
+                opening_capital=0.0,
+                max_trade_loss_pct=float(prev.max_trade_loss_pct) if prev else 2.0,
+                reset_win_pct=float(prev.reset_win_pct) if prev else 2.0,
+                streak_limit=int(prev.streak_limit) if prev else 3,
+                max_daily_loss_pct=float(prev.max_daily_loss_pct) if prev else 20.0,
+                first_trade_placed=False,
+                consecutive_losses=0,
+                realized_pnl=0.0,
+                unrealized_pnl=0.0,
+                is_locked=False,
+            )
+            db_session.add(row)
+            db_session.commit()
+        return _risk_state_to_dict(row)
+    except Exception as e:
+        logger.exception(f"Error loading scalping daily risk state: {e}")
+        db_session.rollback()
+        return {
+            "trade_date": tdate,
+            "mode": mode,
+            "opening_capital": 0.0,
+            "max_trade_loss_pct": 2.0,
+            "reset_win_pct": 2.0,
+            "streak_limit": 3,
+            "max_daily_loss_pct": 20.0,
+            "first_trade_placed": False,
+            "consecutive_losses": 0,
+            "realized_pnl": 0.0,
+            "unrealized_pnl": 0.0,
+            "daily_pnl": 0.0,
+            "daily_loss_limit": 0.0,
+            "trade_loss_threshold": 0.0,
+            "trade_reset_threshold": 0.0,
+            "is_locked": False,
+            "lock_reason": None,
+            "locked_at": None,
+            "ignored_before_sec": 0.0,
+        }
+
+
+def update_daily_risk_state(
+    mode: str, fields: dict, trade_date: str | None = None
+) -> dict | None:
+    """Persist allowed field updates to today's risk state row."""
+    tdate = trade_date or current_ist_date_str()
+    try:
+        get_or_create_daily_risk_state(mode=mode, trade_date=tdate)
+        row = (
+            db_session.query(ScalpingDailyRiskState)
+            .filter_by(trade_date=tdate, mode=mode)
+            .first()
+        )
+        if row is None:
+            return None
+        for key in (
+            "opening_capital",
+            "max_trade_loss_pct",
+            "reset_win_pct",
+            "streak_limit",
+            "max_daily_loss_pct",
+            "first_trade_placed",
+            "consecutive_losses",
+            "realized_pnl",
+            "unrealized_pnl",
+        ):
+            if key in fields and fields[key] is not None:
+                setattr(row, key, fields[key])
+        if fields.get("is_locked") and not row.is_locked:
+            row.is_locked = True
+            row.lock_reason = fields.get("lock_reason") or "Daily risk limit reached"
+            row.locked_at = datetime.now(_IST_TZ)
+        db_session.commit()
+        return _risk_state_to_dict(row)
+    except Exception as e:
+        logger.exception(f"Error updating scalping daily risk state: {e}")
+        db_session.rollback()
+        return None
+
+
+def mark_first_trade_placed(mode: str, trade_date: str | None = None) -> dict | None:
+    """Permanently lock rule changes for today once the first trade is placed."""
+    return update_daily_risk_state(mode, {"first_trade_placed": True}, trade_date=trade_date)
+
+
+def lock_daily_risk_state(mode: str, reason: str, trade_date: str | None = None) -> dict | None:
+    """Idempotently lock trading for `mode` until the end of the IST trading day."""
+    return update_daily_risk_state(
+        mode,
+        {"is_locked": True, "lock_reason": reason},
+        trade_date=trade_date,
+    )
+
+
+def unlock_daily_risk_state_admin(mode: str, trade_date: str | None = None) -> bool:
+    """SSH/CLI-only override to clear a daily lock (never exposed to HTTP routes)."""
+    import time
+
+    tdate = trade_date or current_ist_date_str()
+    try:
+        row = (
+            db_session.query(ScalpingDailyRiskState)
+            .filter_by(trade_date=tdate, mode=mode)
+            .first()
+        )
+        if row is None:
+            return False
+        row.is_locked = False
+        row.lock_reason = None
+        row.locked_at = None
+        row.consecutive_losses = 0
+        row.ignored_before_sec = time.time()
+        db_session.commit()
+        return True
+    except Exception as e:
+        logger.exception(f"Error admin-unlocking scalping risk state: {e}")
         db_session.rollback()
         return False

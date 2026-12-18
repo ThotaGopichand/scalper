@@ -732,6 +732,31 @@ def order():
     if err:
         return jsonify(err), code
 
+    mode = _current_mode()
+    from database.scalping_db import get_or_create_daily_risk_state, mark_first_trade_placed, track_symbol
+
+    risk_state = get_or_create_daily_risk_state(mode=mode)
+    if risk_state.get("is_locked"):
+        from services.positionbook_service import get_positionbook
+        from services.scalping_risk_guard import is_reducing_order
+
+        allowing_exit = False
+        ok_p, posresp, _ = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
+        if ok_p and isinstance(posresp, dict) and isinstance(posresp.get("data"), list):
+            allowing_exit = is_reducing_order(
+                symbol, exchange, product, action, quantity, posresp["data"]
+            )
+        if not allowing_exit:
+            reason = risk_state.get("lock_reason") or "Daily risk limit reached"
+            return jsonify(
+                {
+                    "status": "error",
+                    "locked": True,
+                    "message": f"Account locked for today: {reason}",
+                    "risk_guard": risk_state,
+                }
+            ), 403
+
     from services.place_order_service import place_order
 
     order_data = {
@@ -767,9 +792,14 @@ def order():
     # Record this instrument in the scalping list so Close-All / the position book
     # stay scoped to the scalping strategy (broker positions carry no strategy tag).
     if success:
-        from database.scalping_db import track_symbol
+        track_symbol(symbol, exchange, product, mode=mode)
+        mark_first_trade_placed(mode=mode)
+        try:
+            from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-        track_symbol(symbol, exchange, product, mode=_current_mode())
+            get_scalping_risk_monitor()._trigger_risk_resync(mode, api_key, auth_token, broker)
+        except Exception:
+            pass
     return jsonify(response), status_code
 
 
@@ -911,38 +941,37 @@ def close_leg():
 
         if changed:
             _notify_risk_monitor()
+        try:
+            from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+
+            get_scalping_risk_monitor()._trigger_risk_resync(mode, api_key, auth_token, broker)
+        except Exception:
+            pass
     return jsonify(response), status_code
 
 
-@scalping_bp.route("/scalping/api/close_all", methods=["POST"])
-@check_session_validity
-@track_latency("CLOSE")
-def close_all():
-    """Close only the SCALPING strategy's open positions (F6), each freeze-safe.
-
-    Scoped to instruments the scalping terminal has traded (the scalping list),
-    NOT the whole account — and routed through the freeze-safe exit so large
-    positions are split, unlike the shared close_position square-off.
-    """
-    auth_token, broker, api_key, err, code = _resolve_session_auth()
-    if err:
-        return jsonify(err), code
-
-    from database.scalping_db import get_tracked_symbols
-
-    tracked = get_tracked_symbols(mode=_current_mode())
-    if not tracked:
-        return jsonify({"status": "success", "message": "No scalping positions to close", "results": []})
-
+def execute_scalping_close_all(
+    mode: str,
+    api_key: str,
+    auth_token=None,
+    broker=None,
+) -> tuple[bool, dict, int]:
+    """Close all open scalping positions for `mode`, clear SL/Spot triggers, freeze-safe."""
+    from database.scalping_db import clear_index_triggers, delete_sl_state, get_tracked_symbols
     from services.positionbook_service import get_positionbook
+
+    tracked = get_tracked_symbols(mode=mode)
+    if not tracked:
+        return True, {"status": "success", "message": "No scalping positions to close", "results": []}, 200
 
     ok, posresp, _pc = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
     if not ok or not isinstance(posresp, dict):
-        # Do NOT report success when we can't read positions — they may still be open.
         msg = posresp.get("message") if isinstance(posresp, dict) else "positionbook unavailable"
-        return jsonify(
-            {"status": "error", "message": f"Could not fetch positions to close: {msg}"}
-        ), 502
+        return (
+            False,
+            {"status": "error", "message": f"Could not fetch positions to close: {msg}"},
+            502,
+        )
     positions = posresp.get("data") or []
     posmap = {}
     for p in positions:
@@ -952,9 +981,6 @@ def close_all():
         except (TypeError, ValueError):
             posmap[key] = 0
 
-    from database.scalping_db import clear_index_triggers, delete_sl_state
-
-    mode = _current_mode()
     results = []
     closed = 0
     any_failed = False
@@ -964,7 +990,7 @@ def close_all():
         if netqty == 0:
             if delete_sl_state(t["symbol"], t["exchange"], t["product"], mode=mode):
                 cleared_sl = True
-            continue  # flat — nothing to close (kept in the list for realized P&L)
+            continue
         exit_action = "SELL" if netqty > 0 else "BUY"
         ok2, resp2, _c = _reducing_exit(
             t["symbol"], t["exchange"], t["product"], exit_action, abs(netqty),
@@ -1009,9 +1035,34 @@ def close_all():
     if cleared_sl:
         _notify_risk_monitor()
 
-    return jsonify(
-        {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results}
+    return (
+        True,
+        {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results},
+        200,
     )
+
+
+@scalping_bp.route("/scalping/api/close_all", methods=["POST"])
+@check_session_validity
+@track_latency("CLOSE")
+def close_all():
+    """Close only the SCALPING strategy's open positions (F6), each freeze-safe."""
+    auth_token, broker, api_key, err, code = _resolve_session_auth()
+    if err:
+        return jsonify(err), code
+
+    mode = _current_mode()
+    ok, body, status_code = execute_scalping_close_all(
+        mode=mode, api_key=api_key, auth_token=auth_token, broker=broker
+    )
+    if ok:
+        try:
+            from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+
+            get_scalping_risk_monitor()._trigger_risk_resync(mode, api_key, auth_token, broker)
+        except Exception:
+            pass
+    return jsonify(body), status_code
 
 
 @scalping_bp.route("/scalping/api/cancel_all", methods=["POST"])
@@ -1376,7 +1427,20 @@ def get_index_entries():
 def upsert_index_entry_route():
     """Create or update a Spot Auto-Entry line (+ optional pre-set Spot SL/TP lines)."""
     import uuid
-    from database.scalping_db import upsert_index_entry
+    from database.scalping_db import get_or_create_daily_risk_state, upsert_index_entry
+
+    mode = _current_mode()
+    risk_state = get_or_create_daily_risk_state(mode=mode)
+    if risk_state.get("is_locked"):
+        reason = risk_state.get("lock_reason") or "Daily risk limit reached"
+        return jsonify(
+            {
+                "status": "error",
+                "locked": True,
+                "message": f"Account locked for today: {reason}",
+                "risk_guard": risk_state,
+            }
+        ), 403
 
     data = request.get_json(silent=True) or {}
     entry_id = (data.get("entry_id") or "").strip()[:64] or uuid.uuid4().hex[:16]
@@ -1475,3 +1539,83 @@ def delete_index_entry_route():
     deleted = delete_index_entry(entry_id, mode=_current_mode())
     _notify_risk_monitor()
     return jsonify({"status": "success", "deleted": deleted})
+
+
+@scalping_bp.route("/scalping/api/risk_guard", methods=["GET"])
+@check_session_validity
+def get_risk_guard_route():
+    """Return server-enforced daily risk status (capital, streak, -20% cap, lock)."""
+    auth_token, broker, api_key, err, code = _resolve_session_auth()
+    if err:
+        return jsonify(err), code
+
+    from services.scalping_risk_guard import sync_and_evaluate_risk
+
+    state = sync_and_evaluate_risk(
+        mode=_current_mode(),
+        api_key=api_key,
+        auth_token=auth_token,
+        broker=broker,
+        auto_exit_on_daily_breach=True,
+    )
+    return jsonify({"status": "success", "data": state})
+
+
+@scalping_bp.route("/scalping/api/risk_guard/config", methods=["POST"])
+@check_session_validity
+def update_risk_guard_config_route():
+    """Configure risk guard thresholds ONLY before today's first trade is placed."""
+    from database.scalping_db import get_or_create_daily_risk_state, update_daily_risk_state
+
+    mode = _current_mode()
+    cur = get_or_create_daily_risk_state(mode=mode)
+    if cur.get("is_locked"):
+        return jsonify(
+            {
+                "status": "error",
+                "locked": True,
+                "message": "Account is locked for today; risk settings cannot be modified.",
+            }
+        ), 403
+    if cur.get("first_trade_placed"):
+        return jsonify(
+            {
+                "status": "error",
+                "rules_locked": True,
+                "message": "Risk rules are locked once the first trade of the day is placed.",
+            }
+        ), 403
+
+    data = request.get_json(silent=True) or {}
+    updates: dict = {}
+    try:
+        if "max_trade_loss_pct" in data:
+            v = float(data["max_trade_loss_pct"])
+            if not (0.5 <= v <= 20.0):
+                return jsonify({"status": "error", "message": "max_trade_loss_pct must be 0.5–20%"}), 400
+            updates["max_trade_loss_pct"] = round(v, 2)
+        if "reset_win_pct" in data:
+            v = float(data["reset_win_pct"])
+            if not (0.5 <= v <= 20.0):
+                return jsonify({"status": "error", "message": "reset_win_pct must be 0.5–20%"}), 400
+            updates["reset_win_pct"] = round(v, 2)
+        if "streak_limit" in data:
+            v = int(data["streak_limit"])
+            if not (1 <= v <= 10):
+                return jsonify({"status": "error", "message": "streak_limit must be 1–10"}), 400
+            updates["streak_limit"] = v
+        if "max_daily_loss_pct" in data:
+            v = float(data["max_daily_loss_pct"])
+            if not (1.0 <= v <= 50.0):
+                return jsonify({"status": "error", "message": "max_daily_loss_pct must be 1–50%"}), 400
+            updates["max_daily_loss_pct"] = round(v, 2)
+    except (TypeError, ValueError):
+        return jsonify({"status": "error", "message": "Invalid numeric risk parameter"}), 400
+
+    if not updates:
+        return jsonify({"status": "success", "data": cur})
+
+    saved = update_daily_risk_state(mode, updates)
+    if saved is None:
+        return jsonify({"status": "error", "message": "Failed to save risk config"}), 500
+    return jsonify({"status": "success", "data": saved})

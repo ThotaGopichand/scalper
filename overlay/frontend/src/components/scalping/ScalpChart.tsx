@@ -190,6 +190,7 @@ export interface ScalpSpotTriggerItem {
   low?: number | null
   bias?: SpotBias
   tickSize?: number
+  refSpotPrice?: number | null
 }
 
 export interface ScalpSpotEntryItem {
@@ -240,6 +241,47 @@ function parseEntryCloseId(
   if (!id) return null
   const m = id.match(ENTRY_CLOSE_RE)
   return m ? { entryId: m[1], which: m[2] as 'entry' | 'sl' | 'tp' } : null
+}
+
+function formatPtsDelta(delta: number, decimals: number): string {
+  const sign = delta >= 0 ? '+' : ''
+  return `${sign}${delta.toFixed(decimals)} pts`
+}
+
+function optionPointsFromEntry(price: number, entryPrice: number, isLong: boolean): number {
+  return isLong ? price - entryPrice : entryPrice - price
+}
+
+function spotPointsFromRef(price: number, refPrice: number, bias: SpotBias = 'neutral'): number {
+  return bias === 'bearish' ? refPrice - price : price - refPrice
+}
+
+function spotTriggerLabel(
+  item: ScalpSpotTriggerItem,
+  price: number,
+  fallbackSpotLtp: number,
+  decimals: number
+): string {
+  const ref = item.refSpotPrice && item.refSpotPrice > 0 ? item.refSpotPrice : fallbackSpotLtp
+  if (!(ref > 0)) return item.shortLabel
+  const pts = spotPointsFromRef(price, ref, item.bias ?? 'neutral')
+  return `${item.shortLabel} · ${formatPtsDelta(pts, decimals)}`
+}
+
+function entryLegPtsLabel(
+  ent: ScalpSpotEntryItem,
+  targetPrice: number,
+  entryPrice: number,
+  decimals: number
+): string {
+  const legTag = `${ent.lots}L ATM ${ent.optionType}`
+  if (!(entryPrice > 0)) return legTag
+  const pts = spotPointsFromRef(
+    targetPrice,
+    entryPrice,
+    ent.optionType === 'PE' ? 'bearish' : 'bullish'
+  )
+  return `${legTag} · ${formatPtsDelta(pts, decimals)}`
 }
 
 export function ScalpChart({
@@ -376,6 +418,7 @@ export function ScalpChart({
     posNetQty: number
     decimals: number
     tickStep: number
+    spotTriggers: ScalpSpotTriggerItem[]
     spotEntries: ScalpSpotEntryItem[]
     armedEntryPick: boolean
     onUpdateLevels?: (next: { sl?: number; target?: number }) => void
@@ -399,6 +442,7 @@ export function ScalpChart({
     posNetQty: 0,
     decimals: 2,
     tickStep: 0.05,
+    spotTriggers: [],
     spotEntries: [],
     armedEntryPick: false,
   })
@@ -600,7 +644,75 @@ export function ScalpChart({
       line.setOptions?.({
         badge: isLong ? 'LONG' : 'SHORT',
         color: isLong ? '#10B981' : '#EF4444',
+        leftLabel: undefined,
       })
+    }
+
+    const updateLineLeftLabel = (line: ChartPriceLine, text: string | undefined) => {
+      if (text !== undefined && typeof line.setLeftLabel === 'function') {
+        line.setLeftLabel(text)
+      } else {
+        line.setOptions?.({ leftLabel: text })
+      }
+    }
+
+    const syncDraggedLineLabel = (id: string, price: number) => {
+      const meta = dragMetaRef.current
+      if (id === 'scalp-sl' || id === 'scalp-tgt') {
+        if (meta.posEntry > 0) {
+          const pts = optionPointsFromEntry(price, meta.posEntry, meta.posNetQty >= 0)
+          updateLineLeftLabel(
+            lineByIdRef.current.get(id)!,
+            formatPtsDelta(pts, meta.decimals)
+          )
+        }
+        return
+      }
+      const spotHit = parseSpotLineId(id)
+      if (spotHit) {
+        const item = meta.spotTriggers.find((t) => t.key === spotHit.key)
+        const line = lineByIdRef.current.get(id)
+        if (item && line) {
+          updateLineLeftLabel(
+            line,
+            spotTriggerLabel(item, price, lastLtpRef.current, meta.decimals)
+          )
+        }
+        return
+      }
+      const entryHit = parseEntryLineId(id)
+      if (entryHit) {
+        const curEntry = meta.spotEntries.find((e) => e.entryId === entryHit.entryId)
+        if (!curEntry) return
+        if (entryHit.which === 'entry') {
+          if (curEntry.slPrice != null) {
+            const slLine = lineByIdRef.current.get(`scalp-ent::${curEntry.entryId}::sl`)
+            if (slLine) {
+              updateLineLeftLabel(
+                slLine,
+                entryLegPtsLabel(curEntry, curEntry.slPrice, price, meta.decimals)
+              )
+            }
+          }
+          if (curEntry.tpPrice != null) {
+            const tpLine = lineByIdRef.current.get(`scalp-ent::${curEntry.entryId}::tp`)
+            if (tpLine) {
+              updateLineLeftLabel(
+                tpLine,
+                entryLegPtsLabel(curEntry, curEntry.tpPrice, price, meta.decimals)
+              )
+            }
+          }
+          return
+        }
+        const line = lineByIdRef.current.get(id)
+        if (line) {
+          updateLineLeftLabel(
+            line,
+            entryLegPtsLabel(curEntry, price, curEntry.triggerPrice, meta.decimals)
+          )
+        }
+      }
     }
 
     const beginDrag = (id: string) => {
@@ -631,10 +743,17 @@ export function ScalpChart({
         const refP = lastLtpRef.current > 0 ? lastLtpRef.current : meta.posEntry
         const isLong = meta.posNetQty >= 0
         const isSlSide = isLong ? snapped < refP : snapped > refP
+        const ptsText =
+          meta.posEntry > 0
+            ? formatPtsDelta(optionPointsFromEntry(snapped, meta.posEntry, isLong), meta.decimals)
+            : undefined
         active.line.setOptions?.({
           badge: isSlSide ? 'DROP SL' : 'DROP TP',
           color: isSlSide ? '#EF4444' : '#4EDEA3',
+          leftLabel: ptsText,
         })
+      } else {
+        syncDraggedLineLabel(active.id, snapped)
       }
     }
 
@@ -647,6 +766,7 @@ export function ScalpChart({
         restoreEntryLine(active.line, active.startPrice, dragMetaRef.current.posNetQty >= 0)
       } else {
         active.line.setPrice(active.startPrice)
+        syncDraggedLineLabel(active.id, active.startPrice)
       }
     }
 
@@ -1318,6 +1438,7 @@ export function ScalpChart({
     posNetQty,
     decimals: decimalsForExchange,
     tickStep: resolvedTickStep,
+    spotTriggers: spotList,
     spotEntries: entryList,
     armedEntryPick,
     onUpdateLevels,
@@ -1336,7 +1457,10 @@ export function ScalpChart({
     if (draggingRef.current) return
 
     const spotKeyPart = spotList
-      .map((t) => `${t.key}:${t.shortLabel}:${t.high ?? ''}:${t.low ?? ''}:${t.bias ?? 'neutral'}`)
+      .map(
+        (t) =>
+          `${t.key}:${t.shortLabel}:${t.high ?? ''}:${t.low ?? ''}:${t.bias ?? 'neutral'}:${t.refSpotPrice ?? ''}`
+      )
       .join(';')
     const entryKeyPart = entryList
       .map(
@@ -1358,6 +1482,7 @@ export function ScalpChart({
     priceLinesRef.current = []
     lineByIdRef.current.clear()
 
+    const isLongPos = posNetQty >= 0
     const added: IPrimitive[] = []
     if (posNetQty !== 0 && Number.isFinite(posEntry) && posEntry > 0) {
       const isLong = posNetQty > 0
@@ -1375,11 +1500,16 @@ export function ScalpChart({
       lineByIdRef.current.set('scalp-entry', line)
     }
     if (Number.isFinite(posSl) && posSl > 0 && posSl < 1e9) {
+      const slLabel =
+        posEntry > 0
+          ? formatPtsDelta(optionPointsFromEntry(posSl, posEntry, isLongPos), decimalsForExchange)
+          : undefined
       const line = chart.addPriceLine({
         id: 'scalp-sl',
         price: posSl,
         color: '#EF4444',
         badge: 'SL',
+        ...(slLabel ? { leftLabel: slLabel } : {}),
         lineStyle: 'dashed',
         lineWidth: 1,
         ...(interactiveLevels ? { cursor: 'ns-resize' } : {}),
@@ -1389,11 +1519,19 @@ export function ScalpChart({
       lineByIdRef.current.set('scalp-sl', line)
     }
     if (Number.isFinite(posTarget) && posTarget > 0 && posTarget < 1e9) {
+      const tpLabel =
+        posEntry > 0
+          ? formatPtsDelta(
+              optionPointsFromEntry(posTarget, posEntry, isLongPos),
+              decimalsForExchange
+            )
+          : undefined
       const line = chart.addPriceLine({
         id: 'scalp-tgt',
         price: posTarget,
         color: '#4EDEA3',
         badge: 'TP',
+        ...(tpLabel ? { leftLabel: tpLabel } : {}),
         lineStyle: 'dotted',
         lineWidth: 1,
         ...(interactiveLevels ? { cursor: 'ns-resize' } : {}),
@@ -1411,7 +1549,7 @@ export function ScalpChart({
           price: item.high,
           color: meta.high.color,
           badge: meta.high.badge,
-          leftLabel: item.shortLabel,
+          leftLabel: spotTriggerLabel(item, item.high, lastLtpRef.current, decimalsForExchange),
           lineStyle: meta.high.lineStyle,
           lineWidth: 1,
           ...(interactiveSpot ? { cursor: 'ns-resize' } : {}),
@@ -1427,7 +1565,7 @@ export function ScalpChart({
           price: item.low,
           color: meta.low.color,
           badge: meta.low.badge,
-          leftLabel: item.shortLabel,
+          leftLabel: spotTriggerLabel(item, item.low, lastLtpRef.current, decimalsForExchange),
           lineStyle: meta.low.lineStyle,
           lineWidth: 1,
           ...(interactiveSpot ? { cursor: 'ns-resize' } : {}),
@@ -1462,7 +1600,7 @@ export function ScalpChart({
           price: ent.slPrice,
           color: '#EF4444',
           badge: 'PRE SL',
-          leftLabel: legTag,
+          leftLabel: entryLegPtsLabel(ent, ent.slPrice, ent.triggerPrice, decimalsForExchange),
           lineStyle: 'dashed',
           lineWidth: 1,
           ...(interactiveEntry ? { cursor: 'ns-resize' } : {}),
@@ -1478,7 +1616,7 @@ export function ScalpChart({
           price: ent.tpPrice,
           color: '#4EDEA3',
           badge: 'PRE TP',
-          leftLabel: legTag,
+          leftLabel: entryLegPtsLabel(ent, ent.tpPrice, ent.triggerPrice, decimalsForExchange),
           lineStyle: 'dotted',
           lineWidth: 1,
           ...(interactiveEntry ? { cursor: 'ns-resize' } : {}),
@@ -1543,6 +1681,36 @@ export function ScalpChart({
     candle.update(toBar(bar))
     vol.update(volumeBar(bar, arr[arr.length - 2]?.close))
     renderLegendRef.current()
+    // Keep Spot SL/TP distance-from-LTP labels fresh when entered on premium directly.
+    const meta = dragMetaRef.current
+    if (meta.spotTriggers.length > 0) {
+      const dragId = draggingRef.current?.id
+      for (const item of meta.spotTriggers) {
+        if (item.refSpotPrice && item.refSpotPrice > 0) continue
+        if (item.high != null && Number.isFinite(item.high) && item.high > 0) {
+          const hid = `scalp-idx::${item.key}::high`
+          if (dragId !== hid) {
+            const hl = lineByIdRef.current.get(hid)
+            if (hl) {
+              const txt = spotTriggerLabel(item, hl.price, ltp, meta.decimals)
+              if (typeof hl.setLeftLabel === 'function') hl.setLeftLabel(txt)
+              else hl.setOptions?.({ leftLabel: txt })
+            }
+          }
+        }
+        if (item.low != null && Number.isFinite(item.low) && item.low > 0) {
+          const lid = `scalp-idx::${item.key}::low`
+          if (dragId !== lid) {
+            const ll = lineByIdRef.current.get(lid)
+            if (ll) {
+              const txt = spotTriggerLabel(item, ll.price, ltp, meta.decimals)
+              if (typeof ll.setLeftLabel === 'function') ll.setLeftLabel(txt)
+              else ll.setOptions?.({ leftLabel: txt })
+            }
+          }
+        }
+      }
+    }
     // Clear the live-only "waiting for ticks" placeholder once a bar exists.
     setStatus((s) => (s ? '' : s))
   }, [ltp, ts, tickVol])

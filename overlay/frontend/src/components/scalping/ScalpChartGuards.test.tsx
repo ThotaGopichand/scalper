@@ -99,6 +99,9 @@ vi.mock('openalgo-charts', async (importOriginal) => {
             setPrice: vi.fn((p: number) => {
               pl.price = p
             }),
+            setLeftLabel: vi.fn((txt: string) => {
+              pl.leftLabel = txt
+            }),
             setOptions: vi.fn(),
             setDragGhost: vi.fn(),
           }
@@ -357,11 +360,21 @@ describe('ScalpChart guards and recovery', () => {
     )
     expect(chartsList[0].addPriceLine).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ id: 'scalp-sl', price: 108, badge: 'SL' })
+      expect.objectContaining({
+        id: 'scalp-sl',
+        price: 108,
+        badge: 'SL',
+        leftLabel: '-12.50 pts',
+      })
     )
     expect(chartsList[0].addPriceLine).toHaveBeenNthCalledWith(
       3,
-      expect.objectContaining({ id: 'scalp-tgt', price: 145, badge: 'TP' })
+      expect.objectContaining({
+        id: 'scalp-tgt',
+        price: 145,
+        badge: 'TP',
+        leftLabel: '+24.50 pts',
+      })
     )
 
     rerender(
@@ -625,7 +638,7 @@ describe('ScalpChart guards and recovery', () => {
       1,
       expect.objectContaining({
         id: `scalp-idx::${ceKey}::high`,
-        leftLabel: '25800 CE',
+        leftLabel: '25800 CE · +60.00 pts',
         price: 25760,
         badge: 'TP',
         color: '#4EDEA3',
@@ -636,7 +649,7 @@ describe('ScalpChart guards and recovery', () => {
       3,
       expect.objectContaining({
         id: `scalp-idx::${peKey}::high`,
-        leftLabel: '25900 PE',
+        leftLabel: '25900 PE · -100.00 pts',
         price: 25800,
         badge: 'SL',
         color: '#EF4444',
@@ -650,9 +663,11 @@ describe('ScalpChart guards and recovery', () => {
     expect(onUpdateSpotTrigger).not.toHaveBeenCalled()
     expect(onInvalidLevel).toHaveBeenCalledTimes(1)
 
-    // Valid drop: PE upper SL dragged to 25842.13 -> snaps to 0.05 and targets PE only.
+    // Valid drop: PE upper SL dragged to 25842.13 -> updates live points label and snaps to 0.05.
     c.emit('drag:start', { id: `scalp-idx::${peKey}::high`, price: 25800 })
     c.emit('drag', { id: `scalp-idx::${peKey}::high`, price: 25842.13 })
+    const peHighLine = c.addPriceLine.mock.results[2]?.value as { setLeftLabel: ReturnType<typeof vi.fn> }
+    expect(peHighLine.setLeftLabel).toHaveBeenLastCalledWith('25900 PE · -142.15 pts')
     c.emit('drag:end', { id: `scalp-idx::${peKey}::high`, price: 25842.13 })
     expect(onUpdateSpotTrigger).toHaveBeenLastCalledWith(peKey, { high: 25842.15 })
 
@@ -733,6 +748,7 @@ describe('ScalpChart guards and recovery', () => {
       expect.objectContaining({
         id: 'scalp-ent::se_ce_1::sl',
         badge: 'PRE SL',
+        leftLabel: '2L ATM CE · -30.00 pts',
         price: 25720,
         color: '#EF4444',
       })
@@ -742,6 +758,7 @@ describe('ScalpChart guards and recovery', () => {
       expect.objectContaining({
         id: 'scalp-ent::se_ce_1::tp',
         badge: 'PRE TP',
+        leftLabel: '2L ATM CE · +60.00 pts',
         price: 25810,
         color: '#4EDEA3',
       })

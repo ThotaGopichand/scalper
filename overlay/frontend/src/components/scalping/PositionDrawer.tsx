@@ -12,7 +12,8 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { buildTradeSessions, sortOrdersByTimeDesc } from '@/lib/scalpingBooks'
 import { priceDecimals } from '@/lib/scalpingPrice'
-import type { ScalpingPositionRow } from '@/types/scalping'
+import type { ScalpingPositionRow, ScalpingRiskGuardState } from '@/types/scalping'
+import { RiskGuardDrawerSection } from './RiskGuardPanel'
 
 export interface DrawerOrderRow {
   orderid: string
@@ -47,6 +48,13 @@ interface PositionDrawerProps {
   onEditSL: (row: ScalpingPositionRow) => void
   onCancelAll: () => void
   onCloseAll: () => void
+  riskGuard?: ScalpingRiskGuardState | null
+  onSaveRiskConfig?: (cfg: {
+    max_trade_loss_pct?: number
+    reset_win_pct?: number
+    streak_limit?: number
+    max_daily_loss_pct?: number
+  }) => Promise<unknown>
 }
 
 type DrawerTab = 'positions' | 'orders' | 'trades'
@@ -176,6 +184,8 @@ export function PositionDrawer({
   onEditSL,
   onCancelAll,
   onCloseAll,
+  riskGuard,
+  onSaveRiskConfig,
 }: PositionDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('positions')
   const [ordersFilter, setOrdersFilter] = useState<OrdersFilter>('all')
@@ -275,6 +285,8 @@ export function PositionDrawer({
             </button>
           </div>
         </div>
+
+        <RiskGuardDrawerSection riskGuard={riskGuard} onSaveConfig={onSaveRiskConfig} />
 
         <div className="grid grid-cols-3 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
           <button

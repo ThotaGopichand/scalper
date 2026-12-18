@@ -122,7 +122,34 @@ export interface ScalpingIndexTrigger {
   mode?: string
   high_target: number | null
   low_stop: number | null
+  entry_spot_price?: number | null
   is_active: boolean
+}
+
+export interface ScalpingRiskGuardState {
+  trade_date: string
+  mode: string
+  opening_capital: number
+  max_trade_loss_pct: number
+  reset_win_pct: number
+  streak_limit: number
+  max_daily_loss_pct: number
+  first_trade_placed: boolean
+  consecutive_losses: number
+  realized_pnl: number
+  unrealized_pnl: number
+  daily_pnl: number
+  daily_loss_limit: number
+  trade_loss_threshold: number
+  trade_reset_threshold: number
+  is_locked: boolean
+  lock_reason: string | null
+  locked_at: string | null
+}
+
+export interface RiskGuardResponse {
+  status: string
+  data: ScalpingRiskGuardState
 }
 
 export interface IndexTriggersResponse {

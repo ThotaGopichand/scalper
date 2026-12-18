@@ -197,6 +197,9 @@ class ScalpingRiskMonitor:
         self._sync_pending = False
         self._sync_thread: threading.Thread | None = None
         self._rule_seen_at: dict[str, float] = {}
+        self._risk_snap: dict[str, dict] = {}  # mode -> live daily -20% MTM snapshot
+        self._risk_kill_inflight: set[str] = set()
+        self._last_risk_kill_attempt: dict[str, float] = {}
         self._reconcile_stop = threading.Event()
         self._reconcile_thread: threading.Thread | None = None
         atexit.register(self.stop)
@@ -354,10 +357,20 @@ class ScalpingRiskMonitor:
                 self._rule_seen_at.setdefault(f"sl:{k}", now_mono)
             for k in self._index_triggers:
                 self._rule_seen_at.setdefault(f"idx:{k}", now_mono)
+            snap = self._risk_snap.get(cur_mode) if cur_mode else None
+            snap_syms = (
+                {
+                    _symkey(leg["symbol"], leg["exchange"])
+                    for leg in snap.get("legs", {}).values()
+                }
+                if snap and snap.get("opening_capital", 0) > 0 and not snap.get("is_locked")
+                else set()
+            )
             wanted_syms = (
                 {_symkey(r["symbol"], r["exchange"]) for r in rows}
                 | {_symkey(r["symbol"], r["exchange"]) for r in self._index_triggers.values()}
                 | {_symkey(r["symbol"], r["exchange"]) for r in self._index_entries.values()}
+                | snap_syms
             )
             to_remove = self._subscribed - wanted_syms
             has_exit_rules = bool(self._states or self._index_triggers)
@@ -536,6 +549,31 @@ class ScalpingRiskMonitor:
                 hit = (ltp >= tprice) if tdir == "above" else (ltp <= tprice)
                 if hit:
                     entry_fires.append((eid, ent))
+
+            daily_kill_mode: str | None = None
+            daily_kill_pnl = 0.0
+            if current_mode and current_mode in self._risk_snap:
+                rsnap = self._risk_snap[current_mode]
+                legs = rsnap.get("legs") or {}
+                if (
+                    legs
+                    and rsnap.get("opening_capital", 0.0) > 0
+                    and not rsnap.get("is_locked")
+                ):
+                    touched_leg = False
+                    for leg in legs.values():
+                        if leg.get("symbol") == symbol and leg.get("exchange") == exchange:
+                            leg["ltp"] = ltp
+                            touched_leg = True
+                    if touched_leg and all((lg.get("ltp") or 0.0) > 0 for lg in legs.values()):
+                        live_pnl = float(rsnap.get("fixed_cash_pnl") or 0.0) + sum(
+                            lg["net_qty"] * float(lg["ltp"]) for lg in legs.values()
+                        )
+                        max_pct = float(rsnap.get("max_daily_loss_pct") or 20.0)
+                        cap = float(rsnap.get("opening_capital") or 0.0)
+                        if live_pnl <= -(max_pct / 100.0) * cap:
+                            daily_kill_mode = current_mode
+                            daily_kill_pnl = live_pnl
         # The decisions were made under the lock; the work they call for (an
         # exit thread, a SQLite write, a Socket.IO emit) is done after it.
         for key, state, reason in exits:
@@ -546,6 +584,8 @@ class ScalpingRiskMonitor:
             self._dispatch_index_exit(ikey, trig, reason, ltp)
         for eid, ent in entry_fires:
             self._dispatch_entry_trigger(eid, ent, ltp)
+        if daily_kill_mode is not None:
+            self._dispatch_daily_risk_kill(daily_kill_mode, daily_kill_pnl)
 
     def _maybe_persist(self, key: str, state: dict) -> None:
         # Persist the LATEST trailed stop, rate-limited so a fast market can't storm
@@ -650,6 +690,7 @@ class ScalpingRiskMonitor:
             if ok:
                 self._clear_state(key, symbol, exchange, product, mode)
                 self._clear_index_triggers_for_leg(symbol, exchange, product, mode)
+                self._trigger_risk_resync(mode or cur_mode, exit_api_key, auth_token, broker)
                 logger.info(
                     "Scalping auto-exit (%s) %s %s %d @~%.2f",
                     reason or "sl",
@@ -705,8 +746,8 @@ class ScalpingRiskMonitor:
         self._emit_update(key, None, cleared=True, symbol=symbol, exchange=exchange, product=product)
 
     def _symbol_wanted_locked(self, symkey: str) -> bool:
-        """Whether any active leg SL, index exit, or spot entry still watches `symkey` (hold _lock)."""
-        return (
+        """Whether any active leg SL, index exit, spot entry, or risk leg still watches `symkey` (hold _lock)."""
+        if (
             any(_symkey(s["symbol"], s["exchange"]) == symkey for s in self._states.values())
             or any(
                 _symkey(t["symbol"], t["exchange"]) == symkey
@@ -716,7 +757,118 @@ class ScalpingRiskMonitor:
                 _symkey(e["symbol"], e["exchange"]) == symkey
                 for e in self._index_entries.values()
             )
-        )
+        ):
+            return True
+        for rsnap in self._risk_snap.values():
+            if rsnap.get("opening_capital", 0) > 0 and not rsnap.get("is_locked"):
+                if any(
+                    _symkey(lg["symbol"], lg["exchange"]) == symkey
+                    for lg in (rsnap.get("legs") or {}).values()
+                ):
+                    return True
+        return False
+
+    # ------------------------------------------------------------------ daily risk guard
+    def update_daily_risk_snapshot(
+        self,
+        mode: str,
+        opening_capital: float,
+        max_daily_loss_pct: float,
+        fixed_cash_pnl: float,
+        open_legs: list[dict],
+        is_locked: bool,
+    ) -> None:
+        """Install fresh daily MTM snapshot so _on_tick checks -20% on every option tick."""
+        legs_map: dict[str, dict] = {}
+        new_syms: set[str] = set()
+        with self._lock:
+            prev_legs = (self._risk_snap.get(mode) or {}).get("legs") or {}
+            for leg in open_legs:
+                k = _slkey(leg["symbol"], leg["exchange"], leg["product"])
+                prev = prev_legs.get(k) or {}
+                ltp_val = float(leg.get("ltp") or 0.0)
+                if ltp_val <= 0:
+                    ltp_val = float(prev.get("ltp") or 0.0)
+                legs_map[k] = {
+                    "symbol": leg["symbol"],
+                    "exchange": leg["exchange"],
+                    "product": leg["product"],
+                    "net_qty": int(leg["net_qty"]),
+                    "avg_price": float(leg.get("avg_price") or 0.0),
+                    "ltp": ltp_val,
+                }
+                sk = _symkey(leg["symbol"], leg["exchange"])
+                if sk not in self._subscribed:
+                    new_syms.add(sk)
+            self._risk_snap[mode] = {
+                "opening_capital": float(opening_capital or 0.0),
+                "max_daily_loss_pct": float(max_daily_loss_pct or 20.0),
+                "fixed_cash_pnl": float(fixed_cash_pnl or 0.0),
+                "legs": legs_map,
+                "is_locked": bool(is_locked),
+            }
+        if new_syms and opening_capital > 0 and not is_locked:
+            self.request_sync()
+
+    def _trigger_risk_resync(
+        self, mode: str | None, api_key: str, auth_token=None, broker=None
+    ) -> None:
+        if not mode:
+            return
+
+        def _job():
+            try:
+                from services.scalping_risk_guard import sync_and_evaluate_risk
+
+                sync_and_evaluate_risk(mode=mode, api_key=api_key, auth_token=auth_token, broker=broker)
+            except Exception as e:
+                logger.debug("Post-fill risk resync skipped: %s", e)
+            finally:
+                self._remove_sessions()
+
+        threading.Thread(target=_job, name="scalping-risk-sync", daemon=True).start()
+
+    def _dispatch_daily_risk_kill(self, mode: str, live_pnl: float) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if mode in self._risk_kill_inflight:
+                return
+            if now - self._last_risk_kill_attempt.get(mode, 0.0) < EXIT_RETRY_COOLDOWN_SEC:
+                return
+            self._last_risk_kill_attempt[mode] = now
+            self._risk_kill_inflight.add(mode)
+        threading.Thread(
+            target=self._daily_risk_kill_worker,
+            args=(mode, live_pnl),
+            name=f"scalping-risk-kill-{mode}",
+            daemon=True,
+        ).start()
+
+    def _daily_risk_kill_worker(self, mode: str, live_pnl: float) -> None:
+        try:
+            cur_mode = self._mode()
+            if cur_mode is not None and cur_mode != mode:
+                return
+            auth = self._resolve_auth()
+            if auth is None:
+                return
+            api_key, auth_token, broker = auth
+            from services.scalping_risk_guard import sync_and_evaluate_risk
+
+            sync_and_evaluate_risk(
+                mode=mode,
+                api_key=api_key,
+                auth_token=auth_token,
+                broker=broker,
+                auto_exit_on_daily_breach=True,
+            )
+            logger.warning("Daily -20%% risk limit check fired on tick (live_pnl=%.2f)", live_pnl)
+        except Exception as e:
+            logger.exception("Daily risk kill worker error: %s", e)
+        finally:
+            with self._lock:
+                self._risk_kill_inflight.discard(mode)
+            self._remove_sessions()
 
     # ------------------------------------------------------------------ index trigger exit
     def _dispatch_index_exit(self, idxkey: str, trig: dict, reason: str, ltp: float) -> None:
@@ -806,6 +958,7 @@ class ScalpingRiskMonitor:
                     ltp=ltp,
                     closed=1,
                 )
+                self._trigger_risk_resync(effective_mode, exit_api_key, auth_token, broker)
                 logger.info(
                     "Scalping spot trigger (%s) on %s @~%.2f — exited %s %d",
                     reason,
@@ -961,9 +1114,24 @@ class ScalpingRiskMonitor:
             from database.scalping_db import (
                 delete_index_triggers_for_leg,
                 delete_sl_state,
+                get_or_create_daily_risk_state,
+                mark_first_trade_placed,
                 track_symbol,
                 upsert_index_trigger,
             )
+
+            risk_state = get_or_create_daily_risk_state(mode=effective_mode or "analyze")
+            if risk_state.get("is_locked"):
+                reason_msg = risk_state.get("lock_reason") or "Account locked for today"
+                logger.warning("Spot entry %s blocked — %s", entry_id, reason_msg)
+                self._clear_index_entry(
+                    entry_id,
+                    ent,
+                    mode=effective_mode,
+                    executed=False,
+                    error=reason_msg,
+                )
+                return
 
             contract, err_msg = _resolve_atm_option_contract(
                 symbol, fo_exchange, expiry, option_type, ltp
@@ -1003,6 +1171,8 @@ class ScalpingRiskMonitor:
                     self._rule_seen_at.pop(f"idx:{ikey}", None)
 
             track_symbol(opt_sym, fo_exchange, product, mode=eff_mode)
+            mark_first_trade_placed(eff_mode)
+            self._trigger_risk_resync(eff_mode, entry_api_key, auth_token, broker)
 
             # Promote pre-drawn Option-A SL/TP into live per-leg Index triggers BEFORE
             # clearing entry so the Spot WS stays continuously subscribed.
@@ -1027,6 +1197,7 @@ class ScalpingRiskMonitor:
                         "mode": eff_mode,
                         "high_target": high_t,
                         "low_stop": low_s,
+                        "entry_spot_price": float(ltp),
                         "is_active": True,
                     }
                 )

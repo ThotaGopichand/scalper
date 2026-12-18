@@ -22,6 +22,7 @@ export interface IndexTriggerState {
   legSide: ScalpingAction
   highTarget: number | null
   lowStop: number | null
+  entrySpotPrice?: number | null
 }
 
 export function indexTriggerKey(
@@ -48,6 +49,8 @@ function fromBackend(row: ScalpingIndexTrigger): IndexTriggerState {
     legSide: row.leg_side ?? 'BUY',
     highTarget: row.high_target != null && row.high_target > 0 ? row.high_target : null,
     lowStop: row.low_stop != null && row.low_stop > 0 ? row.low_stop : null,
+    entrySpotPrice:
+      row.entry_spot_price != null && row.entry_spot_price > 0 ? row.entry_spot_price : null,
   }
 }
 

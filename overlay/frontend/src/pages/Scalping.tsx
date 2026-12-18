@@ -28,6 +28,7 @@ import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { GamepadConfigDialog } from '@/components/scalping/GamepadConfigDialog'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { PositionDrawer } from '@/components/scalping/PositionDrawer'
+import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { newEntryId, SpotEntryDialog } from '@/components/scalping/SpotEntryDialog'
@@ -48,6 +49,7 @@ import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
+import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
 import type { ScalpDrawTool } from '@/lib/scalpingDrawings'
 import {
@@ -593,6 +595,13 @@ export default function Scalping() {
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
   const {
+    riskGuard,
+    isLocked: riskLocked,
+    lockReason: riskLockReason,
+    refreshRiskGuard,
+    saveConfig: saveRiskConfig,
+  } = useScalpingRiskGuard(appMode)
+  const {
     triggerMap,
     setIndexTrigger,
     clearIndexTrigger,
@@ -750,6 +759,7 @@ export default function Scalping() {
         shortLabel: shortLegLabel(pos?.symbol ?? trig.legSymbol),
         high: trig.highTarget,
         low: trig.lowStop,
+        refSpotPrice: trig.entrySpotPrice,
         bias: pos
           ? inferPositionSpotBias(pos)
           : inferPositionSpotBias({
@@ -919,6 +929,14 @@ export default function Scalping() {
 
   const handlePickEntryPrice = useCallback(
     (price: number) => {
+      if (riskLocked) {
+        showToast.error(
+          `Trading locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
+          'orders'
+        )
+        setArmedEntryPick(null)
+        return
+      }
       if (!armedEntryPick || !underlyingSym || !underlyingExch || !expiry) return
       const spot = underlyingTick?.ltp
       const rounded = Math.round(price * 20) / 20
@@ -973,6 +991,8 @@ export default function Scalping() {
       product,
       lots,
       saveIndexEntry,
+      riskLocked,
+      riskLockReason,
     ]
   )
 
@@ -1041,6 +1061,13 @@ export default function Scalping() {
 
   const submitOrder = useCallback(
     async (leg: SelectedLeg | null, action: ScalpingAction): Promise<boolean> => {
+      if (riskLocked) {
+        showToast.error(
+          `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
+          'orders'
+        )
+        return false
+      }
       const s = stateRef.current
       if (!s.armed) {
         showToast.error('One-Click is disarmed — enable it to trade', 'orders')
@@ -1084,6 +1111,7 @@ export default function Scalping() {
         if (res.status === 'success') {
           if (leg.optionType) lastEntrySideRef.current = leg.optionType
           attachPredefinedSL(leg, action, quantity, s.product)
+          void refreshRiskGuard()
           return true
         }
         if (s.appMode === 'live') {
@@ -1091,12 +1119,16 @@ export default function Scalping() {
         }
         return false
       } catch (e) {
-        const handledGlobally = s.appMode === 'analyzer' && !!(e as { response?: unknown }).response
+        const err = e as { response?: { status?: number } }
+        if (err.response?.status === 403) {
+          void refreshRiskGuard()
+        }
+        const handledGlobally = s.appMode === 'analyzer' && !!err.response
         if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
         return false
       }
     },
-    [attachPredefinedSL]
+    [attachPredefinedSL, refreshRiskGuard, riskLocked, riskLockReason]
   )
 
   const doCloseAll = useCallback(async () => {
@@ -1784,6 +1816,8 @@ export default function Scalping() {
         </div>
       </header>
 
+      <RiskLockBanner riskGuard={riskGuard} />
+
       {/* Feed Warning Banner (only if not authenticated) */}
       {!isAuthenticated && (
         <div className="shrink-0 border-b border-[#EF4444]/40 bg-[#93000A]/30 px-3 py-1 text-center text-xs text-[#FFB4AB]">
@@ -2132,7 +2166,7 @@ export default function Scalping() {
                       <button
                         type="button"
                         onClick={() => setSpotEntryOpen(true)}
-                        disabled={!underlyingSym || !expiry}
+                        disabled={!underlyingSym || !expiry || riskLocked}
                         title="Set server-side Spot Auto-Entry line (Buy ATM CE / PE)"
                         className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                           activeSpotEntries.length > 0
@@ -2232,7 +2266,16 @@ export default function Scalping() {
                           cur?.optionType === opt ? null : { optionType: opt, slPts: 25, tpPts: 50 }
                         )
                       }}
-                      onOpenEntryDialog={() => setSpotEntryOpen(true)}
+                      onOpenEntryDialog={() => {
+                        if (riskLocked) {
+                          showToast.error(
+                            `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
+                            'orders'
+                          )
+                          return
+                        }
+                        setSpotEntryOpen(true)
+                      }}
                       onOpenSpotTriggers={() => setIndexTriggerOpen(true)}
                       hasOpenPositions={openPositionsCount > 0}
                       pendingEntriesCount={activeSpotEntries.length}
@@ -2540,7 +2583,7 @@ export default function Scalping() {
             <div className="flex flex-col items-center gap-0.5">
               <Button
                 type="button"
-                disabled={!singleLeg}
+                disabled={!singleLeg || riskLocked}
                 onClick={() => submitOrder(singleLeg, 'BUY')}
                 className="h-8 rounded bg-[#10B981] px-5 text-xs font-bold text-[#002113] hover:bg-[#4EDEA3]"
               >
@@ -2558,7 +2601,7 @@ export default function Scalping() {
             <div className="flex flex-col items-center gap-0.5">
               <Button
                 type="button"
-                disabled={!singleLeg}
+                disabled={!singleLeg || riskLocked}
                 onClick={() => submitOrder(singleLeg, 'SELL')}
                 className="h-8 rounded bg-[#93000A] px-5 text-xs font-bold text-[#FFDAD6] hover:bg-[#EF4444]"
               >
@@ -2574,7 +2617,7 @@ export default function Scalping() {
             <div className="flex flex-col items-center gap-0.5">
               <Button
                 type="button"
-                disabled={!ceLeg}
+                disabled={!ceLeg || riskLocked}
                 onClick={() => submitOrder(ceLeg, 'BUY')}
                 className="h-8 rounded bg-[#10B981] px-5 text-xs font-bold text-[#002113] hover:bg-[#4EDEA3]"
               >
@@ -2593,7 +2636,7 @@ export default function Scalping() {
             <div className="flex flex-col items-center gap-0.5">
               <Button
                 type="button"
-                disabled={!peLeg}
+                disabled={!peLeg || riskLocked}
                 onClick={() => submitOrder(peLeg, 'BUY')}
                 className="h-8 rounded border border-[#EF4444] bg-[#93000A] px-5 text-xs font-bold text-[#FFDAD6] hover:bg-[#EF4444] hover:text-white"
               >
@@ -2626,6 +2669,21 @@ export default function Scalping() {
           >
             <ListChecks className="h-3.5 w-3.5 text-[#4EDEA3]" />
             Positions ({openPositionsCount})
+            {riskGuard && (
+              <span
+                className={`rounded px-1 font-mono text-[10px] ${
+                  riskLocked
+                    ? 'bg-[#93000A] text-[#FFDAD6]'
+                    : riskGuard.consecutive_losses > 0
+                      ? 'bg-[#2A1700] text-[#FFB95F]'
+                      : 'bg-[#10141A] text-[#86948A]'
+                }`}
+              >
+                {riskLocked
+                  ? 'LOCKED'
+                  : `${riskGuard.consecutive_losses}/${riskGuard.streak_limit}`}
+              </span>
+            )}
           </Button>
 
           <Button
@@ -2657,6 +2715,8 @@ export default function Scalping() {
         }
         onCancelAll={doCancelAll}
         onCloseAll={doCloseAll}
+        riskGuard={riskGuard}
+        onSaveRiskConfig={saveRiskConfig}
       />
 
       <GamepadConfigDialog
