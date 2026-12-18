@@ -599,7 +599,6 @@ export default function Scalping() {
     isLocked: riskLocked,
     lockReason: riskLockReason,
     refreshRiskGuard,
-    saveConfig: saveRiskConfig,
   } = useScalpingRiskGuard(appMode)
   const {
     triggerMap,
@@ -2669,21 +2668,6 @@ export default function Scalping() {
           >
             <ListChecks className="h-3.5 w-3.5 text-[#4EDEA3]" />
             Positions ({openPositionsCount})
-            {riskGuard && (
-              <span
-                className={`rounded px-1 font-mono text-[10px] ${
-                  riskLocked
-                    ? 'bg-[#93000A] text-[#FFDAD6]'
-                    : riskGuard.consecutive_losses > 0
-                      ? 'bg-[#2A1700] text-[#FFB95F]'
-                      : 'bg-[#10141A] text-[#86948A]'
-                }`}
-              >
-                {riskLocked
-                  ? 'LOCKED'
-                  : `${riskGuard.consecutive_losses}/${riskGuard.streak_limit}`}
-              </span>
-            )}
           </Button>
 
           <Button
@@ -2715,8 +2699,6 @@ export default function Scalping() {
         }
         onCancelAll={doCancelAll}
         onCloseAll={doCloseAll}
-        riskGuard={riskGuard}
-        onSaveRiskConfig={saveRiskConfig}
       />
 
       <GamepadConfigDialog
