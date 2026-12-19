@@ -45,6 +45,7 @@ import {
   NiftyLevelsAxisPrimitive,
   NiftyLevelsPrimitive,
 } from '@/lib/niftyLevelsPrimitive'
+import { type OIProfileData, OIProfilePrimitive } from '@/lib/oiProfilePrimitive'
 import {
   applyScalpDrawTool,
   attachScalpDrawings,
@@ -317,6 +318,8 @@ export function ScalpChart({
   priceAxisWidth,
   showIndexLevels = false,
   prevClose = null,
+  showOiProfile = false,
+  oiProfile = null,
 }: {
   symbol: string
   exchange: string
@@ -358,6 +361,8 @@ export function ScalpChart({
   priceAxisWidth?: number
   showIndexLevels?: boolean
   prevClose?: number | null
+  showOiProfile?: boolean
+  oiProfile?: OIProfileData | null
 }) {
   const mode = useThemeStore((s) => s.mode)
   const appMode = useThemeStore((s) => s.appMode)
@@ -383,6 +388,12 @@ export function ScalpChart({
     visible: Boolean(showIndexLevels),
     compact: Boolean(compact),
     prevClose: prevClose ?? null,
+  })
+  const oiProfilePrimRef = useRef<OIProfilePrimitive | null>(null)
+  const oiProfileOptsRef = useRef({
+    visible: Boolean(showOiProfile),
+    compact: Boolean(compact),
+    data: oiProfile ?? null,
   })
   const lineByIdRef = useRef<Map<ScalpLineId, ChartPriceLine>>(new Map())
   const draggingRef = useRef<{
@@ -539,6 +550,14 @@ export function ScalpChart({
       chart.addPrimitive(bg)
       chart.addPrimitive(axis)
       indexLevelsPrimRef.current = { bg, axis }
+
+      const oiPrim = new OIProfilePrimitive({
+        visible: oiProfileOptsRef.current.visible,
+        compact: oiProfileOptsRef.current.compact,
+        data: oiProfileOptsRef.current.data,
+      })
+      chart.addPrimitive(oiPrim)
+      oiProfilePrimRef.current = oiPrim
     }
 
     const applyInitialViewport = (arr: Candle[]) => {
@@ -1023,6 +1042,14 @@ export function ScalpChart({
         }
         indexLevelsPrimRef.current = null
       }
+      if (oiProfilePrimRef.current) {
+        try {
+          chart.removePrimitive?.(oiProfilePrimRef.current)
+        } catch {
+          /* already detached */
+        }
+        oiProfilePrimRef.current = null
+      }
       appliedPriceKeyRef.current = ''
       drawCtrlRef.current = null
       chart.destroy()
@@ -1429,6 +1456,18 @@ export function ScalpChart({
     indexLevelsPrimRef.current?.bg.setOptions(opts)
     indexLevelsPrimRef.current?.axis.setOptions(opts)
   }, [showIndexLevels, compact, resolvedPrevClose])
+  oiProfileOptsRef.current = {
+    visible: Boolean(showOiProfile),
+    compact: Boolean(compact),
+    data: oiProfile ?? null,
+  }
+  useEffect(() => {
+    oiProfilePrimRef.current?.setOptions({
+      visible: Boolean(showOiProfile),
+      compact: Boolean(compact),
+      data: oiProfile ?? null,
+    })
+  }, [showOiProfile, compact, oiProfile])
   if (ltp != null && Number.isFinite(ltp) && ltp > 0) {
     lastLtpRef.current = ltp
   }

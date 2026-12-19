@@ -56,6 +56,12 @@ _history_cache_guard = threading.Lock()
 _history_cache: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
 _history_inflight_locks: dict[tuple[str, str, str, str], threading.Lock] = {}
 
+_OI_CACHE_TTL_SEC = 15.0
+_OI_CACHE_MAX = 64
+_oi_cache_guard = threading.Lock()
+_oi_cache: dict[tuple[str, str, str, str, int], tuple[float, dict]] = {}
+_oi_inflight_locks: dict[tuple[str, str, str, str, int], threading.Lock] = {}
+
 # Order constants enforced on the order endpoint.
 VALID_ACTIONS = {"BUY", "SELL"}
 # Derivatives (options/futures): lot rules apply. NFO/BFO (index+stock F&O),
@@ -534,6 +540,138 @@ def strikes():
         underlying, exchange, expiry_date, strike_count, api_key
     )
     return jsonify(response), status_code
+
+
+def _build_oi_profile_payload(
+    chain_resp: dict, underlying: str, exchange: str, expiry_date: str
+) -> dict:
+    """Extract per-strike Call/Put OI bars and highest-OI Support/Resistance strikes."""
+    strikes_out: list[dict] = []
+    max_call_oi = 0
+    max_put_oi = 0
+    resistance_strike: float | None = None
+    support_strike: float | None = None
+
+    for row in chain_resp.get("chain") or []:
+        try:
+            strike_val = float(row.get("strike") or 0)
+        except (TypeError, ValueError):
+            continue
+        if strike_val <= 0:
+            continue
+        ce = row.get("ce") or {}
+        pe = row.get("pe") or {}
+        try:
+            call_oi = max(0, int(float(ce.get("oi") or 0)))
+        except (TypeError, ValueError):
+            call_oi = 0
+        try:
+            put_oi = max(0, int(float(pe.get("oi") or 0)))
+        except (TypeError, ValueError):
+            put_oi = 0
+        if call_oi > max_call_oi:
+            max_call_oi = call_oi
+            resistance_strike = strike_val
+        if put_oi > max_put_oi:
+            max_put_oi = put_oi
+            support_strike = strike_val
+        strikes_out.append({"strike": strike_val, "call_oi": call_oi, "put_oi": put_oi})
+
+    return {
+        "status": "success",
+        "underlying": underlying,
+        "exchange": exchange,
+        "expiry_date": expiry_date,
+        "atm_strike": chain_resp.get("atm_strike"),
+        "underlying_ltp": chain_resp.get("underlying_ltp"),
+        "max_call_oi": max_call_oi,
+        "max_put_oi": max_put_oi,
+        "resistance_strike": resistance_strike,
+        "support_strike": support_strike,
+        "strikes": strikes_out,
+        "updated_at": datetime.now(IST).strftime("%H:%M:%S"),
+    }
+
+
+@scalping_bp.route("/scalping/api/oi_profile", methods=["GET"])
+@check_session_validity
+def oi_profile():
+    """Return 15s-cached Call/Put strike OI profile + OI Support & Resistance."""
+    underlying = (request.args.get("underlying") or "").strip().upper()
+    exchange = (request.args.get("exchange") or "").strip().upper()
+    if not underlying:
+        return jsonify({"status": "error", "message": "underlying is required"}), 400
+    if exchange not in ("NFO", "BFO"):
+        return jsonify(
+            {
+                "status": "success",
+                "underlying": underlying,
+                "exchange": exchange,
+                "expiry_date": "",
+                "max_call_oi": 0,
+                "max_put_oi": 0,
+                "resistance_strike": None,
+                "support_strike": None,
+                "strikes": [],
+                "updated_at": datetime.now(IST).strftime("%H:%M:%S"),
+            }
+        ), 200
+
+    expiry_date = _normalize_expiry((request.args.get("expiry") or "").strip().upper())
+    if not expiry_date:
+        return jsonify({"status": "error", "message": "expiry parameter is required"}), 400
+
+    try:
+        strike_count = int(request.args.get("strike_count", 12))
+    except (TypeError, ValueError):
+        strike_count = 12
+    strike_count = max(4, min(strike_count, 25))
+
+    api_key = _get_api_key()
+    if not api_key:
+        return jsonify(
+            {"status": "error", "message": "API key not configured. Generate one at /apikey"}
+        ), 401
+
+    mode = _current_mode()
+    cache_key = (mode, underlying, exchange, expiry_date, strike_count)
+    now_mono = time.monotonic()
+    with _oi_cache_guard:
+        hit = _oi_cache.get(cache_key)
+        if hit and now_mono < hit[0]:
+            return jsonify(hit[1]), 200
+        key_lock = _oi_inflight_locks.setdefault(cache_key, threading.Lock())
+
+    with key_lock:
+        now_mono = time.monotonic()
+        with _oi_cache_guard:
+            hit = _oi_cache.get(cache_key)
+            if hit and now_mono < hit[0]:
+                return jsonify(hit[1]), 200
+
+        success, response, status_code = get_option_chain(
+            underlying=underlying,
+            exchange=exchange,
+            expiry_date=expiry_date,
+            strike_count=strike_count,
+            api_key=api_key,
+            with_quotes=True,
+        )
+        if not success or not isinstance(response, dict):
+            msg = response.get("message") if isinstance(response, dict) else "OI fetch failed"
+            return jsonify({"status": "error", "message": msg}), status_code
+
+        payload = _build_oi_profile_payload(response, underlying, exchange, expiry_date)
+        if payload["max_call_oi"] > 0 or payload["max_put_oi"] > 0:
+            with _oi_cache_guard:
+                if len(_oi_cache) >= _OI_CACHE_MAX:
+                    expired = [k for k, (exp, _) in _oi_cache.items() if exp <= now_mono]
+                    for k in expired:
+                        _oi_cache.pop(k, None)
+                    while len(_oi_cache) >= _OI_CACHE_MAX:
+                        _oi_cache.pop(next(iter(_oi_cache)), None)
+                _oi_cache[cache_key] = (time.monotonic() + _OI_CACHE_TTL_SEC, payload)
+        return jsonify(payload), 200
 
 
 @scalping_bp.route("/scalping/api/search", methods=["GET"])

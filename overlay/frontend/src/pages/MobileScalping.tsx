@@ -33,6 +33,7 @@ import {
 import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
+import { useOIProfile } from '@/hooks/useOIProfile'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
@@ -75,6 +76,7 @@ const SPLIT_STORAGE_KEY = 'scalping.mobile.split'
 const ZEN_STORAGE_KEY = 'scalping.mobile.zen'
 const VOL_STORAGE_KEY = 'scalping.mobile.vol'
 const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
+const OI_PROFILE_STORAGE_KEY = 'oa-scalp-oi-profile'
 const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
 
 type MobileLayoutMode = 'split' | 'single'
@@ -188,6 +190,9 @@ export default function MobileScalping() {
   const [showIndexLevels, setShowIndexLevels] = useState<boolean>(() =>
     loadBool(INDEX_LEVELS_STORAGE_KEY, true)
   )
+  const [showOiProfile, setShowOiProfile] = useState<boolean>(() =>
+    loadBool(OI_PROFILE_STORAGE_KEY, false)
+  )
   const [chartTheme, setChartTheme] = useState<ScalpThemeId>(loadScalpThemeId)
   const [isLandscape, setIsLandscape] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -261,6 +266,14 @@ export default function MobileScalping() {
       // ignore storage failures
     }
   }, [showIndexLevels])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OI_PROFILE_STORAGE_KEY, showOiProfile ? '1' : '0')
+    } catch {
+      // ignore storage failures
+    }
+  }, [showOiProfile])
 
   useEffect(() => {
     saveScalpThemeId(chartTheme)
@@ -637,6 +650,13 @@ export default function MobileScalping() {
     marketDataRef.current = marketData
     liveLtpRef.current = liveLtp
     predefRef.current = predefConfig
+  })
+
+  const { oiProfile } = useOIProfile({
+    underlying,
+    foExchange,
+    expiry,
+    enabled: Boolean(showOiProfile),
   })
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
@@ -1571,6 +1591,19 @@ export default function MobileScalping() {
                     </button>
                     <button
                       type="button"
+                      aria-pressed={showOiProfile}
+                      onClick={() => setShowOiProfile((v) => !v)}
+                      title="Toggle live Call/Put OI bars + OI Support & Resistance (15s refresh)"
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
+                        showOiProfile
+                          ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
+                          : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
+                      }`}
+                    >
+                      OI
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => enterFullscreenPane('INDEX')}
                       title="Fullscreen horizontal chart with drawing tools & Auto-Entry"
                       aria-label="Fullscreen Index chart"
@@ -1622,6 +1655,8 @@ export default function MobileScalping() {
                       activeSpotTriggersCount={activeSpotTriggerItems.length}
                       showIndexLevels={showIndexLevels}
                       onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
+                      showOiProfile={showOiProfile}
+                      onToggleOiProfile={() => setShowOiProfile((v) => !v)}
                     />
                   )}
                   {maximizedPane === 'INDEX' && !isLandscape && (
@@ -1676,6 +1711,8 @@ export default function MobileScalping() {
                     drawApiRef={indexDrawApiRef}
                     showIndexLevels={showIndexLevels}
                     prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
+                    showOiProfile={showOiProfile}
+                    oiProfile={oiProfile}
                     onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
                   />
                 </div>

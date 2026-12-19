@@ -198,7 +198,6 @@ class ScalpingRiskMonitor:
         self._sync_thread: threading.Thread | None = None
         self._rule_seen_at: dict[str, float] = {}
         self._risk_snap: dict[str, dict] = {}  # mode -> live daily -20% MTM snapshot
-        self._boot_risk_hydrated: set[str] = set()
         self._risk_kill_inflight: set[str] = set()
         self._last_risk_kill_attempt: dict[str, float] = {}
         self._reconcile_stop = threading.Event()
@@ -375,18 +374,12 @@ class ScalpingRiskMonitor:
             )
             to_remove = self._subscribed - wanted_syms
             has_exit_rules = bool(self._states or self._index_triggers)
-            need_risk_boot = bool(
-                cur_mode
-                and cur_mode not in self._risk_snap
-                and cur_mode not in self._boot_risk_hydrated
-            )
 
-        if need_risk_boot and cur_mode:
-            auth = self._resolve_auth()
-            if auth is not None:
-                with self._lock:
-                    self._boot_risk_hydrated.add(cur_mode)
-                self._trigger_risk_resync(cur_mode, *auth)
+        # NOTE: Do NOT call _trigger_risk_resync() (get_positionbook/get_funds/get_tradebook)
+        # from _sync_from() at boot. Under eventlet + gunicorn, running broker/sandbox books
+        # from the startup sync worker triggers "greenlet.error: Cannot switch to a different
+        # thread" and stalls HTTP request workers (see _ensure_reconciler below).
+        # _risk_snap is hydrated on /scalping/api/risk_guard and on every order/exit/entry sync.
 
         if has_exit_rules:
             self._ensure_reconciler()
@@ -839,7 +832,17 @@ class ScalpingRiskMonitor:
             finally:
                 self._remove_sessions()
 
-        threading.Thread(target=_job, name="scalping-risk-sync", daemon=True).start()
+        def _spawn() -> None:
+            threading.Thread(target=_job, name="scalping-risk-sync", daemon=True).start()
+
+        submit = getattr(_real_threading, "submit_to_hub", None)
+        if callable(submit):
+            try:
+                submit(_spawn)
+                return
+            except Exception as e:
+                logger.debug("submit_to_hub risk resync skipped: %s", e)
+        _spawn()
 
     def _dispatch_daily_risk_kill(self, mode: str, live_pnl: float) -> None:
         now = time.monotonic()

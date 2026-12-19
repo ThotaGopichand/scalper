@@ -152,6 +152,27 @@ export interface RiskGuardResponse {
   data: ScalpingRiskGuardState
 }
 
+export interface OIStrikeBar {
+  strike: number
+  call_oi: number
+  put_oi: number
+}
+
+export interface OIProfileResponse {
+  status: string
+  underlying: string
+  exchange: string
+  expiry_date: string
+  atm_strike?: number | null
+  underlying_ltp?: number | null
+  max_call_oi: number
+  max_put_oi: number
+  resistance_strike: number | null
+  support_strike: number | null
+  strikes: OIStrikeBar[]
+  updated_at?: string
+}
+
 export interface IndexTriggersResponse {
   status: string
   data: ScalpingIndexTrigger[]

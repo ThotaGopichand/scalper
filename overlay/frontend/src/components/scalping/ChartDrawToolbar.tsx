@@ -39,6 +39,8 @@ interface ChartDrawToolbarProps {
   activeSpotTriggersCount?: number
   showIndexLevels?: boolean
   onToggleIndexLevels?: () => void
+  showOiProfile?: boolean
+  onToggleOiProfile?: () => void
 }
 
 export function ChartDrawToolbar({
@@ -60,6 +62,8 @@ export function ChartDrawToolbar({
   activeSpotTriggersCount = 0,
   showIndexLevels,
   onToggleIndexLevels,
+  showOiProfile,
+  onToggleOiProfile,
 }: ChartDrawToolbarProps) {
   const [collapsed, setCollapsed] = useState(false)
 
@@ -284,6 +288,23 @@ export function ChartDrawToolbar({
               }`}
             >
               50s
+            </button>
+          )}
+          {onToggleOiProfile && (
+            <button
+              type="button"
+              aria-pressed={Boolean(showOiProfile)}
+              title="Toggle live Call/Put OI bars + OI Support & Resistance (15s refresh)"
+              onClick={onToggleOiProfile}
+              className={`rounded border font-mono font-semibold transition-colors ${
+                compact ? 'h-6 px-1.5 text-[10px]' : 'px-2 py-1 text-[10px]'
+              } ${
+                showOiProfile
+                  ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
+                  : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
+              }`}
+            >
+              OI
             </button>
           )}
         </div>

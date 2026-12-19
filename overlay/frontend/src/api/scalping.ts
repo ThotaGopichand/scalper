@@ -2,6 +2,7 @@ import type {
   ExpiryResponse,
   IndexEntriesResponse,
   IndexTriggersResponse,
+  OIProfileResponse,
   OptionChainResponse,
   RiskGuardResponse,
   ScalpingIndexEntry,
@@ -221,6 +222,18 @@ export const scalpingApi = {
 
   getRiskGuard: async (): Promise<RiskGuardResponse> => {
     const response = await webClient.get<RiskGuardResponse>('/scalping/api/risk_guard')
+    return response.data
+  },
+
+  getOIProfile: async (
+    underlying: string,
+    exchange: string,
+    expiry: string,
+    strikeCount = 12
+  ): Promise<OIProfileResponse> => {
+    const response = await webClient.get<OIProfileResponse>('/scalping/api/oi_profile', {
+      params: { underlying, exchange, expiry, strike_count: strikeCount },
+    })
     return response.data
   },
 }

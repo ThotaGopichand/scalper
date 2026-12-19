@@ -12,7 +12,7 @@ Built on [OpenAlgo](https://github.com/marketcalls/openalgo) (Python Flask + Soc
 | **Order Execution** | 1-Click BUY/SELL, `SAFE` / `ARMED` guard, Freeze-Qty auto-slicing, Keyboard Arrows, `F6`/`F7` panic exit, Gamepad/Controller |
 | **Server-Side Spot Auto-Entry** | Place draggable **Buy ATM CE / PE** trigger + Pre-SL + Pre-TP lines on the Index chart; executes even with laptop/phone closed and promotes Pre-SL/TP into live Index exits |
 | **Server-Side Exit & Risk Guard** | Per-leg Spot SL/TP (`ScalpingIndexTrigger`), Option SL/TP & Trailing SL (`ScalpingSLState`), live `±pts` labels while dragging, server-enforced daily lock (`3` consecutive `>= 2%` losses with `+2%` reset, `-20%` daily max-loss auto-exit + lock) |
-| **Charting & Drawing Studio** | Synchronized `openalgo-charts`, 6 selectable palettes, NIFTY `00`/`50` scale grid & daily `±50`/`±100` markers, edge-to-edge Fullscreen (auto-landscape on mobile), Rectangles, plain-number Vertical Points Scale, Horizontal Lines, Eraser, Undo, `localStorage` persistence |
+| **Charting & Drawing Studio** | Synchronized `openalgo-charts`, 6 selectable palettes, Live OI Bars + OI Support & Resistance overlay (15s refresh), NIFTY `00`/`50` scale grid & daily `±50`/`±100` markers, edge-to-edge Fullscreen (auto-landscape on mobile), Rectangles, plain-number Vertical Points Scale, Horizontal Lines, Eraser, Undo, `localStorage` persistence |
 | **Positions, Orders & Trades Drawer** | Open Positions, chronological `Orders` (status icons + CE/PE badges), and reconstructed per-trade `Trades` (plus `Summary` contract avg & `Fills` history) |
 
 ---
@@ -99,8 +99,9 @@ Every open position gets dual protection — whichever level hits first exits th
 
 ![Desktop Fullscreen Index Chart & Drawing Toolbar](./docs/images/scalper/desktop-fullscreen-toolbar.png)
 
-### Edge-to-Edge Fullscreen Toolbar (`ChartDrawToolbar`) & Index Levels
+### Edge-to-Edge Fullscreen Toolbar (`ChartDrawToolbar`), OI Overlay & Index Levels
 Available on Desktop (`CE`, `INDEX`, `PE`, `SINGLE`) and Mobile (`INDEX`, `OPTION`):
+- **Live OI Bars & OI Support/Resistance (`OI` toggle, `oiProfilePrimitive.ts`, `useOIProfile.ts`)**: Optional toggle on the Spot Index chart draws right-aligned Call OI & Put OI horizontal bars per strike (`15s` backend-cached polling via `/scalping/api/oi_profile` only while toggled on) alongside dashed **OI Resistance** (highest Call OI) and **OI Support** (highest Put OI) lines.
 - **NIFTY `00`/`50` & Daily `±50`/`±100` Markers (`niftyLevelsPrimitive.ts`)**: Optional toggle on Spot charts highlights psychological `00`/`50` scale levels and intraday `±50`/`±100` point moves from previous close.
 - **Cursor**: Pointer & line drag mode (`Esc`).
 - **Rect (`rectangle`)**: Draw zone rectangles.
@@ -140,6 +141,7 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 | `/scalping/api/index_trigger` | `GET`, `POST`, `DELETE` | Per-leg Spot Index SL / TP exit rules |
 | `/scalping/api/index_entry` | `GET`, `POST`, `DELETE` | Server-side Spot Auto-Entry (`BUY ATM CE / PE`) rules |
 | `/scalping/api/risk_guard` | `GET` | Read-only daily risk status (`opening_capital`, streak, `-20%` limit, lock) |
+| `/scalping/api/oi_profile` | `GET` | 15s-cached Call/Put OI bars per strike plus OI Support & OI Resistance strikes |
 
 ### Architecture Map
 - **Backend**:
@@ -150,6 +152,6 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 - **Frontend**:
   - `frontend/src/pages/Scalping.tsx` & `frontend/src/pages/MobileScalping.tsx`
   - `frontend/src/components/scalping/` (`ScalpChart.tsx`, `ChartDrawToolbar.tsx`, `ChartThemePicker.tsx`, `CostEstimate.tsx`, `SpotEntryDialog.tsx`, `IndexTriggerDialog.tsx`, `SetSLDialog.tsx`, `PositionDrawer.tsx`, `RiskGuardPanel.tsx`, `GamepadConfigDialog.tsx`, `MobileConfigDialog.tsx`)
-  - `frontend/src/hooks/` (`useTrailingSL.ts`, `useIndexTrigger.ts`, `useIndexEntry.ts`, `useGamepadScalper.ts`, `useOrderEventRefresh.ts`, `useScalpingRiskGuard.ts`)
-  - `frontend/src/lib/` (`scalpingDrawings.ts`, `scalpingSL.ts`, `scalpingBooks.ts`, `niftyLevelsPrimitive.ts`, `scalpingThemes.ts`, `scalpingGamepad.ts`)
+  - `frontend/src/hooks/` (`useTrailingSL.ts`, `useIndexTrigger.ts`, `useIndexEntry.ts`, `useGamepadScalper.ts`, `useOrderEventRefresh.ts`, `useScalpingRiskGuard.ts`, `useOIProfile.ts`)
+  - `frontend/src/lib/` (`scalpingDrawings.ts`, `scalpingSL.ts`, `scalpingBooks.ts`, `niftyLevelsPrimitive.ts`, `oiProfilePrimitive.ts`, `scalpingThemes.ts`, `scalpingGamepad.ts`)
   - `frontend/public/m.webmanifest`

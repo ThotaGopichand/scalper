@@ -48,6 +48,7 @@ import { useGamepadScalper } from '@/hooks/useGamepadScalper'
 import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
+import { useOIProfile } from '@/hooks/useOIProfile'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
@@ -101,6 +102,7 @@ const ORDER_COOLDOWN_MS = 120
 const ARMED_STORAGE_KEY = 'scalping.armed'
 const CHART_TF_STORAGE_KEY = 'scalping.chartTf'
 const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
+const OI_PROFILE_STORAGE_KEY = 'oa-scalp-oi-profile'
 const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
 
 type ScalpingExchange = 'NSE' | 'BSE' | 'NFO' | 'BFO' | 'MCX' | 'CDS'
@@ -168,6 +170,14 @@ function loadIndexLevels(): boolean {
     return localStorage.getItem(INDEX_LEVELS_STORAGE_KEY) !== '0'
   } catch {
     return true
+  }
+}
+
+function loadOiProfile(): boolean {
+  try {
+    return localStorage.getItem(OI_PROFILE_STORAGE_KEY) === '1'
+  } catch {
+    return false
   }
 }
 
@@ -244,6 +254,7 @@ export default function Scalping() {
   // Predefined SL / Target (auto-attached to entries when toggled on)
   const [chartTheme, setChartTheme] = useState<ScalpThemeId>(loadScalpThemeId)
   const [showIndexLevels, setShowIndexLevels] = useState<boolean>(loadIndexLevels)
+  const [showOiProfile, setShowOiProfile] = useState<boolean>(loadOiProfile)
   const [predefSlOn, setPredefSlOn] = useState(false)
   const [predefSlValue, setPredefSlValue] = useState('')
   const [predefSlUnit, setPredefSlUnit] = useState<'PTS' | 'PCT'>('PTS')
@@ -279,6 +290,14 @@ export default function Scalping() {
       // ignore storage failures
     }
   }, [showIndexLevels])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OI_PROFILE_STORAGE_KEY, showOiProfile ? '1' : '0')
+    } catch {
+      // ignore storage failures
+    }
+  }, [showOiProfile])
 
   useEffect(() => {
     saveGamepadBindings(bindings)
@@ -594,6 +613,13 @@ export default function Scalping() {
     marketDataRef.current = marketData
     liveLtpRef.current = liveLtp
     predefRef.current = predefConfig
+  })
+
+  const { oiProfile } = useOIProfile({
+    underlying,
+    foExchange,
+    expiry,
+    enabled: Boolean(showOiProfile && optionsMode),
   })
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
@@ -2203,6 +2229,21 @@ export default function Scalping() {
                       >
                         50s
                       </button>
+                      {optionsMode && (
+                        <button
+                          type="button"
+                          aria-pressed={showOiProfile}
+                          onClick={() => setShowOiProfile((v) => !v)}
+                          title="Toggle live Call/Put OI bars + OI Support & Resistance (15s refresh)"
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                            showOiProfile
+                              ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
+                              : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                          }`}
+                        >
+                          OI
+                        </button>
+                      )}
                       <span className="text-xs font-bold text-[#DFE2EB]">
                         {underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : '—'}
                       </span>
@@ -2275,6 +2316,8 @@ export default function Scalping() {
                       activeSpotTriggersCount={activeSpotTriggerItems.length}
                       showIndexLevels={showIndexLevels}
                       onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
+                      showOiProfile={showOiProfile}
+                      onToggleOiProfile={optionsMode ? () => setShowOiProfile((v) => !v) : undefined}
                     />
                   )}
                   {armedEntryPick && maximizedPane !== 'INDEX' && (
@@ -2321,6 +2364,8 @@ export default function Scalping() {
                     drawApiRef={indexDrawApiRef}
                     showIndexLevels={showIndexLevels}
                     prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
+                    showOiProfile={showOiProfile}
+                    oiProfile={oiProfile}
                     onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
                   />
                 </div>
