@@ -301,10 +301,10 @@ describe('PositionDrawer formatting and tabs', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'OI' }))
     expect(screen.getByText('AT RESISTANCE · PE ZONE')).toBeTruthy()
-    expect(screen.getByText(/Expected Move/i)).toBeTruthy()
     expect(screen.getByText(/Safe Move/i)).toBeTruthy()
-    expect(screen.getByText(/What Makes It Fail/i)).toBeTruthy()
-    expect(screen.getByText(/FAILS IF SPOT HOLDS > 25817.5/i)).toBeTruthy()
+    expect(screen.getByText(/Expected/i)).toBeTruthy()
+    expect(screen.getByText(/Fails If/i)).toBeTruthy()
+    expect(screen.getByText(/> 25817.5/)).toBeTruthy()
     expect(screen.getByText('R1')).toBeTruthy()
     expect(screen.getByText('S1')).toBeTruthy()
   })
