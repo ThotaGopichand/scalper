@@ -18,7 +18,7 @@ import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
-import { PositionDrawer } from '@/components/scalping/PositionDrawer'
+import { type DrawerTab, PositionDrawer } from '@/components/scalping/PositionDrawer'
 import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
@@ -205,6 +205,7 @@ export default function MobileScalping() {
   const chartLinkGroup = useMemo(() => createLinkGroup({ crosshair: true, viewport: true }), [])
   const [chainOpen, setChainOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('positions')
   const [configOpen, setConfigOpen] = useState(false)
 
   const [armed, setArmed] = useState<boolean>(() => loadBool(ARMED_STORAGE_KEY, false))
@@ -652,11 +653,15 @@ export default function MobileScalping() {
     predefRef.current = predefConfig
   })
 
-  const { oiProfile } = useOIProfile({
+  const {
+    oiProfile,
+    isLoading: oiLoading,
+    refetchOI,
+  } = useOIProfile({
     underlying,
     foExchange,
     expiry,
-    enabled: Boolean(showOiProfile),
+    enabled: Boolean(showOiProfile || (drawerOpen && drawerTab === 'oi')),
   })
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
@@ -2023,6 +2028,15 @@ export default function MobileScalping() {
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
+        activeTab={drawerTab}
+        onTabChange={setDrawerTab}
+        oiProfile={oiProfile}
+        spotLtp={underlyingTick?.ltp ?? null}
+        optionsMode
+        oiLoading={oiLoading}
+        onRefreshOI={() => {
+          void refetchOI()
+        }}
         positionRows={positionRows}
         orders={scopedOrders}
         trades={scopedTrades}

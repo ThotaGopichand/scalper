@@ -256,4 +256,56 @@ describe('PositionDrawer formatting and tabs', () => {
     expect(cards[2].textContent).toContain('₹95.00')
     expect(cards[2].textContent).toContain('₹112.00')
   })
+
+  it('renders visual OI butterfly ladder, tighter safe move, expected move, and failure rules in OI tab', () => {
+    render(
+      <PositionDrawer
+        open
+        onClose={vi.fn()}
+        positionRows={[openCeRow]}
+        orders={[]}
+        trades={[]}
+        mtm={1950}
+        onCloseRow={vi.fn()}
+        onEditSL={vi.fn()}
+        onCancelAll={vi.fn()}
+        onCloseAll={vi.fn()}
+        spotLtp={25790}
+        optionsMode
+        oiProfile={{
+          status: 'success',
+          underlying: 'NIFTY',
+          exchange: 'NFO',
+          expiry_date: '24DEC26',
+          atm_strike: 25800,
+          underlying_ltp: 25790,
+          max_call_oi: 9_500_000,
+          max_put_oi: 8_200_000,
+          total_call_oi: 20_000_000,
+          total_put_oi: 19_000_000,
+          pcr: 0.95,
+          resistance_strike: 25800,
+          resistance_2_strike: 25900,
+          support_strike: 25650,
+          support_2_strike: 25600,
+          atm_straddle: 180,
+          strike_step: 50,
+          strikes: [
+            { strike: 25650, call_oi: 1_500_000, put_oi: 8_200_000, call_ltp: 200, put_ltp: 52 },
+            { strike: 25800, call_oi: 9_500_000, put_oi: 3_200_000, call_ltp: 92, put_ltp: 88 },
+          ],
+          updated_at: '11:20:00',
+        }}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'OI' }))
+    expect(screen.getByText('AT RESISTANCE · PE ZONE')).toBeTruthy()
+    expect(screen.getByText(/Expected Move/i)).toBeTruthy()
+    expect(screen.getByText(/Safe Move/i)).toBeTruthy()
+    expect(screen.getByText(/What Makes It Fail/i)).toBeTruthy()
+    expect(screen.getByText(/FAILS IF SPOT HOLDS > 25817.5/i)).toBeTruthy()
+    expect(screen.getByText('R1')).toBeTruthy()
+    expect(screen.getByText('S1')).toBeTruthy()
+  })
 })

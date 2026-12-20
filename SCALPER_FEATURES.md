@@ -13,7 +13,7 @@ Built on [OpenAlgo](https://github.com/marketcalls/openalgo) (Python Flask + Soc
 | **Server-Side Spot Auto-Entry** | Place draggable **Buy ATM CE / PE** trigger + Pre-SL + Pre-TP lines on the Index chart; executes even with laptop/phone closed and promotes Pre-SL/TP into live Index exits |
 | **Server-Side Exit & Risk Guard** | Per-leg Spot SL/TP (`ScalpingIndexTrigger`), Option SL/TP & Trailing SL (`ScalpingSLState`), live `±pts` labels while dragging, server-enforced daily lock (`3` consecutive `>= 2%` losses with `+2%` reset, `-20%` daily max-loss auto-exit + lock) |
 | **Charting & Drawing Studio** | Synchronized `openalgo-charts`, 6 selectable palettes, Live OI Bars + OI Support & Resistance overlay (15s refresh), NIFTY `00`/`50` scale grid & daily `±50`/`±100` markers, edge-to-edge Fullscreen (auto-landscape on mobile), Rectangles, plain-number Vertical Points Scale, Horizontal Lines, Eraser, Undo, `localStorage` persistence |
-| **Positions, Orders & Trades Drawer** | Open Positions, chronological `Orders` (status icons + CE/PE badges), and reconstructed per-trade `Trades` (plus `Summary` contract avg & `Fills` history) |
+| **Positions, Orders & Trades Drawer** | Open Positions, chronological `Orders` (status icons + CE/PE badges), reconstructed per-trade `Trades` (`Summary` & `Fills` toggles), plus live `OI` Analysis tab (butterfly bars, Straddle Expected Move, tight Safe Move, and dynamic invalidation rules) |
 
 ---
 
@@ -121,11 +121,16 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 
 ---
 
-## 6. Positions, Orders & Trades Drawer (`PositionDrawer`)
+## 6. Positions, Orders, Trades & OI Drawer (`PositionDrawer`)
 
 - **Positions Tab**: Shows open legs cleanly with live MTM, side/quantity, SL/Target badges, quick **Edit SL**, and **Close Leg**, plus header **Close All** & **Cancel All**.
 - **Orders Tab**: Sorted chronologically newest-first (`scalpingBooks.ts`) with filter pills (`All`, `Done`, `Cxl/Rej`), option leg badges (CE/PE icons), and order-status icons.
 - **Trades Tab**: Defaults to **Per-Trade** round-trip reconstruction (`buildTradeSessions`, splitting multiple trades on the same strike into individual cards `#1`, `#2`, `#3` with Buy/Sell Avg, `pts`, `P&L`, and time span), plus **Summary** (daily contract aggregate) and **Fills** (sorted raw executions) toggles.
+- **OI Tab (`OIAnalysisTab` + `oiAnalysis.ts`)**: Polls `/scalping/api/oi_profile` (15s cached) only while open or while the chart `OI` overlay is active:
+  - **Metrics & Range Gauge**: Live Spot, PCR, Primary Resistance (`R1`) / Support (`S1`), and a visual Spot-to-Walls gauge.
+  - **Expected Move & Tight Safe Move**: ATM Straddle (`CE + PE`) implied move alongside a conservative `35%–50%` tight scalp target zone (`PE at R1` or `CE at S1`) ahead of opposite-wall defense.
+  - **What Makes It Fail**: Live evaluated checklist showing exact invalidation cutoff (`R1 + 0.35×step` / `S1 - 0.35×step`), wall OI dominance ratio, PCR conflict, pin/compressed range, and mid-range chase warnings.
+  - **Butterfly Strike Ladder**: Centered horizontal Put OI (emerald) vs Call OI (crimson) bars with `S1`/`S2` and `R1`/`R2` badges.
 
 ---
 
@@ -141,7 +146,7 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 | `/scalping/api/index_trigger` | `GET`, `POST`, `DELETE` | Per-leg Spot Index SL / TP exit rules |
 | `/scalping/api/index_entry` | `GET`, `POST`, `DELETE` | Server-side Spot Auto-Entry (`BUY ATM CE / PE`) rules |
 | `/scalping/api/risk_guard` | `GET` | Read-only daily risk status (`opening_capital`, streak, `-20%` limit, lock) |
-| `/scalping/api/oi_profile` | `GET` | 15s-cached Call/Put OI bars per strike plus OI Support & OI Resistance strikes |
+| `/scalping/api/oi_profile` | `GET` | 15s-cached Call/Put OI bars per strike, `R1`/`R2` & `S1`/`S2` walls, PCR, ATM Straddle, and strike step |
 
 ### Architecture Map
 - **Backend**:
@@ -151,7 +156,7 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
   - `services/scalping_risk_monitor_service.py` (Real-time WebSocket tick monitor, trailing SL, Spot exit triggers, Spot auto-entry worker + promotion, live `-20%` kill-switch)
 - **Frontend**:
   - `frontend/src/pages/Scalping.tsx` & `frontend/src/pages/MobileScalping.tsx`
-  - `frontend/src/components/scalping/` (`ScalpChart.tsx`, `ChartDrawToolbar.tsx`, `ChartThemePicker.tsx`, `CostEstimate.tsx`, `SpotEntryDialog.tsx`, `IndexTriggerDialog.tsx`, `SetSLDialog.tsx`, `PositionDrawer.tsx`, `RiskGuardPanel.tsx`, `GamepadConfigDialog.tsx`, `MobileConfigDialog.tsx`)
+  - `frontend/src/components/scalping/` (`ScalpChart.tsx`, `ChartDrawToolbar.tsx`, `ChartThemePicker.tsx`, `CostEstimate.tsx`, `SpotEntryDialog.tsx`, `IndexTriggerDialog.tsx`, `SetSLDialog.tsx`, `PositionDrawer.tsx`, `OIAnalysisTab.tsx`, `RiskGuardPanel.tsx`, `GamepadConfigDialog.tsx`, `MobileConfigDialog.tsx`)
   - `frontend/src/hooks/` (`useTrailingSL.ts`, `useIndexTrigger.ts`, `useIndexEntry.ts`, `useGamepadScalper.ts`, `useOrderEventRefresh.ts`, `useScalpingRiskGuard.ts`, `useOIProfile.ts`)
-  - `frontend/src/lib/` (`scalpingDrawings.ts`, `scalpingSL.ts`, `scalpingBooks.ts`, `niftyLevelsPrimitive.ts`, `oiProfilePrimitive.ts`, `scalpingThemes.ts`, `scalpingGamepad.ts`)
+  - `frontend/src/lib/` (`scalpingDrawings.ts`, `scalpingSL.ts`, `scalpingBooks.ts`, `niftyLevelsPrimitive.ts`, `oiProfilePrimitive.ts`, `oiAnalysis.ts`, `scalpingThemes.ts`, `scalpingGamepad.ts`)
   - `frontend/public/m.webmanifest`

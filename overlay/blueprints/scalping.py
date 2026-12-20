@@ -542,15 +542,21 @@ def strikes():
     return jsonify(response), status_code
 
 
+def _safe_float_nonneg(val) -> float:
+    try:
+        out = float(val or 0)
+        return out if out > 0 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _build_oi_profile_payload(
     chain_resp: dict, underlying: str, exchange: str, expiry_date: str
 ) -> dict:
-    """Extract per-strike Call/Put OI bars and highest-OI Support/Resistance strikes."""
+    """Extract per-strike Call/Put OI bars, walls (R1/R2, S1/S2), PCR, and ATM straddle."""
     strikes_out: list[dict] = []
-    max_call_oi = 0
-    max_put_oi = 0
-    resistance_strike: float | None = None
-    support_strike: float | None = None
+    total_call_oi = 0
+    total_put_oi = 0
 
     for row in chain_resp.get("chain") or []:
         try:
@@ -569,25 +575,67 @@ def _build_oi_profile_payload(
             put_oi = max(0, int(float(pe.get("oi") or 0)))
         except (TypeError, ValueError):
             put_oi = 0
-        if call_oi > max_call_oi:
-            max_call_oi = call_oi
-            resistance_strike = strike_val
-        if put_oi > max_put_oi:
-            max_put_oi = put_oi
-            support_strike = strike_val
-        strikes_out.append({"strike": strike_val, "call_oi": call_oi, "put_oi": put_oi})
+        call_ltp = _safe_float_nonneg(ce.get("ltp"))
+        put_ltp = _safe_float_nonneg(pe.get("ltp"))
+        total_call_oi += call_oi
+        total_put_oi += put_oi
+        strikes_out.append(
+            {
+                "strike": strike_val,
+                "call_oi": call_oi,
+                "put_oi": put_oi,
+                "call_ltp": call_ltp,
+                "put_ltp": put_ltp,
+            }
+        )
+
+    strikes_out.sort(key=lambda r: r["strike"])
+
+    by_call = sorted((r for r in strikes_out if r["call_oi"] > 0), key=lambda r: r["call_oi"], reverse=True)
+    by_put = sorted((r for r in strikes_out if r["put_oi"] > 0), key=lambda r: r["put_oi"], reverse=True)
+    max_call_oi = by_call[0]["call_oi"] if by_call else 0
+    resistance_strike = by_call[0]["strike"] if by_call else None
+    resistance_2_strike = by_call[1]["strike"] if len(by_call) > 1 else None
+    max_put_oi = by_put[0]["put_oi"] if by_put else 0
+    support_strike = by_put[0]["strike"] if by_put else None
+    support_2_strike = by_put[1]["strike"] if len(by_put) > 1 else None
+
+    pcr = round(total_put_oi / total_call_oi, 2) if total_call_oi > 0 else None
+
+    diffs = sorted(
+        round(strikes_out[i + 1]["strike"] - strikes_out[i]["strike"], 4)
+        for i in range(len(strikes_out) - 1)
+        if strikes_out[i + 1]["strike"] > strikes_out[i]["strike"]
+    )
+    strike_step = diffs[len(diffs) // 2] if diffs else None
+
+    atm_raw = chain_resp.get("atm_strike")
+    ltp_raw = chain_resp.get("underlying_ltp")
+    ref_price = _safe_float_nonneg(atm_raw) or _safe_float_nonneg(ltp_raw)
+    atm_straddle: float | None = None
+    if ref_price > 0 and strikes_out:
+        atm_row = min(strikes_out, key=lambda r: abs(r["strike"] - ref_price))
+        if atm_row["call_ltp"] > 0 and atm_row["put_ltp"] > 0:
+            atm_straddle = round(atm_row["call_ltp"] + atm_row["put_ltp"], 2)
 
     return {
         "status": "success",
         "underlying": underlying,
         "exchange": exchange,
         "expiry_date": expiry_date,
-        "atm_strike": chain_resp.get("atm_strike"),
-        "underlying_ltp": chain_resp.get("underlying_ltp"),
+        "atm_strike": atm_raw,
+        "underlying_ltp": ltp_raw,
         "max_call_oi": max_call_oi,
         "max_put_oi": max_put_oi,
+        "total_call_oi": total_call_oi,
+        "total_put_oi": total_put_oi,
+        "pcr": pcr,
         "resistance_strike": resistance_strike,
+        "resistance_2_strike": resistance_2_strike,
         "support_strike": support_strike,
+        "support_2_strike": support_2_strike,
+        "atm_straddle": atm_straddle,
+        "strike_step": strike_step,
         "strikes": strikes_out,
         "updated_at": datetime.now(IST).strftime("%H:%M:%S"),
     }

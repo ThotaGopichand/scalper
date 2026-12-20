@@ -12,7 +12,8 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { buildTradeSessions, sortOrdersByTimeDesc } from '@/lib/scalpingBooks'
 import { priceDecimals } from '@/lib/scalpingPrice'
-import type { ScalpingPositionRow } from '@/types/scalping'
+import type { OIProfileResponse, ScalpingPositionRow } from '@/types/scalping'
+import { OIAnalysisTab } from './OIAnalysisTab'
 
 export interface DrawerOrderRow {
   orderid: string
@@ -36,6 +37,10 @@ export interface DrawerTradeRow {
   timestamp?: string
 }
 
+export type DrawerTab = 'positions' | 'orders' | 'trades' | 'oi'
+type OrdersFilter = 'all' | 'complete' | 'issues'
+type TradesView = 'trades' | 'summary' | 'fills'
+
 interface PositionDrawerProps {
   open: boolean
   onClose: () => void
@@ -47,11 +52,14 @@ interface PositionDrawerProps {
   onEditSL: (row: ScalpingPositionRow) => void
   onCancelAll: () => void
   onCloseAll: () => void
+  activeTab?: DrawerTab
+  onTabChange?: (tab: DrawerTab) => void
+  oiProfile?: OIProfileResponse | null
+  spotLtp?: number | null
+  optionsMode?: boolean
+  oiLoading?: boolean
+  onRefreshOI?: () => void
 }
-
-type DrawerTab = 'positions' | 'orders' | 'trades'
-type OrdersFilter = 'all' | 'complete' | 'issues'
-type TradesView = 'trades' | 'summary' | 'fills'
 
 export interface ParsedOptionSymbol {
   kind: 'CE' | 'PE' | 'OTHER'
@@ -176,8 +184,20 @@ export function PositionDrawer({
   onEditSL,
   onCancelAll,
   onCloseAll,
+  activeTab,
+  onTabChange,
+  oiProfile = null,
+  spotLtp = null,
+  optionsMode = true,
+  oiLoading = false,
+  onRefreshOI,
 }: PositionDrawerProps) {
-  const [tab, setTab] = useState<DrawerTab>('positions')
+  const [internalTab, setInternalTab] = useState<DrawerTab>('positions')
+  const tab = activeTab ?? internalTab
+  const setTab = (next: DrawerTab) => {
+    setInternalTab(next)
+    onTabChange?.(next)
+  }
   const [ordersFilter, setOrdersFilter] = useState<OrdersFilter>('all')
   const [tradesView, setTradesView] = useState<TradesView>('trades')
 
@@ -276,11 +296,11 @@ export function PositionDrawer({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
+        <div className="grid grid-cols-4 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
           <button
             type="button"
             onClick={() => setTab('positions')}
-            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-1.5 py-1 text-xs font-semibold transition-colors ${
               tab === 'positions'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
@@ -291,7 +311,7 @@ export function PositionDrawer({
           <button
             type="button"
             onClick={() => setTab('orders')}
-            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-1.5 py-1 text-xs font-semibold transition-colors ${
               tab === 'orders'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
@@ -302,13 +322,24 @@ export function PositionDrawer({
           <button
             type="button"
             onClick={() => setTab('trades')}
-            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-1.5 py-1 text-xs font-semibold transition-colors ${
               tab === 'trades'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
             }`}
           >
             Trades ({tradeSessions.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('oi')}
+            className={`rounded px-1.5 py-1 text-xs font-semibold transition-colors ${
+              tab === 'oi'
+                ? 'bg-[#262A31] text-[#38BDF8]'
+                : 'text-[#86948A] hover:text-[#DFE2EB]'
+            }`}
+          >
+            OI
           </button>
         </div>
 
@@ -813,6 +844,16 @@ export function PositionDrawer({
                 <div className="py-10 text-center text-xs text-[#86948A]">No fills today</div>
               )}
             </>
+          )}
+
+          {tab === 'oi' && (
+            <OIAnalysisTab
+              oiProfile={oiProfile}
+              spotLtp={spotLtp}
+              optionsMode={optionsMode}
+              loading={oiLoading}
+              onRefresh={onRefreshOI}
+            />
           )}
         </div>
       </aside>
