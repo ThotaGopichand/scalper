@@ -257,7 +257,9 @@ describe('PositionDrawer formatting and tabs', () => {
     expect(cards[2].textContent).toContain('₹112.00')
   })
 
-  it('renders visual OI butterfly ladder, tighter safe move, expected move, and failure rules in OI tab', () => {
+  it('disables Square Off and Exit All buttons while exits are in flight to prevent double-selling', () => {
+    const onCloseRow = vi.fn()
+    const onCloseAll = vi.fn()
     render(
       <PositionDrawer
         open
@@ -266,46 +268,18 @@ describe('PositionDrawer formatting and tabs', () => {
         orders={[]}
         trades={[]}
         mtm={1950}
-        onCloseRow={vi.fn()}
+        onCloseRow={onCloseRow}
         onEditSL={vi.fn()}
         onCancelAll={vi.fn()}
-        onCloseAll={vi.fn()}
-        spotLtp={25790}
-        optionsMode
-        oiProfile={{
-          status: 'success',
-          underlying: 'NIFTY',
-          exchange: 'NFO',
-          expiry_date: '24DEC26',
-          atm_strike: 25800,
-          underlying_ltp: 25790,
-          max_call_oi: 9_500_000,
-          max_put_oi: 8_200_000,
-          total_call_oi: 20_000_000,
-          total_put_oi: 19_000_000,
-          pcr: 0.95,
-          resistance_strike: 25800,
-          resistance_2_strike: 25900,
-          support_strike: 25650,
-          support_2_strike: 25600,
-          atm_straddle: 180,
-          strike_step: 50,
-          strikes: [
-            { strike: 25650, call_oi: 1_500_000, put_oi: 8_200_000, call_ltp: 200, put_ltp: 52 },
-            { strike: 25800, call_oi: 9_500_000, put_oi: 3_200_000, call_ltp: 92, put_ltp: 88 },
-          ],
-          updated_at: '11:20:00',
-        }}
+        onCloseAll={onCloseAll}
+        closingKeys={new Set(['NFO:NIFTY15DEC2625800CE:NRML'])}
       />
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'OI' }))
-    expect(screen.getByText('AT RESISTANCE · PE ZONE')).toBeTruthy()
-    expect(screen.getByText(/Safe Move/i)).toBeTruthy()
-    expect(screen.getByText(/Expected/i)).toBeTruthy()
-    expect(screen.getByText(/Fails If/i)).toBeTruthy()
-    expect(screen.getByText(/> 25817.5/)).toBeTruthy()
-    expect(screen.getByText('R1')).toBeTruthy()
-    expect(screen.getByText('S1')).toBeTruthy()
+    const closingBtn = screen.getByRole('button', { name: 'Closing...' }) as HTMLButtonElement
+    expect(closingBtn.disabled).toBe(true)
+    fireEvent.click(closingBtn)
+    expect(onCloseRow).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'OI' })).toBeNull()
   })
 })

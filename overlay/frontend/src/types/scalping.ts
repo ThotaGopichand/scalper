@@ -156,8 +156,6 @@ export interface OIStrikeBar {
   strike: number
   call_oi: number
   put_oi: number
-  call_ltp?: number
-  put_ltp?: number
 }
 
 export interface OIProfileResponse {
@@ -169,15 +167,8 @@ export interface OIProfileResponse {
   underlying_ltp?: number | null
   max_call_oi: number
   max_put_oi: number
-  total_call_oi?: number
-  total_put_oi?: number
-  pcr?: number | null
   resistance_strike: number | null
-  resistance_2_strike?: number | null
   support_strike: number | null
-  support_2_strike?: number | null
-  atm_straddle?: number | null
-  strike_step?: number | null
   strikes: OIStrikeBar[]
   updated_at?: string
 }

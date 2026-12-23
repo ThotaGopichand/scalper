@@ -12,8 +12,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { buildTradeSessions, sortOrdersByTimeDesc } from '@/lib/scalpingBooks'
 import { priceDecimals } from '@/lib/scalpingPrice'
-import type { OIProfileResponse, ScalpingPositionRow } from '@/types/scalping'
-import { OIAnalysisTab } from './OIAnalysisTab'
+import type { ScalpingPositionRow } from '@/types/scalping'
 
 export interface DrawerOrderRow {
   orderid: string
@@ -37,7 +36,7 @@ export interface DrawerTradeRow {
   timestamp?: string
 }
 
-export type DrawerTab = 'positions' | 'orders' | 'trades' | 'oi'
+type DrawerTab = 'positions' | 'orders' | 'trades'
 type OrdersFilter = 'all' | 'complete' | 'issues'
 type TradesView = 'trades' | 'summary' | 'fills'
 
@@ -52,13 +51,8 @@ interface PositionDrawerProps {
   onEditSL: (row: ScalpingPositionRow) => void
   onCancelAll: () => void
   onCloseAll: () => void
-  activeTab?: DrawerTab
-  onTabChange?: (tab: DrawerTab) => void
-  oiProfile?: OIProfileResponse | null
-  spotLtp?: number | null
-  optionsMode?: boolean
-  oiLoading?: boolean
-  onRefreshOI?: () => void
+  closingKeys?: Set<string>
+  closingAll?: boolean
 }
 
 export interface ParsedOptionSymbol {
@@ -184,20 +178,10 @@ export function PositionDrawer({
   onEditSL,
   onCancelAll,
   onCloseAll,
-  activeTab,
-  onTabChange,
-  oiProfile = null,
-  spotLtp = null,
-  optionsMode = true,
-  oiLoading = false,
-  onRefreshOI,
+  closingKeys,
+  closingAll = false,
 }: PositionDrawerProps) {
-  const [internalTab, setInternalTab] = useState<DrawerTab>('positions')
-  const tab = activeTab ?? internalTab
-  const setTab = (next: DrawerTab) => {
-    setInternalTab(next)
-    onTabChange?.(next)
-  }
+  const [tab, setTab] = useState<DrawerTab>('positions')
   const [ordersFilter, setOrdersFilter] = useState<OrdersFilter>('all')
   const [tradesView, setTradesView] = useState<TradesView>('trades')
 
@@ -279,10 +263,11 @@ export function PositionDrawer({
               <Button
                 type="button"
                 size="sm"
+                disabled={closingAll}
                 onClick={onCloseAll}
-                className="h-7 bg-[#93000A] px-2 text-xs text-[#FFDAD6] hover:bg-[#EF4444]"
+                className="h-7 bg-[#93000A] px-2 text-xs text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-50"
               >
-                Exit All
+                {closingAll ? 'Exiting...' : 'Exit All'}
               </Button>
             )}
             <button
@@ -296,11 +281,11 @@ export function PositionDrawer({
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
+        <div className="grid grid-cols-3 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
           <button
             type="button"
             onClick={() => setTab('positions')}
-            className={`rounded px-1.5 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
               tab === 'positions'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
@@ -311,7 +296,7 @@ export function PositionDrawer({
           <button
             type="button"
             onClick={() => setTab('orders')}
-            className={`rounded px-1.5 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
               tab === 'orders'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
@@ -322,24 +307,13 @@ export function PositionDrawer({
           <button
             type="button"
             onClick={() => setTab('trades')}
-            className={`rounded px-1.5 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
               tab === 'trades'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
             }`}
           >
             Trades ({tradeSessions.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('oi')}
-            className={`rounded px-1.5 py-1 text-xs font-semibold transition-colors ${
-              tab === 'oi'
-                ? 'bg-[#262A31] text-[#38BDF8]'
-                : 'text-[#86948A] hover:text-[#DFE2EB]'
-            }`}
-          >
-            OI
           </button>
         </div>
 
@@ -447,14 +421,21 @@ export function PositionDrawer({
                       >
                         {r.sl != null || r.target != null ? 'Edit SL/TP' : 'Set SL/TP'}
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => onCloseRow(r)}
-                        className="h-6 bg-[#93000A] px-2.5 text-[11px] font-semibold text-[#FFDAD6] hover:bg-[#EF4444]"
-                      >
-                        Square Off
-                      </Button>
+                      {(() => {
+                        const rowKey = `${r.exchange}:${r.symbol}:${r.product}`
+                        const rowClosing = Boolean(closingAll || closingKeys?.has(rowKey))
+                        return (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={rowClosing}
+                            onClick={() => onCloseRow(r)}
+                            className="h-6 bg-[#93000A] px-2.5 text-[11px] font-semibold text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-50"
+                          >
+                            {rowClosing ? 'Closing...' : 'Square Off'}
+                          </Button>
+                        )
+                      })()}
                     </div>
                   </article>
                 )
@@ -844,16 +825,6 @@ export function PositionDrawer({
                 <div className="py-10 text-center text-xs text-[#86948A]">No fills today</div>
               )}
             </>
-          )}
-
-          {tab === 'oi' && (
-            <OIAnalysisTab
-              oiProfile={oiProfile}
-              spotLtp={spotLtp}
-              optionsMode={optionsMode}
-              loading={oiLoading}
-              onRefresh={onRefreshOI}
-            />
           )}
         </div>
       </aside>

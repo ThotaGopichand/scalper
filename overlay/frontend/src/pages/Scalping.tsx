@@ -27,7 +27,7 @@ import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { GamepadConfigDialog } from '@/components/scalping/GamepadConfigDialog'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
-import { type DrawerTab, PositionDrawer } from '@/components/scalping/PositionDrawer'
+import { PositionDrawer } from '@/components/scalping/PositionDrawer'
 import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
@@ -241,7 +241,10 @@ export default function Scalping() {
   const [chartTf, setChartTf] = useState<string>(loadChartTf)
   const [alignNonce, setAlignNonce] = useState(0)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>('positions')
+  const [closingKeys, setClosingKeys] = useState<Set<string>>(() => new Set())
+  const closingKeysRef = useRef<Set<string>>(new Set())
+  const [closingAll, setClosingAll] = useState(false)
+  const closingAllRef = useRef(false)
   const chartLinkGroup = useMemo(() => createLinkGroup({ crosshair: true, viewport: true }), [])
 
   useEffect(() => () => chartLinkGroup.destroy(), [chartLinkGroup])
@@ -616,15 +619,11 @@ export default function Scalping() {
     predefRef.current = predefConfig
   })
 
-  const {
-    oiProfile,
-    isLoading: oiLoading,
-    refetchOI,
-  } = useOIProfile({
+  const { oiProfile } = useOIProfile({
     underlying,
     foExchange,
     expiry,
-    enabled: Boolean(optionsMode && (showOiProfile || (drawerOpen && drawerTab === 'oi'))),
+    enabled: Boolean(showOiProfile && optionsMode),
   })
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
@@ -1144,6 +1143,9 @@ export default function Scalping() {
   )
 
   const doCloseAll = useCallback(async () => {
+    if (closingAllRef.current) return
+    closingAllRef.current = true
+    setClosingAll(true)
     try {
       const res = await scalpingApi.closeAll()
       if (res.status === 'success') {
@@ -1157,6 +1159,9 @@ export default function Scalping() {
     } catch (e) {
       const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
       if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+    } finally {
+      closingAllRef.current = false
+      setClosingAll(false)
     }
     refreshBooks()
   }, [refreshBooks, appMode, slMap, clearSL, clearAllIndexTriggers])
@@ -1177,6 +1182,10 @@ export default function Scalping() {
   const doCloseRow = useCallback(
     async (row: ScalpingPositionRow): Promise<boolean> => {
       if (row.netQty === 0) return true
+      const legKey = `${row.exchange}:${row.symbol}:${row.product}`
+      if (closingAllRef.current || closingKeysRef.current.has(legKey)) return false
+      closingKeysRef.current.add(legKey)
+      setClosingKeys(new Set(closingKeysRef.current))
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
       try {
         const res = await scalpingApi.closeLeg({
@@ -1200,6 +1209,9 @@ export default function Scalping() {
         if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
         refreshBooks()
         return false
+      } finally {
+        closingKeysRef.current.delete(legKey)
+        setClosingKeys(new Set(closingKeysRef.current))
       }
     },
     [refreshBooks, appMode, clearSL, clearTriggersForLeg]
@@ -2716,11 +2728,12 @@ export default function Scalping() {
 
           <Button
             type="button"
+            disabled={closingAll}
             onClick={doCloseAll}
             title="Square off all open scalping positions (F6 / Gamepad Y)"
-            className="h-8 border border-[#EF4444]/60 bg-[#410002] px-4 text-xs font-bold text-[#FFB4AB] hover:bg-[#EF4444] hover:text-white"
+            className="h-8 border border-[#EF4444]/60 bg-[#410002] px-4 text-xs font-bold text-[#FFB4AB] hover:bg-[#EF4444] hover:text-white disabled:opacity-50"
           >
-            Exit All · F6
+            {closingAll ? 'Exiting...' : 'Exit All · F6'}
           </Button>
         </div>
       </footer>
@@ -2728,19 +2741,12 @@ export default function Scalping() {
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        activeTab={drawerTab}
-        onTabChange={setDrawerTab}
-        oiProfile={oiProfile}
-        spotLtp={underlyingTick?.ltp ?? null}
-        optionsMode={optionsMode}
-        oiLoading={oiLoading}
-        onRefreshOI={() => {
-          void refetchOI()
-        }}
         positionRows={positionRows}
         orders={scopedOrders}
         trades={scopedTrades}
         mtm={mtm}
+        closingKeys={closingKeys}
+        closingAll={closingAll}
         onCloseRow={doCloseRow}
         onEditSL={(r) =>
           setSlDialogTarget({

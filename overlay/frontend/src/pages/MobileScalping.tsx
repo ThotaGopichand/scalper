@@ -18,7 +18,7 @@ import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
-import { type DrawerTab, PositionDrawer } from '@/components/scalping/PositionDrawer'
+import { PositionDrawer } from '@/components/scalping/PositionDrawer'
 import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
@@ -205,7 +205,10 @@ export default function MobileScalping() {
   const chartLinkGroup = useMemo(() => createLinkGroup({ crosshair: true, viewport: true }), [])
   const [chainOpen, setChainOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>('positions')
+  const [closingKeys, setClosingKeys] = useState<Set<string>>(() => new Set())
+  const closingKeysRef = useRef<Set<string>>(new Set())
+  const [closingAll, setClosingAll] = useState(false)
+  const closingAllRef = useRef(false)
   const [configOpen, setConfigOpen] = useState(false)
 
   const [armed, setArmed] = useState<boolean>(() => loadBool(ARMED_STORAGE_KEY, false))
@@ -653,15 +656,11 @@ export default function MobileScalping() {
     predefRef.current = predefConfig
   })
 
-  const {
-    oiProfile,
-    isLoading: oiLoading,
-    refetchOI,
-  } = useOIProfile({
+  const { oiProfile } = useOIProfile({
     underlying,
     foExchange,
     expiry,
-    enabled: Boolean(showOiProfile || (drawerOpen && drawerTab === 'oi')),
+    enabled: Boolean(showOiProfile),
   })
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
@@ -1143,6 +1142,9 @@ export default function MobileScalping() {
   )
 
   const doCloseAll = useCallback(async () => {
+    if (closingAllRef.current) return
+    closingAllRef.current = true
+    setClosingAll(true)
     try {
       const res = await scalpingApi.closeAll()
       if (res.status === 'success') {
@@ -1156,6 +1158,9 @@ export default function MobileScalping() {
     } catch (e) {
       const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
       if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+    } finally {
+      closingAllRef.current = false
+      setClosingAll(false)
     }
     refreshBooks()
   }, [refreshBooks, appMode, slMap, clearSL, clearAllIndexTriggers])
@@ -1176,6 +1181,10 @@ export default function MobileScalping() {
   const doCloseRow = useCallback(
     async (row: ScalpingPositionRow) => {
       if (row.netQty === 0) return
+      const legKey = `${row.exchange}:${row.symbol}:${row.product}`
+      if (closingAllRef.current || closingKeysRef.current.has(legKey)) return
+      closingKeysRef.current.add(legKey)
+      setClosingKeys(new Set(closingKeysRef.current))
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
       try {
         const res = await scalpingApi.closeLeg({
@@ -1194,6 +1203,9 @@ export default function MobileScalping() {
       } catch (e) {
         const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
         if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      } finally {
+        closingKeysRef.current.delete(legKey)
+        setClosingKeys(new Set(closingKeysRef.current))
       }
       refreshBooks()
     },
@@ -1928,11 +1940,12 @@ export default function MobileScalping() {
               </button>
               <button
                 type="button"
+                disabled={closingAll}
                 onClick={doCloseAll}
                 title="Exit All"
-                className="shrink-0 rounded border border-[#EF4444]/60 bg-[#410002] px-2 py-1.5 text-[11px] font-bold text-[#FFB4AB]"
+                className="shrink-0 rounded border border-[#EF4444]/60 bg-[#410002] px-2 py-1.5 text-[11px] font-bold text-[#FFB4AB] disabled:opacity-50"
               >
-                Exit
+                {closingAll ? '...' : 'Exit'}
               </button>
             </div>
           ) : (
@@ -1972,10 +1985,11 @@ export default function MobileScalping() {
 
                   <button
                     type="button"
+                    disabled={closingAll}
                     onClick={doCloseAll}
-                    className="rounded border border-[#2D3137] bg-[#262A31] px-2 py-1 text-[11px] font-semibold text-[#FFB4AB] hover:bg-[#93000A] hover:text-[#FFDAD6]"
+                    className="rounded border border-[#2D3137] bg-[#262A31] px-2 py-1 text-[11px] font-semibold text-[#FFB4AB] hover:bg-[#93000A] hover:text-[#FFDAD6] disabled:opacity-50"
                   >
-                    Exit
+                    {closingAll ? 'Exiting...' : 'Exit'}
                   </button>
                 </div>
               </div>
@@ -2028,19 +2042,12 @@ export default function MobileScalping() {
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        activeTab={drawerTab}
-        onTabChange={setDrawerTab}
-        oiProfile={oiProfile}
-        spotLtp={underlyingTick?.ltp ?? null}
-        optionsMode
-        oiLoading={oiLoading}
-        onRefreshOI={() => {
-          void refetchOI()
-        }}
         positionRows={positionRows}
         orders={scopedOrders}
         trades={scopedTrades}
         mtm={mtm}
+        closingKeys={closingKeys}
+        closingAll={closingAll}
         onCloseRow={doCloseRow}
         onEditSL={(r) =>
           setSlDialogTarget({
