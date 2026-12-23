@@ -80,6 +80,7 @@ export interface ScalpingOrderRequest {
   product: ScalpingProduct
   lots?: number // sent on manual entry so the lot cap is enforced server-side
   ltp?: number // live WS LTP; used as a prefetched quote so sandbox skips its quote fetch
+  half?: boolean // exit 50% of live whole lots on close_leg
 }
 
 export interface ScalpingOrderResponse {

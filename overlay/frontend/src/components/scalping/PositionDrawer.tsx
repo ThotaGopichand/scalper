@@ -10,7 +10,11 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { buildTradeSessions, sortOrdersByTimeDesc } from '@/lib/scalpingBooks'
+import {
+  buildTradeSessions,
+  computeSessionScorecard,
+  sortOrdersByTimeDesc,
+} from '@/lib/scalpingBooks'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import type { ScalpingPositionRow } from '@/types/scalping'
 
@@ -48,6 +52,9 @@ interface PositionDrawerProps {
   trades: DrawerTradeRow[]
   mtm: number
   onCloseRow: (row: ScalpingPositionRow) => void
+  onCloseHalf?: (row: ScalpingPositionRow) => void
+  onBreakevenSL?: (row: ScalpingPositionRow) => void
+  lotSizeForRow?: (row: ScalpingPositionRow) => number | null | undefined
   onEditSL: (row: ScalpingPositionRow) => void
   onCancelAll: () => void
   onCloseAll: () => void
@@ -175,6 +182,9 @@ export function PositionDrawer({
   trades,
   mtm,
   onCloseRow,
+  onCloseHalf,
+  onBreakevenSL,
+  lotSizeForRow,
   onEditSL,
   onCancelAll,
   onCloseAll,
@@ -206,6 +216,7 @@ export function PositionDrawer({
   const sortedOrders = sortOrdersByTimeDesc(orders)
   const sortedFills = sortOrdersByTimeDesc(trades)
   const tradeSessions = buildTradeSessions(trades, positionRows)
+  const scorecard = computeSessionScorecard(tradeSessions)
   const completeOrdersCount = sortedOrders.filter(
     (o) => normalizeOrderCategory(o.order_status) === 'complete'
   ).length
@@ -411,29 +422,70 @@ export function PositionDrawer({
                       </div>
                     )}
 
-                    <div className="flex items-center justify-end gap-2 border-t border-[#2D3137] pt-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onEditSL(r)}
-                        className="h-6 border-[#2D3137] bg-[#10141A] px-2 text-[11px] text-[#DFE2EB] hover:bg-[#262A31]"
-                      >
-                        {r.sl != null || r.target != null ? 'Edit SL/TP' : 'Set SL/TP'}
-                      </Button>
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[#2D3137] pt-2">
                       {(() => {
                         const rowKey = `${r.exchange}:${r.symbol}:${r.product}`
                         const rowClosing = Boolean(closingAll || closingKeys?.has(rowKey))
+                        const lotSize = lotSizeForRow?.(r) ?? 0
+                        const canHalf = Boolean(
+                          onCloseHalf && lotSize > 0 && Math.abs(r.netQty) >= lotSize * 2
+                        )
+                        const inProfit =
+                          r.avgPrice > 0 &&
+                          r.ltp > 0 &&
+                          (isBuySide ? r.ltp > r.avgPrice : r.ltp < r.avgPrice)
+                        const alreadyAtBe =
+                          r.sl != null &&
+                          r.sl > 0 &&
+                          r.sl < 1_000_000_000 &&
+                          (isBuySide ? r.sl >= r.avgPrice : r.sl <= r.avgPrice)
+                        const canBe = Boolean(onBreakevenSL && inProfit && !alreadyAtBe)
                         return (
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={rowClosing}
-                            onClick={() => onCloseRow(r)}
-                            className="h-6 bg-[#93000A] px-2.5 text-[11px] font-semibold text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-50"
-                          >
-                            {rowClosing ? 'Closing...' : 'Square Off'}
-                          </Button>
+                          <>
+                            {canBe && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                title="Move SL to breakeven (entry price)"
+                                onClick={() => onBreakevenSL?.(r)}
+                                className="h-6 border-[#4EDEA3]/40 bg-[#003824]/50 px-2 font-mono text-[11px] font-semibold text-[#4EDEA3] hover:bg-[#003824]"
+                              >
+                                BE
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => onEditSL(r)}
+                              className="h-6 border-[#2D3137] bg-[#10141A] px-2 text-[11px] text-[#DFE2EB] hover:bg-[#262A31]"
+                            >
+                              {r.sl != null || r.target != null ? 'Edit SL/TP' : 'Set SL/TP'}
+                            </Button>
+                            {canHalf && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={rowClosing}
+                                title="Exit half of open lots"
+                                onClick={() => onCloseHalf?.(r)}
+                                className="h-6 border-[#FFB95F]/40 bg-[#2A1700]/60 px-2 font-mono text-[11px] font-semibold text-[#FFB95F] hover:bg-[#3B2100] disabled:opacity-50"
+                              >
+                                Exit 50%
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={rowClosing}
+                              onClick={() => onCloseRow(r)}
+                              className="h-6 bg-[#93000A] px-2.5 text-[11px] font-semibold text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-50"
+                            >
+                              {rowClosing ? 'Closing...' : 'Square Off'}
+                            </Button>
+                          </>
                         )
                       })()}
                     </div>
@@ -594,6 +646,46 @@ export function PositionDrawer({
                         ? 'Contract avg'
                         : 'Individual fills'}
                   </span>
+                </div>
+              )}
+
+              {scorecard.closedCount > 0 && (
+                <div
+                  aria-label="Session Scorecard"
+                  className="grid grid-cols-4 gap-1.5 rounded-md border border-[#2D3137] bg-[#10141A] p-2 font-mono text-[10px]"
+                >
+                  <div>
+                    <div className="text-[#86948A]">Trades</div>
+                    <div className="font-semibold text-[#DFE2EB]">
+                      {scorecard.wins}W/{scorecard.losses}L
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#86948A]">Win %</div>
+                    <div
+                      className={`font-semibold ${
+                        scorecard.winRatePct >= 50 ? 'text-[#4EDEA3]' : 'text-[#FFB95F]'
+                      }`}
+                    >
+                      {scorecard.winRatePct}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[#86948A]">Best</div>
+                    <div className="font-semibold text-[#4EDEA3] tabular-nums">
+                      {formatInrSigned(scorecard.bestTradePnl)}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[#86948A]">Net</div>
+                    <div
+                      className={`font-semibold tabular-nums ${
+                        scorecard.netPnl >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                      }`}
+                    >
+                      {formatInrSigned(scorecard.netPnl)}
+                    </div>
+                  </div>
                 </div>
               )}
 

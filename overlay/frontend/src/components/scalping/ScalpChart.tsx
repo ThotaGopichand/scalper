@@ -1166,8 +1166,11 @@ export function ScalpChart({
       renderLegendRef.current()
     }
 
-    const reconcile = async () => {
-      if (disposed || inflight) return
+    let consecutiveErrors = 0
+
+    const reconcile = async (): Promise<boolean> => {
+      if (disposed || inflight) return false
+      if (typeof document !== 'undefined' && document.hidden) return false
       inflight = true
       try {
         const d = await scalpingApi.getHistory(
@@ -1176,9 +1179,13 @@ export function ScalpChart({
           interval,
           hasHistory ? tradingDateRef.current || undefined : undefined
         )
-        if (disposed || d.status !== 'success') return
+        if (disposed || d.status !== 'success') {
+          consecutiveErrors += 1
+          return true
+        }
+        consecutiveErrors = 0
         const fetched = (d.candles || []).filter(isValidOhlc).map(normalizeCandle)
-        if (!fetched.length) return
+        if (!fetched.length) return false
         if (d.date) tradingDateRef.current = d.date
 
         if (!hasHistory) {
@@ -1198,7 +1205,7 @@ export function ScalpChart({
           readyRef.current = true
           setStatus('')
           applyModel(false)
-          return
+          return false
         }
 
         const cur = currentBucketRef.current
@@ -1220,18 +1227,23 @@ export function ScalpChart({
           }
         }
         if (changed) applyModel(!wasSparse)
+        return false
       } catch {
-        /* transient reconcile error; the next cycle retries */
+        consecutiveErrors += 1
+        return true
       } finally {
         inflight = false
       }
     }
 
-    const schedule = (fastRetry = false) => {
-      const delay = fastRetry ? 2000 + Math.random() * 1500 : 20000 + Math.random() * 10000
+    const schedule = (isErrorRetry = false) => {
+      const delay = isErrorRetry
+        ? Math.min(45_000, 2_500 * 2 ** Math.min(Math.max(0, consecutiveErrors - 1), 4)) +
+          Math.random() * 1_000
+        : 45_000 + Math.random() * 15_000
       timer = setTimeout(async () => {
-        await reconcile()
-        if (!disposed) schedule(!hasHistory)
+        const hadErr = await reconcile()
+        if (!disposed) schedule(hadErr)
       }, delay)
     }
 
@@ -1240,20 +1252,21 @@ export function ScalpChart({
       .then((d) => {
         if (disposed) return
         if (d.status !== 'success') {
+          consecutiveErrors += 1
           setStatus(`error: ${d.message || 'history failed'}`)
           schedule(true)
           return
         }
+        consecutiveErrors = 0
         const candles = (d.candles || []).filter(isValidOhlc).map(normalizeCandle)
         tradingDateRef.current = d.date || null
         if (!candles.length) {
-          // No broker history (e.g. TradeSmart serves none for the CDS segment).
-          // Build the chart live from the websocket feed instead of stalling on
-          // a permanent "no history" — readyRef lets the tick effect form bars.
+          // No broker history (e.g. TradeSmart/Kotak index segments).
+          // Build live from ticks without hammering /history every 2s.
           readyRef.current = true
           currentBucketRef.current = null
           setStatus('waiting for live ticks…')
-          schedule()
+          schedule(false)
           return
         }
         candlesRef.current = new Map(candles.map((k) => [k.time, { ...k }]))
@@ -1262,10 +1275,11 @@ export function ScalpChart({
         currentBucketRef.current = candles[candles.length - 1].time
         setStatus('')
         readyRef.current = true
-        schedule()
+        schedule(false)
       })
       .catch(() => {
         if (!disposed) {
+          consecutiveErrors += 1
           setStatus('history fetch failed')
           schedule(true)
         }

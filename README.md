@@ -48,6 +48,18 @@ python3 scalper/install.py --openalgo /path/to/openalgo --build
 
 *(If your OpenAlgo server already uses a virtual environment Python, pass `--python /path/to/openalgo/.venv/bin/python`, then restart OpenAlgo & reload Nginx/reverse-proxy.)*
 
+### Updating from an Older Version
+
+If you already installed an earlier release of Scalper, simply pull and re-run `install.py` — existing `.scalper_backup` originals are preserved automatically, updated files overwrite in place, and obsolete files from older releases are cleaned up:
+
+```bash
+cd scalper
+git pull origin main
+python3 install.py --openalgo /path/to/openalgo --build --python /path/to/openalgo/.venv/bin/python
+```
+
+Then restart your OpenAlgo service (and if serving `frontend/dist/` via Nginx/precompressed `.gz` assets, run `gzip -kf` / `ensure_precompressed_assets` and reload Nginx).
+
 ### Uninstall / Revert Cleanly
 
 ```bash

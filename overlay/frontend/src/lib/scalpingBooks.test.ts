@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildTradeSessions,
+  computeSessionScorecard,
   parseBookTimestampMs,
   sortOrdersByTimeDesc,
   sortTradesByTimeAsc,
@@ -257,5 +258,15 @@ describe('scalpingBooks', () => {
       netQty: 65,
       totalPnl: 975,
     })
+
+    const scorecard = computeSessionScorecard(sessions)
+    expect(scorecard).toMatchObject({
+      closedCount: 1,
+      wins: 1,
+      losses: 0,
+      winRatePct: 100,
+    })
+    expect(scorecard.netPnl).toBeGreaterThan(0)
+    expect(scorecard.bestTradePnl).toBeGreaterThan(0)
   })
 })

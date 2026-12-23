@@ -282,4 +282,58 @@ describe('PositionDrawer formatting and tabs', () => {
     expect(onCloseRow).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'OI' })).toBeNull()
   })
+
+  it('supports Exit 50%, Breakeven SL, and renders Session Scorecard in Trades tab', () => {
+    const onCloseHalf = vi.fn()
+    const onBreakevenSL = vi.fn()
+    render(
+      <PositionDrawer
+        open
+        onClose={vi.fn()}
+        positionRows={[openCeRow, closedPeRow]}
+        orders={[]}
+        trades={[
+          {
+            orderid: 'B1',
+            symbol: 'NIFTY15DEC2625700PE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'BUY',
+            quantity: 65,
+            average_price: 90,
+            timestamp: '15-Dec-2026 09:20:00',
+          },
+          {
+            orderid: 'S1',
+            symbol: 'NIFTY15DEC2625700PE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'SELL',
+            quantity: 65,
+            average_price: 100,
+            timestamp: '15-Dec-2026 09:30:00',
+          },
+        ]}
+        mtm={2600}
+        onCloseRow={vi.fn()}
+        onCloseHalf={onCloseHalf}
+        onBreakevenSL={onBreakevenSL}
+        lotSizeForRow={() => 65}
+        onEditSL={vi.fn()}
+        onCancelAll={vi.fn()}
+        onCloseAll={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'BE' }))
+    expect(onBreakevenSL).toHaveBeenCalledWith(openCeRow)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Exit 50%' }))
+    expect(onCloseHalf).toHaveBeenCalledWith(openCeRow)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trades (2)' }))
+    const scorecard = screen.getByLabelText('Session Scorecard')
+    expect(scorecard.textContent).toContain('1W/0L')
+    expect(scorecard.textContent).toContain('100%')
+  })
 })

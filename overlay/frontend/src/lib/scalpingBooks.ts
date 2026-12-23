@@ -345,3 +345,52 @@ export function buildTradeSessions(
     return b.tradeIndex - a.tradeIndex
   })
 }
+
+export interface SessionScorecard {
+  closedCount: number
+  wins: number
+  losses: number
+  winRatePct: number
+  netPnl: number
+  bestTradePnl: number
+  worstTradePnl: number
+}
+
+export function computeSessionScorecard(
+  sessions: readonly TradeSessionRow[]
+): SessionScorecard {
+  const closed = sessions.filter((s) => !s.isOpen)
+  if (closed.length === 0) {
+    return {
+      closedCount: 0,
+      wins: 0,
+      losses: 0,
+      winRatePct: 0,
+      netPnl: 0,
+      bestTradePnl: 0,
+      worstTradePnl: 0,
+    }
+  }
+  let wins = 0
+  let losses = 0
+  let netPnl = 0
+  let bestTradePnl = closed[0].totalPnl
+  let worstTradePnl = closed[0].totalPnl
+  for (const s of closed) {
+    if (s.totalPnl > 0) wins += 1
+    else if (s.totalPnl < 0) losses += 1
+    netPnl += s.totalPnl
+    if (s.totalPnl > bestTradePnl) bestTradePnl = s.totalPnl
+    if (s.totalPnl < worstTradePnl) worstTradePnl = s.totalPnl
+  }
+  const winRatePct = Math.round((wins / closed.length) * 100)
+  return {
+    closedCount: closed.length,
+    wins,
+    losses,
+    winRatePct,
+    netPnl,
+    bestTradePnl,
+    worstTradePnl,
+  }
+}

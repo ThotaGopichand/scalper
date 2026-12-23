@@ -101,7 +101,7 @@ Every open position gets dual protection — whichever level hits first exits th
 
 ### Edge-to-Edge Fullscreen Toolbar (`ChartDrawToolbar`), OI Overlay & Index Levels
 Available on Desktop (`CE`, `INDEX`, `PE`, `SINGLE`) and Mobile (`INDEX`, `OPTION`):
-- **Live OI Bars & OI Support/Resistance (`OI` toggle, `oiProfilePrimitive.ts`, `useOIProfile.ts`)**: Optional toggle on the Spot Index chart draws right-aligned Call OI & Put OI horizontal bars per strike (`15s` backend-cached polling via `/scalping/api/oi_profile` only while toggled on) alongside dashed **OI Resistance** (highest Call OI) and **OI Support** (highest Put OI) lines.
+- **Live OI Bars & OI Support/Resistance (`OI` toggle, `oiProfilePrimitive.ts`, `useOIProfile.ts`)**: Optional toggle on the Spot Index chart draws right-aligned Call OI & Put OI horizontal bars per strike (`30s` background-idle-aware polling via `/scalping/api/oi_profile` only while toggled on) alongside dashed **OI Resistance** (highest Call OI) and **OI Support** (highest Put OI) lines.
 - **NIFTY `00`/`50` & Daily `±50`/`±100` Markers (`niftyLevelsPrimitive.ts`)**: Optional toggle on Spot charts highlights psychological `00`/`50` scale levels and intraday `±50`/`±100` point moves from previous close.
 - **Cursor**: Pointer & line drag mode (`Esc`).
 - **Rect (`rectangle`)**: Draw zone rectangles.
@@ -121,11 +121,13 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 
 ---
 
-## 6. Positions, Orders & Trades Drawer (`PositionDrawer`)
+## 6. Positions, Orders, Execution Safety & Session Scorecard (`PositionDrawer` & `scalpingFeedback.ts`)
 
-- **Positions Tab**: Shows open legs cleanly with live MTM, side/quantity, SL/Target badges, quick **Edit SL**, and **Square Off** (locked in-flight + server-side live-position clamping so rapid double-clicks can never oversell or flip a position short), plus header **Exit All** & **Cancel All**.
+- **Double-Click Execution Lock (`orderPendingRef` + `closingKeysRef` + backend `close_leg` clamping)**: In-flight per-leg order lock prevents accidental duplicate Buy CE / Buy PE orders during server spikes while allowing simultaneous CE + PE clicks; Square Off, Exit 50%, and Exit All lock in-flight and clamp exits strictly to live net position quantity.
+- **Tactile Audio & Haptics (`scalpingFeedback.ts`)**: Synthesized Web Audio tones + mobile vibration cues for entries, exits, breakeven moves, and risk blocks, toggleable from Desktop footer mute button and Mobile Settings dialog.
+- **Positions Tab**: Shows open legs cleanly with live MTM, side/quantity, SL/Target badges, one-tap **BE** (moves stop-loss straight to entry price once in profit), **Exit 50%** (scales out half of whole lots when `lots >= 2` while keeping SL/TP active on remaining lots), **Edit SL/Set SL**, and **Square Off**, plus header **Exit All** & **Cancel All**.
 - **Orders Tab**: Sorted chronologically newest-first (`scalpingBooks.ts`) with filter pills (`All`, `Done`, `Cxl/Rej`), option leg badges (CE/PE icons), and order-status icons.
-- **Trades Tab**: Defaults to **Per-Trade** round-trip reconstruction (`buildTradeSessions`, splitting multiple trades on the same strike into individual cards `#1`, `#2`, `#3` with Buy/Sell Avg, `pts`, `P&L`, and time span), plus **Summary** (daily contract aggregate) and **Fills** (sorted raw executions) toggles.
+- **Trades Tab & Session Scorecard**: Displays an automatic **Session Scorecard** strip (`Trades W/L`, `Win %`, `Best`, `Net P&L`) above **Per-Trade** round-trip reconstruction (`buildTradeSessions`, splitting multiple trades on the same strike into individual cards `#1`, `#2`, `#3` with Buy/Sell Avg, `pts`, `P&L`, and time span), plus **Summary** (daily contract aggregate) and **Fills** (sorted raw executions) toggles.
 
 ---
 
@@ -153,5 +155,5 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
   - `frontend/src/pages/Scalping.tsx` & `frontend/src/pages/MobileScalping.tsx`
   - `frontend/src/components/scalping/` (`ScalpChart.tsx`, `ChartDrawToolbar.tsx`, `ChartThemePicker.tsx`, `CostEstimate.tsx`, `SpotEntryDialog.tsx`, `IndexTriggerDialog.tsx`, `SetSLDialog.tsx`, `PositionDrawer.tsx`, `RiskGuardPanel.tsx`, `GamepadConfigDialog.tsx`, `MobileConfigDialog.tsx`)
   - `frontend/src/hooks/` (`useTrailingSL.ts`, `useIndexTrigger.ts`, `useIndexEntry.ts`, `useGamepadScalper.ts`, `useOrderEventRefresh.ts`, `useScalpingRiskGuard.ts`, `useOIProfile.ts`)
-  - `frontend/src/lib/` (`scalpingDrawings.ts`, `scalpingSL.ts`, `scalpingBooks.ts`, `niftyLevelsPrimitive.ts`, `oiProfilePrimitive.ts`, `scalpingThemes.ts`, `scalpingGamepad.ts`)
+  - `frontend/src/lib/` (`scalpingDrawings.ts`, `scalpingSL.ts`, `scalpingBooks.ts`, `scalpingFeedback.ts`, `niftyLevelsPrimitive.ts`, `oiProfilePrimitive.ts`, `scalpingThemes.ts`, `scalpingGamepad.ts`)
   - `frontend/public/m.webmanifest`

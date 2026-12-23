@@ -20,8 +20,9 @@ export function useOIProfile(params: {
     queryKey: ['scalping', 'oi_profile', underlying, foExchange, expiry, strikeCount],
     queryFn: () => scalpingApi.getOIProfile(underlying, foExchange, expiry, strikeCount),
     enabled: active,
-    refetchInterval: active ? 15_000 : false,
-    staleTime: 14_000,
+    refetchInterval: active ? 30_000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 28_000,
     refetchOnWindowFocus: true,
   })
 

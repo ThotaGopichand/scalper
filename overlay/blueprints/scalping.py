@@ -1069,6 +1069,7 @@ def close_leg():
     exchange = (data.get("exchange") or "").strip().upper()
     action = (data.get("action") or "").strip().upper()
     product = (data.get("product") or "NRML").strip().upper()
+    half = bool(data.get("half"))
 
     try:
         quantity = int(data.get("quantity", 0))
@@ -1083,7 +1084,7 @@ def close_leg():
         return jsonify({"status": "error", "message": f"Invalid action: {action}"}), 400
     if product not in _allowed_products(exchange):
         return jsonify({"status": "error", "message": f"Invalid product for {exchange}: {product}"}), 400
-    if quantity <= 0:
+    if not half and quantity <= 0:
         return jsonify({"status": "error", "message": "quantity must be positive"}), 400
     if quantity > MAX_ORDER_QUANTITY:
         return jsonify({"status": "error", "message": "quantity exceeds the safety limit"}), 400
@@ -1156,7 +1157,28 @@ def close_leg():
                 }
             ), 409
 
-        safe_qty = min(quantity, abs(live_qty))
+        if half:
+            lotsize = 1
+            if _is_derivative(exchange):
+                from database.symbol import SymToken
+                from database.symbol import db_session as symbol_session
+
+                rec = (
+                    symbol_session.query(SymToken)
+                    .filter(SymToken.symbol == symbol, SymToken.exchange == exchange)
+                    .first()
+                )
+                if not rec or not rec.lotsize or rec.lotsize <= 0:
+                    return jsonify({"status": "error", "message": f"Unknown symbol: {symbol}"}), 400
+                lotsize = int(rec.lotsize)
+            total_lots = abs(live_qty) // lotsize
+            if total_lots < 2:
+                return jsonify(
+                    {"status": "error", "message": "Need at least 2 lots to exit 50%"}
+                ), 400
+            safe_qty = (total_lots // 2) * lotsize
+        else:
+            safe_qty = min(quantity, abs(live_qty))
         success, response, status_code = _reducing_exit(
             symbol, exchange, product, action, safe_qty, auth_token, broker, api_key
         )

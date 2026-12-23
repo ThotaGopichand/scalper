@@ -24,6 +24,11 @@ import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scal
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { newEntryId, SpotEntryDialog } from '@/components/scalping/SpotEntryDialog'
 import {
+  loadScalpFeedbackEnabled,
+  saveScalpFeedbackEnabled,
+  triggerScalpCue,
+} from '@/lib/scalpingFeedback'
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -209,6 +214,9 @@ export default function MobileScalping() {
   const closingKeysRef = useRef<Set<string>>(new Set())
   const [closingAll, setClosingAll] = useState(false)
   const closingAllRef = useRef(false)
+  const [pendingOrderKeys, setPendingOrderKeys] = useState<Set<string>>(() => new Set())
+  const orderPendingRef = useRef<Set<string>>(new Set())
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(loadScalpFeedbackEnabled)
   const [configOpen, setConfigOpen] = useState(false)
 
   const [armed, setArmed] = useState<boolean>(() => loadBool(ARMED_STORAGE_KEY, false))
@@ -1078,6 +1086,7 @@ export default function MobileScalping() {
   const submitOrder = useCallback(
     async (leg: SelectedLeg | null, action: ScalpingAction) => {
       if (riskLocked) {
+        triggerScalpCue('error')
         showToast.error(
           `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
           'orders'
@@ -1085,6 +1094,7 @@ export default function MobileScalping() {
         return
       }
       if (!armed) {
+        triggerScalpCue('error')
         showToast.error('Tap SAFE → ARMED to enable One-Click orders', 'orders')
         return
       }
@@ -1096,10 +1106,14 @@ export default function MobileScalping() {
         showToast.error('Lot size unavailable for contract', 'orders')
         return
       }
+      const orderPendingKey = `${leg.exchange}:${leg.symbol}:${action}`
+      if (orderPendingRef.current.has(orderPendingKey)) return
       const now = Date.now()
       if (now - lastFireRef.current < ORDER_COOLDOWN_MS) return
       lastFireRef.current = now
 
+      orderPendingRef.current.add(orderPendingKey)
+      setPendingOrderKeys(new Set(orderPendingRef.current))
       const quantity = lots * leg.lotsize
       const legLtp =
         liveLtpRef.current(leg.symbol, leg.exchange) ??
@@ -1115,18 +1129,26 @@ export default function MobileScalping() {
           ltp: legLtp != null && legLtp > 0 ? legLtp : undefined,
         })
         if (res.status === 'success') {
+          triggerScalpCue('entry')
           attachPredefinedSL(leg, action, quantity, product)
           void refreshRiskGuard()
-        } else if (appMode === 'live') {
-          showToast.error(res.message ?? 'Order rejected', 'orders')
+        } else {
+          triggerScalpCue('error')
+          if (appMode === 'live') {
+            showToast.error(res.message ?? 'Order rejected', 'orders')
+          }
         }
       } catch (e) {
+        triggerScalpCue('error')
         const err = e as { response?: { status?: number } }
         if (err.response?.status === 403) {
           void refreshRiskGuard()
         }
         const handledGlobally = appMode === 'analyzer' && !!err.response
         if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      } finally {
+        orderPendingRef.current.delete(orderPendingKey)
+        setPendingOrderKeys(new Set(orderPendingRef.current))
       }
     },
     [
@@ -1148,14 +1170,19 @@ export default function MobileScalping() {
     try {
       const res = await scalpingApi.closeAll()
       if (res.status === 'success') {
+        triggerScalpCue('exit')
         for (const sl of Object.values(slMap)) {
           clearSL(sl.symbol, sl.exchange, sl.product)
         }
         clearAllIndexTriggers()
-      } else if (appMode === 'live') {
-        showToast.error(res.message ?? 'Close all failed', 'orders')
+      } else {
+        triggerScalpCue('error')
+        if (appMode === 'live') {
+          showToast.error(res.message ?? 'Close all failed', 'orders')
+        }
       }
     } catch (e) {
+      triggerScalpCue('error')
       const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
       if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
     } finally {
@@ -1195,12 +1222,17 @@ export default function MobileScalping() {
           product: row.product,
         })
         if (res.status === 'success') {
+          triggerScalpCue('exit')
           clearSL(row.symbol, row.exchange, row.product)
           clearTriggersForLeg(row.symbol, row.exchange, row.product)
-        } else if (appMode === 'live') {
-          showToast.error(res.message ?? 'Close failed', 'orders')
+        } else {
+          triggerScalpCue('error')
+          if (appMode === 'live') {
+            showToast.error(res.message ?? 'Close failed', 'orders')
+          }
         }
       } catch (e) {
+        triggerScalpCue('error')
         const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
         if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
       } finally {
@@ -1211,6 +1243,96 @@ export default function MobileScalping() {
     },
     [refreshBooks, appMode, clearSL, clearTriggersForLeg]
   )
+
+  const doCloseHalf = useCallback(
+    async (row: ScalpingPositionRow) => {
+      if (row.netQty === 0) return
+      const legKey = `${row.exchange}:${row.symbol}:${row.product}`
+      if (closingAllRef.current || closingKeysRef.current.has(legKey)) return
+      closingKeysRef.current.add(legKey)
+      setClosingKeys(new Set(closingKeysRef.current))
+      const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
+      try {
+        const res = await scalpingApi.closeLeg({
+          symbol: row.symbol,
+          exchange: row.exchange,
+          action,
+          quantity: Math.abs(row.netQty),
+          product: row.product,
+          half: true,
+        })
+        if (res.status === 'success') {
+          triggerScalpCue('exit')
+        } else {
+          triggerScalpCue('error')
+          if (appMode === 'live') {
+            showToast.error(res.message ?? 'Half exit failed', 'orders')
+          }
+        }
+      } catch (e) {
+        triggerScalpCue('error')
+        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
+        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      } finally {
+        closingKeysRef.current.delete(legKey)
+        setClosingKeys(new Set(closingKeysRef.current))
+      }
+      refreshBooks()
+    },
+    [refreshBooks, appMode]
+  )
+
+  const lotSizeForRow = useCallback(
+    (row: ScalpingPositionRow): number | null => {
+      const sym = row.symbol.toUpperCase()
+      for (const strikeRow of chain) {
+        if (strikeRow.ce?.symbol?.toUpperCase() === sym && strikeRow.ce.lotsize) {
+          return strikeRow.ce.lotsize
+        }
+        if (strikeRow.pe?.symbol?.toUpperCase() === sym && strikeRow.pe.lotsize) {
+          return strikeRow.pe.lotsize
+        }
+      }
+      if (ceLeg?.symbol.toUpperCase() === sym && ceLeg.lotsize) return ceLeg.lotsize
+      if (peLeg?.symbol.toUpperCase() === sym && peLeg.lotsize) return peLeg.lotsize
+      return null
+    },
+    [chain, ceLeg, peLeg]
+  )
+
+  const doBreakevenSL = useCallback(
+    (row: ScalpingPositionRow) => {
+      if (row.netQty === 0 || row.avgPrice <= 0) return
+      const side: ScalpingAction = row.netQty > 0 ? 'BUY' : 'SELL'
+      const bePrice = Math.max(0.05, Math.round(row.avgPrice * 20) / 20)
+      const existing = findLegSL(slMap, row.symbol, row.exchange, row.product)
+      const live = row.ltp > 0 ? row.ltp : bePrice
+      setSL({
+        symbol: row.symbol,
+        exchange: row.exchange,
+        product: (row.product || 'NRML') as ScalpingProduct,
+        side,
+        entry: bePrice,
+        quantity: Math.abs(row.netQty),
+        initialSl: existing?.initialSl ?? bePrice,
+        trailingEnabled: existing?.trailingEnabled ?? false,
+        trailingStep: existing?.trailingStep ?? 0,
+        highestPrice: Math.max(existing?.highestPrice ?? bePrice, live),
+        lowestPrice: Math.min(existing?.lowestPrice ?? bePrice, live),
+        currentSl: bePrice,
+        target: existing?.target ?? 0,
+        active: true,
+      })
+      triggerScalpCue('be')
+      showToast.success(`SL moved to breakeven (${bePrice.toFixed(2)})`, 'orders')
+    },
+    [slMap, setSL]
+  )
+
+  const handleSoundEnabledChange = useCallback((on: boolean) => {
+    setSoundEnabled(on)
+    saveScalpFeedbackEnabled(on)
+  }, [])
 
   const handleSelectSide = (side: ActiveChartSide) => {
     setActiveSide(side)
@@ -1917,7 +2039,11 @@ export default function MobileScalping() {
               </div>
               <button
                 type="button"
-                disabled={!ceLeg || riskLocked}
+                disabled={
+                  !ceLeg ||
+                  riskLocked ||
+                  pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
+                }
                 onClick={() => void submitOrder(ceLeg, 'BUY')}
                 className="flex-1 truncate rounded bg-[#10B981] px-1.5 py-1.5 text-xs font-bold text-[#002113] active:scale-95 disabled:opacity-50"
               >
@@ -1925,7 +2051,11 @@ export default function MobileScalping() {
               </button>
               <button
                 type="button"
-                disabled={!peLeg || riskLocked}
+                disabled={
+                  !peLeg ||
+                  riskLocked ||
+                  pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
+                }
                 onClick={() => void submitOrder(peLeg, 'BUY')}
                 className="flex-1 truncate rounded border border-[#EF4444] bg-[#93000A] px-1.5 py-1.5 text-xs font-bold text-[#FFDAD6] active:scale-95 disabled:opacity-50"
               >
@@ -1999,7 +2129,11 @@ export default function MobileScalping() {
                 <div className="flex flex-col items-center gap-0.5">
                   <button
                     type="button"
-                    disabled={!ceLeg || riskLocked}
+                    disabled={
+                      !ceLeg ||
+                      riskLocked ||
+                      pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
+                    }
                     onClick={() => void submitOrder(ceLeg, 'BUY')}
                     className="w-full rounded bg-[#10B981] py-2 text-xs font-bold text-[#002113] transition-transform hover:bg-[#4EDEA3] active:scale-95 disabled:opacity-50 sm:text-sm"
                   >
@@ -2018,7 +2152,11 @@ export default function MobileScalping() {
                 <div className="flex flex-col items-center gap-0.5">
                   <button
                     type="button"
-                    disabled={!peLeg || riskLocked}
+                    disabled={
+                      !peLeg ||
+                      riskLocked ||
+                      pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
+                    }
                     onClick={() => void submitOrder(peLeg, 'BUY')}
                     className="w-full rounded border border-[#EF4444] bg-[#93000A] py-2 text-xs font-bold text-[#FFDAD6] transition-transform hover:bg-[#EF4444] hover:text-white active:scale-95 disabled:opacity-50 sm:text-sm"
                   >
@@ -2049,6 +2187,9 @@ export default function MobileScalping() {
         closingKeys={closingKeys}
         closingAll={closingAll}
         onCloseRow={doCloseRow}
+        onCloseHalf={doCloseHalf}
+        onBreakevenSL={doBreakevenSL}
+        lotSizeForRow={lotSizeForRow}
         onEditSL={(r) =>
           setSlDialogTarget({
             symbol: r.symbol,
@@ -2091,6 +2232,8 @@ export default function MobileScalping() {
         onPredefTgtUnitChange={setPredefTgtUnit}
         predefTrailStep={predefTrailStep}
         onPredefTrailStepChange={setPredefTrailStep}
+        soundEnabled={soundEnabled}
+        onSoundEnabledChange={handleSoundEnabledChange}
         chartTheme={chartTheme}
         onChartThemeChange={setChartTheme}
       />

@@ -55,6 +55,8 @@ interface MobileConfigDialogProps {
   onPredefTgtUnitChange: (unit: 'PTS' | 'PCT') => void
   predefTrailStep: string
   onPredefTrailStepChange: (val: string) => void
+  soundEnabled?: boolean
+  onSoundEnabledChange?: (on: boolean) => void
   chartTheme: ScalpThemeId
   onChartThemeChange: (id: ScalpThemeId) => void
 }
@@ -89,6 +91,8 @@ export function MobileConfigDialog({
   onPredefTgtUnitChange,
   predefTrailStep,
   onPredefTrailStepChange,
+  soundEnabled = true,
+  onSoundEnabledChange,
   chartTheme,
   onChartThemeChange,
 }: MobileConfigDialogProps) {
@@ -131,6 +135,18 @@ export function MobileConfigDialog({
             </div>
             <Switch checked={armed} onCheckedChange={onArmedChange} />
           </div>
+
+          {onSoundEnabledChange && (
+            <div className="flex items-center justify-between rounded border border-[#2D3137] bg-[#10141A] px-3 py-2">
+              <div>
+                <div className="font-semibold text-[#DFE2EB]">Sound &amp; Haptics</div>
+                <div className="text-[11px] text-[#86948A]">
+                  Play tactile audio &amp; vibration cues on entry, exit, and BE
+                </div>
+              </div>
+              <Switch checked={soundEnabled} onCheckedChange={onSoundEnabledChange} />
+            </div>
+          )}
 
           {/* Exchange + Product */}
           <div className="grid grid-cols-2 gap-2">

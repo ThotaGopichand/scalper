@@ -200,6 +200,7 @@ def compile_backend(openalgo: Path, py_exe: str) -> None:
     targets = [
         "blueprints/scalping.py",
         "database/scalping_db.py",
+        "services/scalping_risk_guard.py",
         "services/scalping_risk_monitor_service.py",
     ]
     print("Compiling Python scalper modules ...")
@@ -231,11 +232,30 @@ def install(openalgo: Path, do_build: bool, py_exe: str) -> None:
     copied: list[str] = list(manifest.get("copied", []))
     patched: list[str] = list(manifest.get("patched", []))
 
+    current_overlay_rels: set[str] = set()
     for src in sorted(OVERLAY_ROOT.rglob("*")):
         if not src.is_file():
             continue
         rel = src.relative_to(OVERLAY_ROOT).as_posix()
+        current_overlay_rels.add(rel)
         _copy_file_with_backup(src, openalgo / rel, backup_root, rel, copied)
+
+    # Remove overlay files deleted in newer releases cleanly (restoring backups if any)
+    removed_count = 0
+    for old_rel in list(copied):
+        if old_rel not in current_overlay_rels:
+            target = openalgo / old_rel
+            bak = backup_root / old_rel
+            if bak.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(bak, target)
+                bak.unlink()
+            elif target.exists():
+                target.unlink()
+            copied.remove(old_rel)
+            removed_count += 1
+    if removed_count:
+        print(f"Removed {removed_count} obsolete scalper overlay file(s).")
     print(f"Installed {len(copied)} scalper overlay files into {openalgo}")
 
     patch_order_event_refresh(openalgo, backup_root, patched)
