@@ -1318,13 +1318,19 @@ export default function Scalping() {
         exchange: row.exchange,
         product: (row.product || 'NRML') as ScalpingProduct,
         side,
-        entry: bePrice,
+        entry: row.avgPrice,
         quantity: Math.abs(row.netQty),
-        initialSl: existing?.initialSl ?? bePrice,
+        initialSl: bePrice,
         trailingEnabled: existing?.trailingEnabled ?? false,
         trailingStep: existing?.trailingStep ?? 0,
-        highestPrice: Math.max(existing?.highestPrice ?? bePrice, live),
-        lowestPrice: Math.min(existing?.lowestPrice ?? bePrice, live),
+        highestPrice:
+          side === 'BUY'
+            ? Math.max(row.avgPrice, live)
+            : (existing?.highestPrice ?? row.avgPrice),
+        lowestPrice:
+          side === 'SELL'
+            ? Math.min(row.avgPrice, live)
+            : (existing?.lowestPrice ?? row.avgPrice),
         currentSl: bePrice,
         target: existing?.target ?? 0,
         active: true,

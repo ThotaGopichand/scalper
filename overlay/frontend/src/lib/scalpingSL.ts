@@ -37,8 +37,10 @@ export function buildPredefinedSLState(params: {
   if (slPts <= 0 && tgtPts <= 0) return null
 
   const isBuy = action === 'BUY'
-  const initialSl = slPts > 0 ? (isBuy ? ltp - slPts : ltp + slPts) : noSlValue(action)
-  const target = tgtPts > 0 ? (isBuy ? ltp + tgtPts : ltp - tgtPts) : 0
+  const rawSl = slPts > 0 ? (isBuy ? ltp - slPts : ltp + slPts) : noSlValue(action)
+  const initialSl = slPts > 0 ? Math.round(Math.max(0.05, rawSl) * 20) / 20 : noSlValue(action)
+  const rawTgt = tgtPts > 0 ? (isBuy ? ltp + tgtPts : ltp - tgtPts) : 0
+  const target = tgtPts > 0 ? Math.round(Math.max(0.05, rawTgt) * 20) / 20 : 0
   const rawTrail = Number(cfg.trailStep ?? '')
   const trailVal = slPts > 0 && Number.isFinite(rawTrail) && rawTrail > 0 ? rawTrail : 0
 
@@ -103,8 +105,17 @@ export function buildUpdatedSLFromDrag(params: {
   const side: ScalpingAction = pos.netQty < 0 ? 'SELL' : 'BUY'
   const entry = pos.avgPrice > 0 ? pos.avgPrice : (existing?.entry ?? ltp ?? 0)
   const quantity = Math.abs(pos.netQty)
-  const refHigh = Math.max(existing?.highestPrice ?? entry, ltp ?? entry, entry)
-  const refLow = Math.min(existing?.lowestPrice ?? entry, ltp ?? entry, entry)
+  const dragLtp = ltp && ltp > 0 ? ltp : entry
+  const refHigh =
+    patch.sl !== undefined
+      ? Math.max(entry, dragLtp)
+      : (existing?.highestPrice ?? Math.max(entry, dragLtp))
+  const refLow =
+    patch.sl !== undefined
+      ? entry > 0
+        ? Math.min(entry, dragLtp)
+        : dragLtp
+      : (existing?.lowestPrice ?? (entry > 0 ? Math.min(entry, dragLtp) : dragLtp))
 
   const nextSl = patch.sl !== undefined ? patch.sl : (existing?.currentSl ?? noSlValue(side))
   const nextInitialSl =
@@ -142,7 +153,13 @@ export function clearLevelFromSL(
       const sentinel = noSlValue(existing.side)
       return {
         action: 'update',
-        next: { ...existing, initialSl: sentinel, currentSl: sentinel },
+        next: {
+          ...existing,
+          initialSl: sentinel,
+          currentSl: sentinel,
+          trailingEnabled: false,
+          trailingStep: 0,
+        },
       }
     }
     return { action: 'delete' }

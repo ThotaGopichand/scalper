@@ -17,11 +17,11 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
+import { useSocketContext } from '@/components/socket/SocketProvider'
 import type { ScalpingAction, ScalpingProduct, ScalpingSLState } from '@/types/scalping'
 import { showToast } from '@/utils/toast'
 import { useOrderEventRefresh } from './useOrderEventRefresh'
 
-const MIN_TRAIL_PROFIT = 1 // don't trail until >= 1 rupee in profit
 const PERSIST_THROTTLE_MS = 2000
 
 export interface SLState {
@@ -108,35 +108,80 @@ export function evaluateTrail(
   sl: SLState,
   ltp: number
 ): { next: SLState; breached: boolean; reason: 'sl' | 'target' | null } {
+  let currentSl = sl.currentSl
+  const hasRealSl = Number.isFinite(currentSl) && currentSl > 0 && currentSl < 1_000_000_000
+
   if (sl.side === 'SELL') {
-    const lowest = Math.min(sl.lowestPrice ?? sl.entry, ltp)
-    let currentSl = sl.currentSl
-    if (sl.trailingEnabled && sl.trailingStep > 0 && sl.entry - ltp >= MIN_TRAIL_PROFIT) {
-      const candidate = lowest + sl.trailingStep
-      if (candidate < currentSl) currentSl = candidate
+    const rawAnchor = sl.lowestPrice != null && sl.lowestPrice > 0 ? sl.lowestPrice : sl.entry
+    let lowest = sl.entry > 0 && rawAnchor > sl.entry ? sl.entry : rawAnchor
+    if (hasRealSl && ltp >= currentSl) {
+      return {
+        next: { ...sl, lowestPrice: lowest, currentSl },
+        breached: true,
+        reason: 'sl',
+      }
     }
-    const slHit = ltp >= currentSl // short: stop sits ABOVE price
-    const targetHit = sl.target > 0 && ltp <= sl.target // short: target BELOW price
+    if (sl.target > 0 && ltp <= sl.target) {
+      return {
+        next: { ...sl, lowestPrice: lowest, currentSl },
+        breached: true,
+        reason: 'target',
+      }
+    }
+    if (
+      sl.trailingEnabled &&
+      sl.trailingStep > 0 &&
+      hasRealSl &&
+      lowest > 0 &&
+      lowest - ltp >= sl.trailingStep - 1e-9
+    ) {
+      const steps = Math.floor((lowest - ltp + 1e-9) / sl.trailingStep)
+      if (steps >= 1) {
+        currentSl = Math.round(Math.max(0.05, currentSl - steps * sl.trailingStep) * 10000) / 10000
+        lowest = Math.round((lowest - steps * sl.trailingStep) * 10000) / 10000
+      }
+    }
     return {
       next: { ...sl, lowestPrice: lowest, currentSl },
-      breached: slHit || targetHit,
-      reason: slHit ? 'sl' : targetHit ? 'target' : null,
+      breached: false,
+      reason: null,
     }
   }
 
   // Long leg (BUY)
-  const highest = Math.max(sl.highestPrice ?? sl.entry, ltp)
-  let currentSl = sl.currentSl
-  if (sl.trailingEnabled && sl.trailingStep > 0 && ltp - sl.entry >= MIN_TRAIL_PROFIT) {
-    const candidate = highest - sl.trailingStep
-    if (candidate > currentSl) currentSl = candidate
+  const rawAnchor = sl.highestPrice != null && sl.highestPrice > 0 ? sl.highestPrice : sl.entry
+  let highest = sl.entry > 0 && rawAnchor < sl.entry ? sl.entry : rawAnchor
+  if (hasRealSl && ltp <= currentSl) {
+    return {
+      next: { ...sl, highestPrice: highest, currentSl },
+      breached: true,
+      reason: 'sl',
+    }
   }
-  const slHit = ltp <= currentSl // long: stop sits BELOW price
-  const targetHit = sl.target > 0 && ltp >= sl.target // long: target ABOVE price
+  if (sl.target > 0 && ltp >= sl.target) {
+    return {
+      next: { ...sl, highestPrice: highest, currentSl },
+      breached: true,
+      reason: 'target',
+    }
+  }
+  if (
+    sl.trailingEnabled &&
+    sl.trailingStep > 0 &&
+    hasRealSl &&
+    highest > 0 &&
+    ltp - highest >= sl.trailingStep - 1e-9
+  ) {
+    const steps = Math.floor((ltp - highest + 1e-9) / sl.trailingStep)
+    if (steps >= 1) {
+      currentSl = Math.round((currentSl + steps * sl.trailingStep) * 10000) / 10000
+      highest = Math.round((highest + steps * sl.trailingStep) * 10000) / 10000
+    }
+  }
   return {
     next: { ...sl, highestPrice: highest, currentSl },
-    breached: slHit || targetHit,
-    reason: slHit ? 'sl' : targetHit ? 'target' : null,
+    breached: false,
+    reason: null,
   }
 }
 
@@ -180,9 +225,61 @@ export function useTrailingSL(reloadSignal?: unknown) {
   }, [loadStates, reloadSignal])
 
   useOrderEventRefresh(loadStates, {
-    events: ['scalping_sl_update', 'order_event', 'analyzer_update', 'close_position_event'],
+    events: ['order_event', 'analyzer_update', 'close_position_event'],
     delay: 200,
   })
+
+  // Patch live server-side SL trailing updates/clears in memory from Socket.IO
+  // so the chart SL line updates immediately without an extra HTTP GET round-trip.
+  const socketCtx = useSocketContext()
+  const socket = socketCtx?.socket
+  useEffect(() => {
+    if (!socket) return
+    const onSlUpdate = (payload: {
+      symbol?: string
+      exchange?: string
+      product?: string
+      cleared?: boolean
+      current_sl?: number | null
+      target?: number | null
+      highest_price?: number | null
+      lowest_price?: number | null
+    }) => {
+      if (!payload?.symbol || !payload?.exchange || !payload?.product) return
+      const key = slKey(payload.symbol, payload.exchange, payload.product)
+      if (payload.cleared) {
+        setSlMap((prev) => {
+          if (!(key in prev)) return prev
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+        return
+      }
+      if (!slMapRef.current[key]) {
+        loadStates()
+        return
+      }
+      setSlMap((prev) => {
+        const cur = prev[key]
+        if (!cur) return prev
+        return {
+          ...prev,
+          [key]: {
+            ...cur,
+            currentSl: payload.current_sl ?? cur.currentSl,
+            target: payload.target ?? cur.target,
+            highestPrice: payload.highest_price ?? cur.highestPrice,
+            lowestPrice: payload.lowest_price ?? cur.lowestPrice,
+          },
+        }
+      })
+    }
+    socket.on('scalping_sl_update', onSlUpdate)
+    return () => {
+      socket.off('scalping_sl_update', onSlUpdate)
+    }
+  }, [socket, loadStates])
 
   const persist = useCallback((sl: SLState, force = false) => {
     const key = slKey(sl.symbol, sl.exchange, sl.product)

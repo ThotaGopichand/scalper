@@ -95,14 +95,27 @@ describe('scalpingSL helpers', () => {
     expect(toPositionLine({ ...longPos, netQty: -65 }, droppedTpOnly)?.sl).toBeUndefined()
   })
 
-  it('clears SL or Target independently and deletes when neither remains', () => {
-    const clearedSl = clearLevelFromSL(baseSL, 'sl')
+  it('clears SL or Target independently, turns off trailing on SL clear, and deletes when neither remains', () => {
+    const trailingSL: SLState = { ...baseSL, trailingEnabled: true, trailingStep: 3 }
+    const clearedSl = clearLevelFromSL(trailingSL, 'sl')
     expect(clearedSl.action).toBe('update')
     if (clearedSl.action === 'update') {
       expect(clearedSl.next.currentSl).toBe(0)
       expect(clearedSl.next.target).toBe(155)
+      expect(clearedSl.next.trailingEnabled).toBe(false)
+      expect(clearedSl.next.trailingStep).toBe(0)
       expect(clearLevelFromSL(clearedSl.next, 'target')).toEqual({ action: 'delete' })
     }
+
+    const draggedWider = buildUpdatedSLFromDrag({
+      leg,
+      pos: { ...longPos, ltp: 135 },
+      existing: { ...baseSL, trailingEnabled: true, trailingStep: 3, highestPrice: 135 },
+      patch: { sl: 115 },
+      ltp: 135,
+    })
+    expect(draggedWider.highestPrice).toBe(135)
+    expect(draggedWider.currentSl).toBe(115)
 
     const clearedTp = clearLevelFromSL(baseSL, 'target')
     expect(clearedTp.action).toBe('update')
@@ -182,5 +195,24 @@ describe('scalpingSL helpers', () => {
       trailingEnabled: false,
       trailingStep: 0,
     })
+
+    const clamped = buildPredefinedSLState({
+      leg,
+      action: 'BUY',
+      quantity: 65,
+      product: 'NRML',
+      ltp: 15,
+      cfg: {
+        slOn: true,
+        slValue: '30',
+        slUnit: 'PTS',
+        tgtOn: false,
+        tgtValue: '',
+        tgtUnit: 'PTS',
+        trailStep: '2',
+      },
+    })
+    expect(clamped?.initialSl).toBe(0.05)
+    expect(clamped?.currentSl).toBe(0.05)
   })
 })

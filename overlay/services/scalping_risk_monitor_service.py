@@ -42,6 +42,7 @@ Threading:
 from __future__ import annotations
 
 import atexit
+import math
 import threading
 import time
 
@@ -50,9 +51,9 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-MIN_TRAIL_PROFIT = 1.0  # don't trail until >= 1 in profit (matches the UI engine)
-PERSIST_THROTTLE_SEC = 1.5  # rate-limit trailing-SL writes (latest value, bounds restart staleness)
-EMIT_THROTTLE_SEC = 1.0  # debounce browser SL-update pushes
+MIN_TRAIL_PROFIT = 1.0  # legacy constant retained for imports
+PERSIST_THROTTLE_SEC = 0.5  # rate-limit step-trail DB writes cleanly
+EMIT_THROTTLE_SEC = 0.25  # responsive chart SL updates on step advances
 EXIT_RETRY_COOLDOWN_SEC = 3.0  # throttle retries for a leg whose exit keeps failing
 SUBSCRIBE_MODE = "LTP"
 
@@ -93,55 +94,97 @@ def _has_callback(ws, event_type: str, callback) -> bool:
 
 
 def evaluate_trail(state: dict, ltp: float) -> dict:
-    """Pure trail evaluation (mirrors the browser's evaluateTrail).
+    """True step-trail evaluation (mirrors the browser's evaluateTrail).
 
-    Long (BUY): stop sits below price and only rises. Short (SELL): stop sits
-    above price and only falls. Returns updated highest/lowest/current_sl and
-    whether the stop or target was breached this tick.
+    Option 1 Step Trail:
+      - Long (BUY): anchor starts at max(entry, ltp_when_set). Every time price
+        advances by +trailing_step above anchor, both current_sl and anchor step
+        up by +trailing_step, keeping your risk cushion intact.
+      - Short (SELL): anchor starts at min(entry, ltp_when_set). Every time price
+        drops by trailing_step below anchor, both current_sl and anchor step down
+        by trailing_step.
     """
     side = (state.get("side") or "BUY").upper()
-    entry = state.get("entry_price") or 0.0
+    entry = float(state.get("entry_price") or 0.0)
     trailing = bool(state.get("trailing_enabled"))
-    step = state.get("trailing_step") or 0.0
-    target = state.get("target") or 0.0
-    current_sl = state.get("current_sl")
-    if current_sl is None:
-        current_sl = state.get("initial_sl")
-    if current_sl is None:
-        current_sl = entry
+    step = float(state.get("trailing_step") or 0.0)
+    target = float(state.get("target") or 0.0)
+    raw_sl = state.get("current_sl")
+    if raw_sl is None:
+        raw_sl = state.get("initial_sl")
+    if raw_sl is None:
+        raw_sl = entry
+    current_sl = float(raw_sl)
+    has_real_sl = 0.0 < current_sl < 1_000_000_000.0
 
     if side == "SELL":
         prev_low = state.get("lowest_price")
-        lowest = min(prev_low if prev_low is not None else entry, ltp)
-        if trailing and step > 0 and (entry - ltp) >= MIN_TRAIL_PROFIT:
-            candidate = lowest + step
-            if candidate < current_sl:
-                current_sl = candidate
-        sl_hit = ltp >= current_sl  # short: stop ABOVE price
-        target_hit = target > 0 and ltp <= target  # short: target BELOW price
+        anchor = float(prev_low) if prev_low is not None and prev_low > 0 else entry
+        if entry > 0 and anchor > entry:
+            anchor = entry
+        lowest = anchor
+        if has_real_sl and ltp >= current_sl:  # short: stop ABOVE price
+            return {
+                "highest_price": state.get("highest_price"),
+                "lowest_price": lowest,
+                "current_sl": current_sl,
+                "breached": True,
+                "reason": "sl",
+            }
+        if target > 0 and ltp <= target:  # short: target BELOW price
+            return {
+                "highest_price": state.get("highest_price"),
+                "lowest_price": lowest,
+                "current_sl": current_sl,
+                "breached": True,
+                "reason": "target",
+            }
+        if trailing and step > 0 and has_real_sl and anchor > 0 and (anchor - ltp) >= step - 1e-9:
+            steps = math.floor((anchor - ltp + 1e-9) / step)
+            if steps >= 1:
+                current_sl = round(max(0.05, current_sl - steps * step), 4)
+                lowest = round(anchor - steps * step, 4)
         return {
             "highest_price": state.get("highest_price"),
             "lowest_price": lowest,
             "current_sl": current_sl,
-            "breached": sl_hit or target_hit,
-            "reason": "sl" if sl_hit else ("target" if target_hit else None),
+            "breached": False,
+            "reason": None,
         }
 
     # Long leg (BUY)
     prev_high = state.get("highest_price")
-    highest = max(prev_high if prev_high is not None else entry, ltp)
-    if trailing and step > 0 and (ltp - entry) >= MIN_TRAIL_PROFIT:
-        candidate = highest - step
-        if candidate > current_sl:
-            current_sl = candidate
-    sl_hit = ltp <= current_sl  # long: stop BELOW price
-    target_hit = target > 0 and ltp >= target  # long: target ABOVE price
+    anchor = float(prev_high) if prev_high is not None and prev_high > 0 else entry
+    if entry > 0 and anchor < entry:
+        anchor = entry
+    highest = anchor
+    if has_real_sl and ltp <= current_sl:  # long: stop BELOW price
+        return {
+            "highest_price": highest,
+            "lowest_price": state.get("lowest_price"),
+            "current_sl": current_sl,
+            "breached": True,
+            "reason": "sl",
+        }
+    if target > 0 and ltp >= target:  # long: target ABOVE price
+        return {
+            "highest_price": highest,
+            "lowest_price": state.get("lowest_price"),
+            "current_sl": current_sl,
+            "breached": True,
+            "reason": "target",
+        }
+    if trailing and step > 0 and has_real_sl and anchor > 0 and (ltp - anchor) >= step - 1e-9:
+        steps = math.floor((ltp - anchor + 1e-9) / step)
+        if steps >= 1:
+            current_sl = round(current_sl + steps * step, 4)
+            highest = round(anchor + steps * step, 4)
     return {
         "highest_price": highest,
         "lowest_price": state.get("lowest_price"),
         "current_sl": current_sl,
-        "breached": sl_hit or target_hit,
-        "reason": "sl" if sl_hit else ("target" if target_hit else None),
+        "breached": False,
+        "reason": None,
     }
 
 
@@ -594,12 +637,10 @@ class ScalpingRiskMonitor:
             self._dispatch_daily_risk_kill(daily_kill_mode, daily_kill_pnl)
 
     def _maybe_persist(self, key: str, state: dict) -> None:
-        # Persist the LATEST trailed stop, rate-limited so a fast market can't storm
-        # SQLite writes (which would contend the shared DB and slow every request).
-        # The write always uses the current in-memory state, so staleness on a
-        # restart is bounded to <= PERSIST_THROTTLE_SEC (then it re-trails on the next
-        # tick). MUST carry `mode` or the upsert would write the wrong row.
-        # Called without the lock held; only the throttle bookkeeping takes it.
+        # Always push the updated SL line to connected UIs immediately (debounced
+        # cleanly in _emit_update) and persist step advances to SQLite without
+        # holding _lock across DB I/O.
+        self._emit_update(key, state, throttled=True)
         now = time.monotonic()
         with self._lock:
             if now - self._last_persist.get(key, 0.0) < PERSIST_THROTTLE_SEC:
@@ -623,7 +664,6 @@ class ScalpingRiskMonitor:
             logger.debug("Trailing persist failed for %s: %s", key, e)
         finally:
             self._remove_session("database.scalping_db")
-        self._emit_update(key, state, throttled=True)
 
     # ------------------------------------------------------------------ exit
     def _dispatch_exit(self, key: str, state: dict, reason: str | None, ltp: float) -> None:
@@ -1424,6 +1464,8 @@ class ScalpingRiskMonitor:
             if state is not None:
                 payload["current_sl"] = state.get("current_sl")
                 payload["target"] = state.get("target")
+                payload["highest_price"] = state.get("highest_price")
+                payload["lowest_price"] = state.get("lowest_price")
             socketio.emit("scalping_sl_update", payload)
         except Exception as e:
             logger.debug("scalping_sl_update emit failed: %s", e)

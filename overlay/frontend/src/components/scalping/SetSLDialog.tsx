@@ -61,11 +61,13 @@ export function SetSLDialog({
   if (open !== seededFrom.open || existing !== seededFrom.existing) {
     setSeededFrom({ open, existing })
     if (open) {
-      setStoploss(
-        existing && existing.initialSl > 0 && existing.initialSl < 1_000_000_000
-          ? String(existing.initialSl)
-          : ''
-      )
+      const activeSl =
+        existing && existing.currentSl > 0 && existing.currentSl < 1_000_000_000
+          ? existing.currentSl
+          : existing && existing.initialSl > 0 && existing.initialSl < 1_000_000_000
+            ? existing.initialSl
+            : null
+      setStoploss(activeSl != null ? String(activeSl) : '')
       setTrailingEnabled(existing ? existing.trailingEnabled : false)
       setTrailingStep(existing?.trailingStep ? String(existing.trailingStep) : '')
       setTargetPrice(existing?.target ? String(existing.target) : '')
@@ -136,6 +138,9 @@ export function SetSLDialog({
     const step = Number(trailingStep)
     const tgt = Number(targetPrice)
     const entry = entryPrice > 0 ? entryPrice : (ltp ?? 0)
+    const refLtp = ltp != null && ltp > 0 ? ltp : entry
+    const anchor =
+      side === 'SELL' ? (entry > 0 ? Math.min(entry, refLtp) : refLtp) : Math.max(entry, refLtp)
     onSave({
       symbol: leg.symbol,
       exchange: leg.exchange,
@@ -146,8 +151,8 @@ export function SetSLDialog({
       initialSl: sl,
       trailingEnabled,
       trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
-      highestPrice: entry,
-      lowestPrice: entry,
+      highestPrice: anchor,
+      lowestPrice: anchor,
       currentSl: sl,
       target: Number.isFinite(tgt) && tgt > 0 ? tgt : 0,
       active: true,
@@ -265,7 +270,7 @@ export function SetSLDialog({
                 className="border-[#2D3137] bg-[#10141A] font-mono text-sm text-[#DFE2EB]"
               />
               <p className="text-xs text-[#86948A]">
-                Trailing starts only once price is ≥1 in profit; the stop only moves in your favor.
+                Every +step move in profit steps SL up by +step, keeping your risk cushion intact.
               </p>
               {trailingError && <p className="text-xs text-[#FFB4AB]">{trailingError}</p>}
             </div>
