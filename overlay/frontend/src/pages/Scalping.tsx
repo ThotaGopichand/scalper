@@ -378,10 +378,10 @@ export default function Scalping() {
     queryFn: () => scalpingApi.getStrikes(underlying, exchange, expiry, DEFAULT_STRIKE_COUNT),
     enabled: optionsMode && !!underlying && !!expiry,
   })
-  const chain = useMemo(() => chainResp?.chain ?? [], [chainResp])
+  const chain = useMemo(() => (optionsMode ? (chainResp?.chain ?? []) : []), [optionsMode, chainResp])
   const foExchange = chainResp?.fo_exchange ?? exchange
-  const underlyingSym = chainResp?.underlying_symbol ?? underlying
-  const underlyingExch = chainResp?.underlying_exchange ?? exchange
+  const underlyingSym = optionsMode ? (chainResp?.underlying_symbol ?? '') : ''
+  const underlyingExch = optionsMode ? (chainResp?.underlying_exchange ?? '') : ''
 
   const { data: futResp } = useQuery({
     queryKey: ['scalping', 'futures', exchange, underlying],
@@ -427,7 +427,7 @@ export default function Scalping() {
 
   const singleLeg: SelectedLeg | null = useMemo(
     () =>
-      instrument
+      !optionsMode && instrument
         ? {
             symbol: instrument.symbol,
             exchange: instrument.exchange,
@@ -437,7 +437,7 @@ export default function Scalping() {
             tickSize: 0,
           }
         : null,
-    [instrument]
+    [optionsMode, instrument]
   )
 
   const { data: posResp, dataUpdatedAt: posUpdatedAt } = useQuery({
@@ -533,7 +533,7 @@ export default function Scalping() {
     if (peLeg) add(peLeg.symbol, peLeg.exchange)
     if (singleLeg) add(singleLeg.symbol, singleLeg.exchange)
     for (const p of positions) {
-      if (p.quantity !== 0) add(p.symbol, p.exchange)
+      if (Number(p.quantity) !== 0) add(p.symbol, p.exchange)
     }
     return list
   }, [optionsMode, underlyingSym, underlyingExch, ceLeg, peLeg, singleLeg, positions])
@@ -554,6 +554,7 @@ export default function Scalping() {
     [symbols]
   )
   const [mqMap, setMqMap] = useState<Map<string, QuotesData>>(new Map())
+  const mqFetchedAtRef = useRef<number>(0)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on symbolsKey and WS auth state
   useEffect(() => {
@@ -569,6 +570,7 @@ export default function Scalping() {
           for (const r of resp.results) {
             if (r.data) next.set(`${r.exchange}:${r.symbol}`, r.data)
           }
+          mqFetchedAtRef.current = Date.now()
           setMqMap(next)
         })
         .catch(() => {})
@@ -594,7 +596,8 @@ export default function Scalping() {
         entry?.lastUpdate,
         mqMap.get(key),
         Date.now(),
-        TICK_STALE_MS
+        TICK_STALE_MS,
+        mqFetchedAtRef.current || undefined
       )
     },
     [marketData, mqMap]
@@ -670,7 +673,7 @@ export default function Scalping() {
     if (posResp?.status !== 'success') return
     const openKeys = new Set(
       positions
-        .filter((p) => p.quantity !== 0)
+        .filter((p) => Number(p.quantity) !== 0)
         .map((p) => slKey(p.symbol, p.exchange, (p.product || '').toUpperCase()))
     )
     pruneClosedSLs(openKeys)
@@ -696,12 +699,13 @@ export default function Scalping() {
         (p) =>
           p.symbol === slDialogTarget.symbol &&
           p.exchange === slDialogTarget.exchange &&
-          p.product === slDialogTarget.product
+          (p.product || '').toUpperCase() === slDialogTarget.product.toUpperCase()
       )
     : undefined
-  const slDialogEntry = slDialogPos?.average_price ?? slDialogTick?.ltp ?? 0
-  const slDialogQty = slDialogPos ? Math.abs(slDialogPos.quantity) : 0
-  const slDialogSide: ScalpingAction = slDialogPos && slDialogPos.quantity < 0 ? 'SELL' : 'BUY'
+  const slDialogEntry = Number(slDialogPos?.average_price) || slDialogTick?.ltp || 0
+  const slDialogQty = slDialogPos ? Math.abs(Number(slDialogPos.quantity) || 0) : 0
+  const slDialogSide: ScalpingAction =
+    slDialogPos && (Number(slDialogPos.quantity) || 0) < 0 ? 'SELL' : 'BUY'
   const slDialogLeg: SelectedLeg | null = slDialogTarget
     ? {
         symbol: slDialogTarget.symbol,
@@ -848,6 +852,7 @@ export default function Scalping() {
         legSide: pos ? (pos.netQty < 0 ? 'SELL' : 'BUY') : (existing?.legSide ?? 'BUY'),
         highTarget: nextHigh,
         lowStop: nextLow,
+        entrySpotPrice: existing?.entrySpotPrice,
       })
       const dec = priceDecimals(underlyingExch)
       const label = shortLegLabel(legSymbol)
@@ -1038,8 +1043,8 @@ export default function Scalping() {
     ]
   )
 
-  const openLegSL = (leg: SelectedLeg | null) => {
-    if (leg) setSlDialogTarget({ ...leg, product })
+  const openLegSL = (leg: SelectedLeg | null, prodOverride?: ScalpingProduct) => {
+    if (leg) setSlDialogTarget({ ...leg, product: prodOverride ?? product })
   }
 
   const lastEntrySideRef = useRef<OptionType>('CE')
@@ -1298,19 +1303,25 @@ export default function Scalping() {
           return strikeRow.pe.lotsize
         }
       }
+      for (const fc of futContracts) {
+        if (fc.symbol?.toUpperCase() === sym && fc.lotsize) return fc.lotsize
+      }
       if (ceLeg?.symbol.toUpperCase() === sym && ceLeg.lotsize) return ceLeg.lotsize
       if (peLeg?.symbol.toUpperCase() === sym && peLeg.lotsize) return peLeg.lotsize
       if (singleLeg?.symbol.toUpperCase() === sym && singleLeg.lotsize) return singleLeg.lotsize
       return null
     },
-    [chain, ceLeg, peLeg, singleLeg]
+    [chain, futContracts, ceLeg, peLeg, singleLeg]
   )
 
   const doBreakevenSL = useCallback(
     (row: ScalpingPositionRow) => {
       if (row.netQty === 0 || row.avgPrice <= 0) return
       const side: ScalpingAction = row.netQty > 0 ? 'BUY' : 'SELL'
-      const bePrice = Math.max(0.05, Math.round(row.avgPrice * 20) / 20)
+      const dec = priceDecimals(row.exchange)
+      const tickStep = dec >= 4 ? 0.0025 : 0.05
+      const scale = Math.round(1 / tickStep)
+      const bePrice = Math.max(tickStep, Math.round(row.avgPrice * scale) / scale)
       const existing = findLegSL(slMap, row.symbol, row.exchange, row.product)
       const live = row.ltp > 0 ? row.ltp : bePrice
       setSL({
@@ -1336,7 +1347,7 @@ export default function Scalping() {
         active: true,
       })
       triggerScalpCue('be')
-      showToast.success(`SL moved to breakeven (${bePrice.toFixed(2)})`, 'orders')
+      showToast.success(`SL moved to breakeven (${bePrice.toFixed(dec)})`, 'orders')
     },
     [slMap, setSL]
   )
@@ -1352,7 +1363,13 @@ export default function Scalping() {
   const closeSideLegs = useCallback(
     async (side: OptionType) => {
       const openSide = positionRows.filter(
-        (r) => r.netQty !== 0 && r.symbol.toUpperCase().endsWith(side)
+        (r) =>
+          r.netQty !== 0 &&
+          (r.exchange === 'NFO' ||
+            r.exchange === 'BFO' ||
+            r.exchange === 'MCX' ||
+            r.exchange === 'CDS') &&
+          r.symbol.toUpperCase().endsWith(side)
       )
       if (openSide.length === 0) {
         showToast.info(`No open ${side} position`, 'orders')
@@ -1415,12 +1432,11 @@ export default function Scalping() {
       await submitOrder(singleLeg, 'BUY')
       return
     }
-    const openCe = positionRows.filter(
-      (r) => r.netQty !== 0 && r.symbol.toUpperCase().endsWith('CE')
-    )
-    const openPe = positionRows.filter(
-      (r) => r.netQty !== 0 && r.symbol.toUpperCase().endsWith('PE')
-    )
+    const isOpt = (r: ScalpingPositionRow) =>
+      r.netQty !== 0 &&
+      (r.exchange === 'NFO' || r.exchange === 'BFO' || r.exchange === 'MCX' || r.exchange === 'CDS')
+    const openCe = positionRows.filter((r) => isOpt(r) && r.symbol.toUpperCase().endsWith('CE'))
+    const openPe = positionRows.filter((r) => isOpt(r) && r.symbol.toUpperCase().endsWith('PE'))
     if (openCe.length > 0 && openPe.length > 0) {
       showToast.warning('Both CE & PE open — exit one side before flipping', 'orders')
       return
@@ -1541,11 +1557,9 @@ export default function Scalping() {
   const handleGamepadAction = useCallback(
     (action: GamepadActionId) => {
       if (action === 'toggle_arm') {
-        setControllerArmed((prev) => {
-          const next = !prev
-          showToast.info(`Controller ${next ? 'ARMED' : 'MUTED'}`)
-          return next
-        })
+        const next = !controllerArmed
+        setControllerArmed(next)
+        showToast.info(`Controller ${next ? 'ARMED' : 'MUTED'}`)
         return
       }
       if (!controllerArmed && !isActionAllowedWhenMuted(action)) {
@@ -1671,7 +1685,19 @@ export default function Scalping() {
             </SelectContent>
           </Select>
 
-          <Select value={segment} onValueChange={(v) => setSegment(v as Segment)}>
+          <Select
+            value={segment}
+            onValueChange={(v) => {
+              const nextSeg = v as Segment
+              setSegment(nextSeg)
+              if (nextSeg === 'OPTIONS') {
+                setInstrument(null)
+              } else {
+                setCeStrike('')
+                setPeStrike('')
+              }
+            }}
+          >
             <SelectTrigger className="h-7 w-[92px] border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB]">
               <SelectValue />
             </SelectTrigger>
@@ -2043,14 +2069,16 @@ export default function Scalping() {
                     {singleLeg && (
                       <button
                         type="button"
-                        onClick={() => openLegSL(singleLeg)}
+                        onClick={() => openLegSL(singleLeg, singlePos?.product as ScalpingProduct | undefined)}
                         className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                          singleSL
+                          singleEffectiveSL ?? singleSL
                             ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
                             : 'border-[#2D3137] bg-[#10141A] text-[#DFE2EB] hover:bg-[#262A31]'
                         }`}
                       >
-                        {singleSL ? formatSLBadge(singleSL) : 'Set SL'}
+                        {singleEffectiveSL ?? singleSL
+                          ? formatSLBadge(singleEffectiveSL ?? singleSL, priceDecimals(singleLeg.exchange))
+                          : 'Set SL'}
                       </button>
                     )}
                     <button
@@ -2216,14 +2244,14 @@ export default function Scalping() {
                       {ceLeg && (
                         <button
                           type="button"
-                          onClick={() => openLegSL(ceLeg)}
+                          onClick={() => openLegSL(ceLeg, cePos?.product as ScalpingProduct | undefined)}
                           className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            ceSL
+                            ceEffectiveSL ?? ceSL
                               ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
                               : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
                           }`}
                         >
-                          {formatSLBadge(ceSL)}
+                          {formatSLBadge(ceEffectiveSL ?? ceSL)}
                         </button>
                       )}
                       <span className="font-mono text-xs font-bold text-[#4EDEA3] tabular-nums">
@@ -2383,7 +2411,7 @@ export default function Scalping() {
                           type="button"
                           aria-pressed={showOiProfile}
                           onClick={() => setShowOiProfile((v) => !v)}
-                          title="Toggle live Call/Put OI bars + OI Support & Resistance (15s refresh)"
+                          title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
                           className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
                             showOiProfile
                               ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
@@ -2606,14 +2634,14 @@ export default function Scalping() {
                       {peLeg && (
                         <button
                           type="button"
-                          onClick={() => openLegSL(peLeg)}
+                          onClick={() => openLegSL(peLeg, pePos?.product as ScalpingProduct | undefined)}
                           className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            peSL
+                            peEffectiveSL ?? peSL
                               ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
                               : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
                           }`}
                         >
-                          {formatSLBadge(peSL)}
+                          {formatSLBadge(peEffectiveSL ?? peSL)}
                         </button>
                       )}
                       <span className="font-mono text-xs font-bold text-[#FFB4AB] tabular-nums">
@@ -2730,9 +2758,13 @@ export default function Scalping() {
               </button>
               <span className="min-w-[68px] text-center font-mono text-xs font-semibold tabular-nums text-[#DFE2EB]">
                 {lots}L (
-                {ceLeg?.lotsize || peLeg?.lotsize || singleLeg?.lotsize
-                  ? lots * (ceLeg?.lotsize || peLeg?.lotsize || singleLeg?.lotsize || 0)
-                  : '—'}
+                {isSingle
+                  ? singleLeg?.lotsize
+                    ? lots * singleLeg.lotsize
+                    : '—'
+                  : ceLeg?.lotsize || peLeg?.lotsize
+                    ? lots * (ceLeg?.lotsize || peLeg?.lotsize || 0)
+                    : '—'}
                 )
               </span>
               <button

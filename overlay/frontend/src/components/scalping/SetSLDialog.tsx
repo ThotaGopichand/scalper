@@ -2,7 +2,7 @@
  * SetSLDialog — configure a leg's stop-loss and optional auto-trailing.
  * Configure a leg's stop-loss: initial stop-loss + trailing step + enable toggle + target.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { SLState } from '@/hooks/useTrailingSL'
 import { priceDecimals } from '@/lib/scalpingPrice'
+import { noSlValue } from '@/lib/scalpingSL'
 import type { ScalpingAction, ScalpingProduct, SelectedLeg } from '@/types/scalping'
 
 interface SetSLDialogProps {
@@ -50,38 +51,36 @@ export function SetSLDialog({
   const [trailingStep, setTrailingStep] = useState('')
   const [targetPrice, setTargetPrice] = useState('')
 
-  // Seed fields when the dialog opens, and again if the stop it was opened
-  // for changes while it is open. Done during render, against the inputs the
-  // fields were last seeded from, so the dialog never paints one frame of the
-  // previous leg's values the way an effect would.
-  const [seededFrom, setSeededFrom] = useState<{ open: boolean; existing?: SLState }>({
-    open: false,
-    existing,
-  })
-  if (open !== seededFrom.open || existing !== seededFrom.existing) {
-    setSeededFrom({ open, existing })
-    if (open) {
-      const activeSl =
-        existing && existing.currentSl > 0 && existing.currentSl < 1_000_000_000
-          ? existing.currentSl
-          : existing && existing.initialSl > 0 && existing.initialSl < 1_000_000_000
-            ? existing.initialSl
-            : null
-      setStoploss(activeSl != null ? String(activeSl) : '')
-      setTrailingEnabled(existing ? existing.trailingEnabled : false)
-      setTrailingStep(existing?.trailingStep ? String(existing.trailingStep) : '')
-      setTargetPrice(existing?.target ? String(existing.target) : '')
-    }
+  const legKey = leg ? `${leg.exchange}:${leg.symbol}:${product}` : ''
+  const [seededKey, setSeededKey] = useState('')
+  if (open && legKey && seededKey !== legKey) {
+    setSeededKey(legKey)
+    const activeSl =
+      existing && existing.currentSl > 0 && existing.currentSl < 1_000_000_000
+        ? existing.currentSl
+        : existing && existing.initialSl > 0 && existing.initialSl < 1_000_000_000
+          ? existing.initialSl
+          : null
+    setStoploss(activeSl != null ? String(activeSl) : '')
+    setTrailingEnabled(existing ? existing.trailingEnabled : false)
+    setTrailingStep(existing?.trailingStep ? String(existing.trailingStep) : '')
+    setTargetPrice(existing?.target ? String(existing.target) : '')
+  } else if (!open && seededKey !== '') {
+    setSeededKey('')
   }
-
-  // Currency derivatives (CDS/BCD) display to 4 decimals; everything else to 2.
+  // Keep latest leg/existing refs synced only when switching leg while closed->open
   const decimals = priceDecimals(leg?.exchange)
+  const tickStep = decimals >= 4 ? 0.0025 : 0.05
+  const tickScale = Math.round(1 / tickStep)
 
   // Reference price for validating stop direction: prefer live LTP, else entry.
+  const hasSlText = stoploss.trim() !== ''
   const slNum = Number(stoploss)
   const refPrice = ltp != null && ltp > 0 ? ltp : entryPrice
   let directionError = ''
-  if (Number.isFinite(slNum) && slNum > 0 && refPrice > 0) {
+  if (hasSlText && (!Number.isFinite(slNum) || slNum <= 0)) {
+    directionError = 'Stop-loss must be greater than 0'
+  } else if (hasSlText && Number.isFinite(slNum) && slNum > 0 && refPrice > 0) {
     if (side === 'BUY' && slNum >= refPrice) {
       directionError = `Long (BUY): stop-loss must be below ${refPrice.toFixed(decimals)}`
     } else if (side === 'SELL' && slNum <= refPrice) {
@@ -90,9 +89,12 @@ export function SetSLDialog({
   }
 
   // Target must be on the PROFIT side, or it would trigger an immediate exit.
+  const hasTgtText = targetPrice.trim() !== ''
   const tgtNum = Number(targetPrice)
   let targetError = ''
-  if (Number.isFinite(tgtNum) && tgtNum > 0 && refPrice > 0) {
+  if (hasTgtText && (!Number.isFinite(tgtNum) || tgtNum <= 0)) {
+    targetError = 'Target must be greater than 0'
+  } else if (hasTgtText && Number.isFinite(tgtNum) && tgtNum > 0 && refPrice > 0) {
     if (side === 'BUY' && tgtNum <= refPrice) {
       targetError = `Long (BUY): target must be above ${refPrice.toFixed(decimals)}`
     } else if (side === 'SELL' && tgtNum >= refPrice) {
@@ -111,32 +113,36 @@ export function SetSLDialog({
 
   const applyPresetSL = (pts: number) => {
     if (!(refPrice > 0)) return
-    const next = side === 'BUY' ? Math.max(0.05, refPrice - pts) : refPrice + pts
-    setStoploss((Math.round(next * 20) / 20).toFixed(decimals))
+    const next = side === 'BUY' ? Math.max(tickStep, refPrice - pts) : refPrice + pts
+    setStoploss((Math.round(next * tickScale) / tickScale).toFixed(decimals))
   }
 
   const applyPresetTgt = (pts: number) => {
     if (!(refPrice > 0)) return
-    const next = side === 'BUY' ? refPrice + pts : Math.max(0.05, refPrice - pts)
-    setTargetPrice((Math.round(next * 20) / 20).toFixed(decimals))
+    const next = side === 'BUY' ? refPrice + pts : Math.max(tickStep, refPrice - pts)
+    setTargetPrice((Math.round(next * tickScale) / tickScale).toFixed(decimals))
   }
 
   // Trailing enabled with a non-positive step would appear active but never move.
   const stepNum = Number(trailingStep)
   const trailingError =
-    trailingEnabled && !(Number.isFinite(stepNum) && stepNum > 0)
-      ? 'Trailing step must be greater than 0'
+    trailingEnabled && (!hasSlText || !(Number.isFinite(stepNum) && stepNum > 0))
+      ? !hasSlText
+        ? 'Enter a stop-loss price to enable trailing'
+        : 'Trailing step must be greater than 0'
       : ''
+
+  const hasValidSl = hasSlText && Number.isFinite(slNum) && slNum > 0
+  const hasValidTgt = hasTgtText && Number.isFinite(tgtNum) && tgtNum > 0
 
   const handleSave = () => {
     if (!leg) return
-    const sl = Number(stoploss)
-    if (!Number.isFinite(sl) || sl <= 0) return
+    if (!hasValidSl && !hasValidTgt) return
     if (quantity <= 0) return
-    // Block wrong-side stop/target (immediate exit) and an inert trailing config.
     if (directionError || targetError || trailingError) return
+    const sl = hasValidSl ? slNum : noSlValue(side)
     const step = Number(trailingStep)
-    const tgt = Number(targetPrice)
+    const tgt = hasValidTgt ? tgtNum : 0
     const entry = entryPrice > 0 ? entryPrice : (ltp ?? 0)
     const refLtp = ltp != null && ltp > 0 ? ltp : entry
     const anchor =
@@ -149,16 +155,18 @@ export function SetSLDialog({
       entry,
       quantity,
       initialSl: sl,
-      trailingEnabled,
-      trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
+      trailingEnabled: hasValidSl ? trailingEnabled : false,
+      trailingStep: hasValidSl && Number.isFinite(step) && step > 0 ? step : 0,
       highestPrice: anchor,
       lowestPrice: anchor,
       currentSl: sl,
-      target: Number.isFinite(tgt) && tgt > 0 ? tgt : 0,
+      target: tgt,
       active: true,
     })
     onOpenChange(false)
   }
+  void useEffect
+  void useRef
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -341,7 +349,11 @@ export function SetSLDialog({
           <Button
             onClick={handleSave}
             disabled={
-              quantity <= 0 || !stoploss || !!directionError || !!targetError || !!trailingError
+              quantity <= 0 ||
+              (!hasValidSl && !hasValidTgt) ||
+              !!directionError ||
+              !!targetError ||
+              !!trailingError
             }
             className="bg-[#10B981] font-semibold text-[#002113] hover:bg-[#4EDEA3]"
           >

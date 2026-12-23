@@ -1,5 +1,5 @@
 import { RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { tradingApi } from '@/api/trading'
 import { MarketDataManager } from '@/lib/MarketDataManager'
 import { useAuthStore } from '@/stores/authStore'
@@ -36,11 +36,14 @@ export function CostEstimate({
   const apiKey = useAuthStore((s) => s.apiKey)
   const [ltp, setLtp] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
+  const reqIdRef = useRef(0)
 
   const syncSnapshot = useCallback(
     async (forceQuote: boolean): Promise<boolean> => {
+      const reqId = ++reqIdRef.current
       if (!symbol || !exchange) {
         setLtp(null)
+        setLoading(false)
         return false
       }
       const cached = MarketDataManager.getInstance().getCachedData(symbol, exchange)
@@ -53,13 +56,20 @@ export function CostEstimate({
 
       if (cachedLtp != null && cachedLtp > 0) {
         setLtp(cachedLtp)
-        if (!forceQuote && isFresh) return false
+        if (!forceQuote && isFresh) {
+          setLoading(false)
+          return false
+        }
       }
 
-      if (!apiKey) return false
+      if (!apiKey) {
+        setLoading(false)
+        return false
+      }
       setLoading(true)
       try {
         const res = await tradingApi.getQuotes(apiKey, symbol, exchange)
+        if (reqId !== reqIdRef.current) return false
         const nextLtp = res.data?.ltp
         if (nextLtp != null && Number.isFinite(nextLtp) && nextLtp > 0) {
           setLtp(nextLtp)
@@ -67,7 +77,7 @@ export function CostEstimate({
       } catch {
         // Keep last snapped value on transient quote error
       } finally {
-        setLoading(false)
+        if (reqId === reqIdRef.current) setLoading(false)
       }
       return true
     },
@@ -77,9 +87,10 @@ export function CostEstimate({
   // Refresh snapshot when instrument, strike, or active side changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: switchKey intentionally re-snapshots on side/strike switch
   useEffect(() => {
-    let active = true
+    const reqId = ++reqIdRef.current
     if (!symbol || !exchange) {
       setLtp(null)
+      setLoading(false)
       return
     }
     const cached = MarketDataManager.getInstance().getCachedData(symbol, exchange)
@@ -92,17 +103,23 @@ export function CostEstimate({
 
     if (cachedLtp != null && cachedLtp > 0) {
       setLtp(cachedLtp)
-      if (isFresh) return
+      if (isFresh) {
+        setLoading(false)
+        return
+      }
     } else {
       setLtp(null)
     }
 
-    if (!apiKey) return
+    if (!apiKey) {
+      setLoading(false)
+      return
+    }
     setLoading(true)
     tradingApi
       .getQuotes(apiKey, symbol, exchange)
       .then((res) => {
-        if (!active) return
+        if (reqId !== reqIdRef.current) return
         const nextLtp = res.data?.ltp
         if (nextLtp != null && Number.isFinite(nextLtp) && nextLtp > 0) {
           setLtp(nextLtp)
@@ -110,11 +127,11 @@ export function CostEstimate({
       })
       .catch(() => {})
       .finally(() => {
-        if (active) setLoading(false)
+        if (reqId === reqIdRef.current) setLoading(false)
       })
 
     return () => {
-      active = false
+      reqIdRef.current += 1
     }
   }, [apiKey, symbol, exchange, switchKey])
 

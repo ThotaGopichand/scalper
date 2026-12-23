@@ -424,6 +424,8 @@ export function ScalpChart({
   const linkGroupRef = useRef<LinkGroup | null | undefined>(linkGroup)
   linkGroupRef.current = linkGroup
   const lastLtpRef = useRef<number>(0)
+  const [dragEndNonce, setDragEndNonce] = useState(0)
+  const priceUpdateDeferredRef = useRef(false)
   const dragMetaRef = useRef<{
     posEntry: number
     posNetQty: number
@@ -561,7 +563,6 @@ export function ScalpChart({
     }
 
     const applyInitialViewport = (arr: Candle[]) => {
-      chart.fitContent()
       const targetBars = visibleBars ?? (compact ? COMPACT_VISIBLE_BARS : undefined)
       const rightPad = compact ? COMPACT_RIGHT_PAD : DESKTOP_RIGHT_PAD
       let syncedFromPeer = false
@@ -590,12 +591,15 @@ export function ScalpChart({
           }
         }
       }
-      if (!syncedFromPeer && targetBars && arr.length > targetBars) {
-        const to = arr.length - 1 + rightPad
-        try {
-          chart.setVisibleLogicalRange({ from: to - targetBars, to })
-        } catch {
-          /* keep fitContent range if width is not measured yet */
+      if (!syncedFromPeer) {
+        chart.fitContent()
+        if (targetBars && arr.length > targetBars) {
+          const to = arr.length - 1 + rightPad
+          try {
+            chart.setVisibleLogicalRange({ from: to - targetBars, to })
+          } catch {
+            /* keep fitContent range if width is not measured yet */
+          }
         }
       }
     }
@@ -776,6 +780,19 @@ export function ScalpChart({
       }
     }
 
+    const flushDeferredPriceUpdate = () => {
+      if (priceUpdateDeferredRef.current) {
+        priceUpdateDeferredRef.current = false
+        setDragEndNonce((n) => n + 1)
+      }
+    }
+
+    const revertLineToStart = (active: { id: string; line: ChartPriceLine; startPrice: number }) => {
+      active.line.setPrice(active.startPrice)
+      syncDraggedLineLabel(active.id, active.startPrice)
+      flushDeferredPriceUpdate()
+    }
+
     const cancelDrag = (id: string) => {
       const active = draggingRef.current
       if (!active || active.id !== id) return
@@ -783,9 +800,9 @@ export function ScalpChart({
       active.line.setDragGhost?.(null)
       if (active.id === 'scalp-entry') {
         restoreEntryLine(active.line, active.startPrice, dragMetaRef.current.posNetQty >= 0)
+        flushDeferredPriceUpdate()
       } else {
-        active.line.setPrice(active.startPrice)
-        syncDraggedLineLabel(active.id, active.startPrice)
+        revertLineToStart(active)
       }
     }
 
@@ -805,7 +822,10 @@ export function ScalpChart({
 
       if (active.id === 'scalp-entry') {
         restoreEntryLine(active.line, active.startPrice, isLong)
-        if (!moved || !(refP > 0) || Math.abs(finalPrice - refP) < meta.tickStep) return
+        if (!moved || !(refP > 0) || Math.abs(finalPrice - refP) < meta.tickStep) {
+          flushDeferredPriceUpdate()
+          return
+        }
         const kind = isLong
           ? finalPrice < refP
             ? 'sl'
@@ -815,28 +835,25 @@ export function ScalpChart({
             : 'target'
         appliedPriceKeyRef.current = ''
         meta.onUpdateLevels?.({ [kind]: finalPrice })
+        flushDeferredPriceUpdate()
         return
       }
 
       if (!moved) {
-        active.line.setPrice(active.startPrice)
+        revertLineToStart(active)
         return
       }
 
       const spotHit = parseSpotLineId(active.id)
       if (spotHit) {
-        if (!moved) {
-          active.line.setPrice(active.startPrice)
-          return
-        }
         if (refP > 0) {
           if (spotHit.bound === 'high' && finalPrice <= refP) {
-            active.line.setPrice(active.startPrice)
+            revertLineToStart(active)
             meta.onInvalidLevel?.('Upper spot trigger must stay above current spot price')
             return
           }
           if (spotHit.bound === 'low' && finalPrice >= refP) {
-            active.line.setPrice(active.startPrice)
+            revertLineToStart(active)
             meta.onInvalidLevel?.('Lower spot trigger must stay below current spot price')
             return
           }
@@ -844,18 +861,15 @@ export function ScalpChart({
         active.line.setPrice(finalPrice)
         appliedPriceKeyRef.current = ''
         meta.onUpdateSpotTrigger?.(spotHit.key, { [spotHit.bound]: finalPrice })
+        flushDeferredPriceUpdate()
         return
       }
 
       const entryHit = parseEntryLineId(active.id)
       if (entryHit) {
-        if (!moved) {
-          active.line.setPrice(active.startPrice)
-          return
-        }
         const curEntry = meta.spotEntries.find((e) => e.entryId === entryHit.entryId)
         if (!curEntry) {
-          active.line.setPrice(active.startPrice)
+          revertLineToStart(active)
           return
         }
         const isCe = curEntry.optionType === 'CE'
@@ -864,7 +878,7 @@ export function ScalpChart({
             curEntry.slPrice != null &&
             (isCe ? curEntry.slPrice >= finalPrice : curEntry.slPrice <= finalPrice)
           ) {
-            active.line.setPrice(active.startPrice)
+            revertLineToStart(active)
             meta.onInvalidLevel?.('Entry cannot cross Pre-SL')
             return
           }
@@ -872,7 +886,7 @@ export function ScalpChart({
             curEntry.tpPrice != null &&
             (isCe ? curEntry.tpPrice <= finalPrice : curEntry.tpPrice >= finalPrice)
           ) {
-            active.line.setPrice(active.startPrice)
+            revertLineToStart(active)
             meta.onInvalidLevel?.('Entry cannot cross Pre-TP')
             return
           }
@@ -884,6 +898,7 @@ export function ScalpChart({
             triggerPrice: finalPrice,
             triggerDir: nextDir,
           })
+          flushDeferredPriceUpdate()
           return
         }
         if (entryHit.which === 'sl') {
@@ -891,7 +906,7 @@ export function ScalpChart({
             ? finalPrice < curEntry.triggerPrice
             : finalPrice > curEntry.triggerPrice
           if (!valid) {
-            active.line.setPrice(active.startPrice)
+            revertLineToStart(active)
             meta.onInvalidLevel?.(
               isCe ? 'Call Pre-SL must stay below Entry' : 'Put Pre-SL must stay above Entry'
             )
@@ -900,13 +915,14 @@ export function ScalpChart({
           active.line.setPrice(finalPrice)
           appliedPriceKeyRef.current = ''
           meta.onUpdateSpotEntry?.(curEntry.entryId, { slPrice: finalPrice })
+          flushDeferredPriceUpdate()
           return
         }
         const validTp = isCe
           ? finalPrice > curEntry.triggerPrice
           : finalPrice < curEntry.triggerPrice
         if (!validTp) {
-          active.line.setPrice(active.startPrice)
+          revertLineToStart(active)
           meta.onInvalidLevel?.(
             isCe ? 'Call Pre-TP must stay above Entry' : 'Put Pre-TP must stay below Entry'
           )
@@ -915,6 +931,7 @@ export function ScalpChart({
         active.line.setPrice(finalPrice)
         appliedPriceKeyRef.current = ''
         meta.onUpdateSpotEntry?.(curEntry.entryId, { tpPrice: finalPrice })
+        flushDeferredPriceUpdate()
         return
       }
 
@@ -922,7 +939,7 @@ export function ScalpChart({
         if (active.id === 'scalp-sl') {
           const valid = isLong ? finalPrice < refP : finalPrice > refP
           if (!valid) {
-            active.line.setPrice(active.startPrice)
+            revertLineToStart(active)
             meta.onInvalidLevel?.(
               isLong
                 ? 'Stop-loss must stay below current price'
@@ -933,7 +950,7 @@ export function ScalpChart({
         } else if (active.id === 'scalp-tgt') {
           const valid = isLong ? finalPrice > refP : finalPrice < refP
           if (!valid) {
-            active.line.setPrice(active.startPrice)
+            revertLineToStart(active)
             meta.onInvalidLevel?.(
               isLong
                 ? 'Target must stay above current price'
@@ -947,6 +964,7 @@ export function ScalpChart({
       active.line.setPrice(finalPrice)
       appliedPriceKeyRef.current = ''
       meta.onUpdateLevels?.(active.id === 'scalp-sl' ? { sl: finalPrice } : { target: finalPrice })
+      flushDeferredPriceUpdate()
     }
 
     // openalgo-charts only arms primitive dragging on `ns-resize` PriceLines when at
@@ -1123,7 +1141,6 @@ export function ScalpChart({
           /* range no longer valid */
         }
       } else {
-        currentChart.fitContent()
         const targetBars = visibleBars ?? (compact ? COMPACT_VISIBLE_BARS : undefined)
         const rightPad = compact ? COMPACT_RIGHT_PAD : DESKTOP_RIGHT_PAD
         let syncedFromPeer = false
@@ -1154,12 +1171,15 @@ export function ScalpChart({
             }
           }
         }
-        if (!syncedFromPeer && targetBars && arr.length > targetBars) {
-          const to = arr.length - 1 + rightPad
-          try {
-            currentChart.setVisibleLogicalRange({ from: to - targetBars, to })
-          } catch {
-            /* keep fitContent range if width is not measured yet */
+        if (!syncedFromPeer) {
+          currentChart.fitContent()
+          if (targetBars && arr.length > targetBars) {
+            const to = arr.length - 1 + rightPad
+            try {
+              currentChart.setVisibleLogicalRange({ from: to - targetBars, to })
+            } catch {
+              /* keep fitContent range if width is not measured yet */
+            }
           }
         }
       }
@@ -1343,7 +1363,10 @@ export function ScalpChart({
 
     attachScalpDrawings(chart)
       .then((ctrl) => {
-        if (cancelled || !ctrl || chartRef.current !== chart) return
+        if (cancelled || !ctrl || chartRef.current !== chart) {
+          ctrl?.destroy?.()
+          return
+        }
         drawCtrlRef.current = ctrl
         const saved = loadStoredDrawings(storageKey)
         if (saved) {
@@ -1407,9 +1430,30 @@ export function ScalpChart({
       cancelled = true
       for (const off of cleanups) off()
       if (drawApiRef) drawApiRef.current = null
+      const curCtrl = drawCtrlRef.current
       drawCtrlRef.current = null
+      if (curCtrl) {
+        try {
+          if (curCtrl.erasing?.()) curCtrl.setEraser(false)
+          if (curCtrl.activeTool?.()) curCtrl.setTool(null)
+          curCtrl.destroy?.()
+        } catch {
+          /* ignore controller teardown errors */
+        }
+      }
     }
-  }, [enableDrawings, enabled, symbol, exchange, interval, drawApiRef])
+  }, [
+    enableDrawings,
+    enabled,
+    symbol,
+    exchange,
+    interval,
+    drawApiRef,
+    compact,
+    visibleBars,
+    hideTimeAxis,
+    priceAxisWidth,
+  ])
 
   useEffect(() => {
     const ctrl = drawCtrlRef.current
@@ -1507,7 +1551,11 @@ export function ScalpChart({
   useEffect(() => {
     const chart = chartRef.current
     if (!chart || typeof chart.addPriceLine !== 'function') return
-    if (draggingRef.current) return
+    if (draggingRef.current) {
+      priceUpdateDeferredRef.current = true
+      return
+    }
+    void dragEndNonce
 
     const spotKeyPart = spotList
       .map(
@@ -1704,6 +1752,9 @@ export function ScalpChart({
       currentBucketRef.current = bucket
     } else if (bucket === cur) {
       const prev = candlesRef.current.get(bucket)
+      if (barStartVolRef.current == null && tickVol != null) {
+        barStartVolRef.current = Math.max(0, tickVol - (prev?.volume ?? 0))
+      }
       const v =
         tickVol != null && barStartVolRef.current != null
           ? Math.max(0, tickVol - barStartVolRef.current)

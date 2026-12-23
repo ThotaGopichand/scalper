@@ -178,7 +178,15 @@ export function buildTradeSessions(
   for (const t of trades) {
     const ex = (t.exchange || '').toUpperCase()
     const pr = (t.product || '').toUpperCase()
-    const fallbackPos = posBySym.get(`${ex}:${t.symbol}`)
+    let fallbackPos = posBySym.get(`${ex}:${t.symbol}`)
+    if (!fallbackPos && !ex) {
+      for (const r of positionRows) {
+        if (r.symbol === t.symbol && (!pr || (r.product || '').toUpperCase() === pr)) {
+          fallbackPos = r
+          break
+        }
+      }
+    }
     const resolvedEx = ex || (fallbackPos?.exchange || '').toUpperCase()
     const resolvedPr = pr || (fallbackPos?.product || '').toUpperCase()
     const key = `${resolvedEx}:${t.symbol}:${resolvedPr}`
@@ -220,14 +228,12 @@ export function buildTradeSessions(
         if (ltp > 0) {
           totalPnl += acc.netQty * ltp
         } else if (posRow && posRow.netQty === acc.netQty) {
-          totalPnl += acc.netQty > 0 ? posRow.netQty * posRow.avgPrice + posRow.unrealizedPnl : 0
+          totalPnl += posRow.netQty * posRow.avgPrice + posRow.unrealizedPnl
         }
       }
       const spreadPts =
         buyAvg > 0 && sellAvg > 0
-          ? acc.side === 'BUY'
-            ? sellAvg - buyAvg
-            : buyAvg - sellAvg
+          ? sellAvg - buyAvg
           : isOpen && ltp > 0 && (acc.side === 'BUY' ? buyAvg > 0 : sellAvg > 0)
             ? acc.side === 'BUY'
               ? ltp - buyAvg
@@ -276,6 +282,40 @@ export function buildTradeSessions(
           fillsCount: 0,
         }
       }
+      const signed = action === 'SELL' ? -qty : qty
+      // Split across zero if a single fill flips netQty from + to - (or - to +)
+      if (
+        cur.netQty !== 0 &&
+        ((cur.netQty > 0 && signed < 0 && qty > cur.netQty) ||
+          (cur.netQty < 0 && signed > 0 && qty > Math.abs(cur.netQty)))
+      ) {
+        const closeQty = Math.abs(cur.netQty)
+        const remQty = qty - closeQty
+        if (action === 'BUY') {
+          cur.buyQty += closeQty
+          cur.buyVal += closeQty * price
+        } else {
+          cur.sellQty += closeQty
+          cur.sellVal += closeQty * price
+        }
+        cur.netQty = 0
+        cur.endTs = f.timestamp
+        cur.fillsCount += 1
+        finalize(cur, false)
+        cur = {
+          side: action,
+          netQty: action === 'BUY' ? remQty : -remQty,
+          buyQty: action === 'BUY' ? remQty : 0,
+          buyVal: action === 'BUY' ? remQty * price : 0,
+          sellQty: action === 'SELL' ? remQty : 0,
+          sellVal: action === 'SELL' ? remQty * price : 0,
+          startTs: f.timestamp,
+          endTs: f.timestamp,
+          fillsCount: 1,
+        }
+        continue
+      }
+
       if (action === 'BUY') {
         cur.buyQty += qty
         cur.buyVal += qty * price
@@ -309,7 +349,8 @@ export function buildTradeSessions(
       (s) =>
         s.isOpen &&
         s.symbol === r.symbol &&
-        s.exchange.toUpperCase() === (r.exchange || '').toUpperCase()
+        s.exchange.toUpperCase() === (r.exchange || '').toUpperCase() &&
+        s.product.toUpperCase() === (r.product || '').toUpperCase()
     )
     if (hasSameSym) continue
     const spreadPts =

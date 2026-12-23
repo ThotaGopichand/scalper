@@ -449,7 +449,7 @@ def _mcx_cds_option_chain(underlying, exchange, expiry_ddmmmyy, strike_count, ap
     )
     by_strike: dict = {}
     for r in opts:
-        if _normalize_expiry(r.expiry or "") != expiry_ddmmmyy:
+        if r.strike is None or _normalize_expiry(r.expiry or "") != expiry_ddmmmyy:
             continue
         by_strike.setdefault(r.strike, {})[r.instrumenttype] = r
     all_strikes = sorted(by_strike)
@@ -890,27 +890,6 @@ def order():
     from database.scalping_db import get_or_create_daily_risk_state, mark_first_trade_placed, track_symbol
 
     risk_state = get_or_create_daily_risk_state(mode=mode)
-    if risk_state.get("is_locked"):
-        from services.positionbook_service import get_positionbook
-        from services.scalping_risk_guard import is_reducing_order
-
-        allowing_exit = False
-        ok_p, posresp, _ = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
-        if ok_p and isinstance(posresp, dict) and isinstance(posresp.get("data"), list):
-            allowing_exit = is_reducing_order(
-                symbol, exchange, product, action, quantity, posresp["data"]
-            )
-        if not allowing_exit:
-            reason = risk_state.get("lock_reason") or "Daily risk limit reached"
-            return jsonify(
-                {
-                    "status": "error",
-                    "locked": True,
-                    "message": f"Account locked for today: {reason}",
-                    "risk_guard": risk_state,
-                }
-            ), 403
-
     from services.place_order_service import place_order
 
     order_data = {
@@ -923,9 +902,6 @@ def order():
         "quantity": quantity,
     }
 
-    # Pass the client-supplied LTP (from the live WebSocket feed) through as a prefetched
-    # quote. In analyze/sandbox mode the sandbox engine uses it instead of fetching its own
-    # per-order quote (which retries with sleeps and stalls placement). Ignored in live mode.
     prefetched_quote = None
     ltp_raw = data.get("ltp")
     if ltp_raw is not None:
@@ -936,16 +912,50 @@ def order():
         except (TypeError, ValueError):
             prefetched_quote = None
 
-    success, response, status_code = place_order(
-        order_data=order_data,
-        api_key=api_key,
-        auth_token=auth_token,
-        broker=broker,
-        prefetched_quote=prefetched_quote,
-    )
-    # Record this instrument in the scalping list so Close-All / the position book
-    # stay scoped to the scalping strategy (broker positions carry no strategy tag).
+    if risk_state.get("is_locked"):
+        from services.positionbook_service import get_positionbook
+        from services.scalping_risk_guard import is_reducing_order
+
+        # Lock per-leg so concurrent exit requests when account is locked cannot both pass is_reducing_order
+        with _get_exit_leg_lock(mode, symbol, exchange, product):
+            allowing_exit = False
+            ok_p, posresp, _ = get_positionbook(
+                api_key=api_key, auth_token=auth_token, broker=broker
+            )
+            if ok_p and isinstance(posresp, dict) and isinstance(posresp.get("data"), list):
+                allowing_exit = is_reducing_order(
+                    symbol, exchange, product, action, quantity, posresp["data"]
+                )
+            if not allowing_exit:
+                reason = risk_state.get("lock_reason") or "Daily risk limit reached"
+                return jsonify(
+                    {
+                        "status": "error",
+                        "locked": True,
+                        "message": f"Account locked for today: {reason}",
+                        "risk_guard": risk_state,
+                    }
+                ), 403
+            success, response, status_code = place_order(
+                order_data=order_data,
+                api_key=api_key,
+                auth_token=auth_token,
+                broker=broker,
+                prefetched_quote=prefetched_quote,
+            )
+    else:
+        success, response, status_code = place_order(
+            order_data=order_data,
+            api_key=api_key,
+            auth_token=auth_token,
+            broker=broker,
+            prefetched_quote=prefetched_quote,
+        )
+
+    # Record this instrument in the scalping list and clear recent-exit dedupe on new fills.
     if success:
+        with _exit_locks_guard:
+            _recent_full_exits.pop((mode, exchange, symbol, product), None)
         track_symbol(symbol, exchange, product, mode=mode)
         mark_first_trade_placed(mode=mode)
         try:
@@ -1298,9 +1308,31 @@ def execute_scalping_close_all(
                         )
                 except Exception:
                     pass
+        else:
+            from database.scalping_db import delete_index_triggers_for_leg
+
+            for r_item in results:
+                if r_item.get("status") == "success":
+                    for t in tracked:
+                        if t["symbol"] == r_item.get("symbol"):
+                            if delete_index_triggers_for_leg(
+                                t["symbol"], t["exchange"].upper(), t["product"].upper(), mode=mode
+                            ):
+                                cleared_sl = True
 
         if cleared_sl:
             _notify_risk_monitor()
+
+        if any_failed:
+            return (
+                False,
+                {
+                    "status": "error",
+                    "message": f"Closed {closed} position(s); one or more exits failed",
+                    "results": results,
+                },
+                502,
+            )
 
         return (
             True,
@@ -1415,9 +1447,14 @@ def upsert_sl():
     }
     for field in ("entry_price", "initial_sl", "trailing_step", "highest_price",
                   "lowest_price", "current_sl", "target"):
-        if data.get(field) is not None:
+        if field in data:
+            raw_f = data.get(field)
+            if raw_f is None:
+                if field in ("target", "trailing_step"):
+                    cleaned[field] = 0.0
+                continue
             try:
-                val = float(data[field])
+                val = float(raw_f)
             except (TypeError, ValueError):
                 return jsonify({"status": "error", "message": f"{field} must be a number"}), 400
             if not math.isfinite(val) or val < 0:

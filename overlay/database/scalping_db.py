@@ -21,6 +21,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.sql import func
@@ -350,7 +351,7 @@ def _to_dict(row: "ScalpingSLState") -> dict:
     }
 
 
-def upsert_sl_state(data: dict) -> dict | None:
+def upsert_sl_state(data: dict, update_only: bool = False) -> dict | None:
     """Create or update the SL state for a (symbol, exchange, product, mode) leg."""
     try:
         symbol = data["symbol"]
@@ -361,16 +362,7 @@ def upsert_sl_state(data: dict) -> dict | None:
         return None
     mode = data.get("mode") or "analyze"
 
-    try:
-        row = (
-            db_session.query(ScalpingSLState)
-            .filter_by(symbol=symbol, exchange=exchange, product=product, mode=mode)
-            .first()
-        )
-        if row is None:
-            row = ScalpingSLState(symbol=symbol, exchange=exchange, product=product, mode=mode)
-            db_session.add(row)
-
+    def _apply(row: "ScalpingSLState") -> None:
         for field in (
             "mode",
             "side",
@@ -388,6 +380,31 @@ def upsert_sl_state(data: dict) -> dict | None:
             if field in data and data[field] is not None:
                 setattr(row, field, data[field])
 
+    try:
+        row = (
+            db_session.query(ScalpingSLState)
+            .filter_by(symbol=symbol, exchange=exchange, product=product, mode=mode)
+            .first()
+        )
+        if row is None:
+            if update_only:
+                return None
+            row = ScalpingSLState(symbol=symbol, exchange=exchange, product=product, mode=mode)
+            db_session.add(row)
+
+        _apply(row)
+        db_session.commit()
+        return _to_dict(row)
+    except IntegrityError:
+        db_session.rollback()
+        row = (
+            db_session.query(ScalpingSLState)
+            .filter_by(symbol=symbol, exchange=exchange, product=product, mode=mode)
+            .first()
+        )
+        if row is None:
+            return None
+        _apply(row)
         db_session.commit()
         return _to_dict(row)
     except Exception as e:
@@ -449,6 +466,9 @@ def track_symbol(symbol: str, exchange: str, product: str, mode: str = "analyze"
                 )
             )
             db_session.commit()
+        return True
+    except IntegrityError:
+        db_session.rollback()
         return True
     except Exception as e:
         logger.exception(f"Error tracking scalping symbol: {e}")
@@ -838,6 +858,37 @@ def get_or_create_daily_risk_state(mode: str = "analyze", trade_date: str | None
             db_session.add(row)
             db_session.commit()
         return _risk_state_to_dict(row)
+    except IntegrityError:
+        db_session.rollback()
+        row = (
+            db_session.query(ScalpingDailyRiskState)
+            .filter_by(trade_date=tdate, mode=mode)
+            .first()
+        )
+        if row is not None:
+            return _risk_state_to_dict(row)
+        logger.exception("Error reloading scalping daily risk state after IntegrityError")
+        return {
+            "trade_date": tdate,
+            "mode": mode,
+            "opening_capital": 0.0,
+            "max_trade_loss_pct": 2.0,
+            "reset_win_pct": 2.0,
+            "streak_limit": 3,
+            "max_daily_loss_pct": 20.0,
+            "first_trade_placed": False,
+            "consecutive_losses": 0,
+            "realized_pnl": 0.0,
+            "unrealized_pnl": 0.0,
+            "daily_pnl": 0.0,
+            "daily_loss_limit": 0.0,
+            "trade_loss_threshold": 0.0,
+            "trade_reset_threshold": 0.0,
+            "is_locked": False,
+            "lock_reason": None,
+            "locked_at": None,
+            "ignored_before_sec": 0.0,
+        }
     except Exception as e:
         logger.exception(f"Error loading scalping daily risk state: {e}")
         db_session.rollback()

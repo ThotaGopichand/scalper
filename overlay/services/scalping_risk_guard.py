@@ -55,9 +55,10 @@ def extract_opening_capital(funds_data: dict[str, Any] | None) -> float:
         return 0.0
     available = _to_float(funds_data.get("availablecash"), 0.0)
     utilized = _to_float(funds_data.get("utiliseddebits"), 0.0)
-    realized = _to_float(
-        funds_data.get("today_realized_pnl", funds_data.get("m2mrealized")), 0.0
-    )
+    raw_realized = funds_data.get("today_realized_pnl")
+    if raw_realized in (None, ""):
+        raw_realized = funds_data.get("m2mrealized")
+    realized = _to_float(raw_realized, 0.0)
     unrealized = _to_float(funds_data.get("m2munrealized"), 0.0)
 
     opening = available + utilized - (realized + unrealized)
@@ -77,9 +78,18 @@ def parse_trade_timestamp_sec(ts: str | None) -> float:
     if not s:
         return 0.0
 
+    # Try ISO-8601 first (handles Z, +05:30, T separator, fractional seconds)
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=_IST)
+        return dt.timestamp()
+    except ValueError:
+        pass
+
     # 1. YYYY-MM-DD[T ]HH:MM:SS(.frac)?
     m = re.match(
-        r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?$",
+        r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(?:Z|[+-]\d{2}:?\d{2})?$",
         s,
     )
     if m:
@@ -92,8 +102,9 @@ def parse_trade_timestamp_sec(ts: str | None) -> float:
 
     # 2. DD-MMM-YYYY HH:MM:SS
     m = re.match(
-        r"^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4})(?:[T,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
+        r"^(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4})(?:[T,\s]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*(AM|PM))?)?",
         s,
+        re.IGNORECASE,
     )
     if m:
         dd, mon_s, yyyy = int(m.group(1)), m.group(2).lower(), int(m.group(3))
@@ -102,18 +113,29 @@ def parse_trade_timestamp_sec(ts: str | None) -> float:
             hh = int(m.group(4) or 0)
             mm = int(m.group(5) or 0)
             ss = int(m.group(6) or 0)
+            ampm = (m.group(7) or "").upper()
+            if ampm == "PM" and hh < 12:
+                hh += 12
+            elif ampm == "AM" and hh == 12:
+                hh = 0
             return datetime(yyyy, mon, dd, hh, mm, ss, tzinfo=_IST).timestamp()
 
     # 3. DD/MM/YYYY HH:MM:SS or DD-MM-YYYY HH:MM:SS
     m = re.match(
-        r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[T,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$",
+        r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[T,\s]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*(AM|PM))?)?",
         s,
+        re.IGNORECASE,
     )
     if m:
         dd, mo, yyyy = int(m.group(1)), int(m.group(2)), int(m.group(3))
         hh = int(m.group(4) or 0)
         mm = int(m.group(5) or 0)
         ss = int(m.group(6) or 0)
+        ampm = (m.group(7) or "").upper()
+        if ampm == "PM" and hh < 12:
+            hh += 12
+        elif ampm == "AM" and hh == 12:
+            hh = 0
         return datetime(yyyy, mo, dd, hh, mm, ss, tzinfo=_IST).timestamp()
 
     # 4. Bare HH:MM:SS -> anchor to today IST
@@ -191,6 +213,36 @@ def evaluate_closed_trade_streak(
                 continue
             px = _to_float(f.get("average_price"), 0.0)
             act = str(f.get("action") or "").strip().upper()
+            signed = -qty if act == "SELL" else qty
+            # Split across 0 when a single fill flips net_qty from + to - (or - to +)
+            if net_qty != 0 and ((net_qty > 0 and signed < 0 and abs(signed) > net_qty) or (net_qty < 0 and signed > 0 and signed > abs(net_qty))):
+                close_qty = abs(net_qty)
+                rem_qty = qty - close_qty
+                if act == "SELL":
+                    sell_val += close_qty * px
+                else:
+                    buy_val += close_qty * px
+                fills_count += 1
+                seq += 1
+                close_ts = f.get("timestamp")
+                closed_sessions.append(
+                    {
+                        "symbol": sym,
+                        "exchange": ex,
+                        "product": prod,
+                        "pnl": round(sell_val - buy_val, 2),
+                        "close_ts": close_ts,
+                        "close_sec": parse_trade_timestamp_sec(close_ts),
+                        "seq": seq,
+                        "fills_count": fills_count,
+                    }
+                )
+                buy_val = rem_qty * px if act != "SELL" else 0.0
+                sell_val = rem_qty * px if act == "SELL" else 0.0
+                net_qty = net_qty + signed
+                fills_count = 1
+                continue
+
             if act == "SELL":
                 sell_val += qty * px
                 net_qty -= qty
@@ -476,10 +528,13 @@ def sync_and_evaluate_risk(
 
     positions: list[dict[str, Any]] = []
     trades: list[dict[str, Any]] = []
+    pos_ok = False
+    trd_ok = False
     try:
         ok_p, pos_resp, _ = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
         if ok_p and isinstance(pos_resp, dict) and isinstance(pos_resp.get("data"), list):
             positions = pos_resp["data"]
+            pos_ok = True
     except Exception as e:
         logger.debug("Risk guard positionbook fetch failed: %s", e)
 
@@ -487,8 +542,31 @@ def sync_and_evaluate_risk(
         ok_t, trd_resp, _ = get_tradebook(api_key=api_key, auth_token=auth_token, broker=broker)
         if ok_t and isinstance(trd_resp, dict) and isinstance(trd_resp.get("data"), list):
             trades = trd_resp["data"]
+            trd_ok = True
     except Exception as e:
         logger.debug("Risk guard tradebook fetch failed: %s", e)
+
+    # Clean up stale SL/Spot rules when positionbook succeeded
+    if pos_ok:
+        try:
+            from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+
+            open_keys = {
+                (
+                    str(p.get("symbol") or "").strip(),
+                    str(p.get("exchange") or "").strip().upper(),
+                    str(p.get("product") or "").strip().upper(),
+                )
+                for p in positions
+                if abs(_to_float(p.get("quantity"), 0.0)) > 0
+            }
+            get_scalping_risk_monitor().reconcile_open_keys(mode, open_keys)
+        except Exception:
+            pass
+
+    if not pos_ok or not trd_ok:
+        # Never overwrite valid risk state or active WS risk snapshot when either book failed
+        return state
 
     pnl_snap = compute_scalping_pnl_snapshot(positions, trades, tracked_keys)
     streak_res = evaluate_closed_trade_streak(
@@ -554,21 +632,17 @@ def sync_and_evaluate_risk(
         try:
             from blueprints.scalping import execute_scalping_close_all
 
-            execute_scalping_close_all(
+            ok_ex, _, _ = execute_scalping_close_all(
                 mode=mode,
                 api_key=api_key,
                 auth_token=auth_token,
                 broker=broker,
             )
-            # Refresh post-exit state cleanly
-            updated_after = update_daily_risk_state(
-                mode,
-                {
-                    "unrealized_pnl": 0.0,
-                },
-            )
-            if updated_after:
-                state = updated_after
+            if ok_ex:
+                pnl_snap = {**pnl_snap, "open_legs": [], "unrealized_pnl": 0.0}
+                updated_after = update_daily_risk_state(mode, {"unrealized_pnl": 0.0})
+                if updated_after:
+                    state = updated_after
         except Exception as e:
             logger.exception("Risk guard auto close-all failed: %s", e)
 

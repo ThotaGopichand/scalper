@@ -289,7 +289,11 @@ export function useIndexTrigger(reloadSignal?: unknown) {
     (openKeys: Set<string>, posUpdatedAt = 0, graceMs = 15000) => {
       const now = Date.now()
       for (const [key, trig] of Object.entries(triggerMapRef.current)) {
-        const legK = slKey(trig.legSymbol, trig.legExchange, trig.legProduct)
+        const legK = slKey(
+          trig.legSymbol,
+          trig.legExchange,
+          (trig.legProduct || '').toUpperCase()
+        )
         if (openKeys.has(legK)) continue
         const setAt = lastSetAtRef.current[key] ?? 0
         if (posUpdatedAt > 0 && setAt > 0 && posUpdatedAt < setAt) continue

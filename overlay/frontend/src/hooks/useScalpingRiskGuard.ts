@@ -26,6 +26,11 @@ export function useScalpingRiskGuard(appMode?: string) {
   const { socket } = useSocketContext()
   const [liveOverride, setLiveOverride] = useState<ScalpingRiskGuardState | null>(null)
 
+  // Clear mode-scoped live override whenever trading mode switches (analyze <-> live)
+  useEffect(() => {
+    setLiveOverride(null)
+  }, [appMode])
+
   const query = useQuery({
     queryKey: [...RISK_GUARD_QUERY_KEY, appMode ?? 'default'],
     queryFn: async () => {

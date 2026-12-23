@@ -208,6 +208,7 @@ export default function MobileScalping() {
   const [chartTf, setChartTf] = useState<string>(loadChartTf)
   const [alignNonce, setAlignNonce] = useState(0)
   const chartLinkGroup = useMemo(() => createLinkGroup({ crosshair: true, viewport: true }), [])
+  useEffect(() => () => chartLinkGroup.destroy(), [chartLinkGroup])
   const [chainOpen, setChainOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [closingKeys, setClosingKeys] = useState<Set<string>>(() => new Set())
@@ -438,8 +439,8 @@ export default function MobileScalping() {
   })
   const chain = useMemo(() => chainResp?.chain ?? [], [chainResp])
   const foExchange = chainResp?.fo_exchange ?? exchange
-  const underlyingSym = chainResp?.underlying_symbol ?? underlying
-  const underlyingExch = chainResp?.underlying_exchange ?? exchange
+  const underlyingSym = chainResp?.underlying_symbol ?? ''
+  const underlyingExch = chainResp?.underlying_exchange ?? ''
 
   useEffect(() => {
     if (chainResp?.atm_strike == null || chain.length === 0) return
@@ -568,7 +569,7 @@ export default function MobileScalping() {
       }
     }
     for (const p of positions) {
-      if (p.quantity !== 0) add(p.symbol, p.exchange)
+      if (Number(p.quantity) !== 0) add(p.symbol, p.exchange)
     }
     return list
   }, [underlyingSym, underlyingExch, activeOptLeg, chainOpen, chain, foExchange, positions])
@@ -589,6 +590,7 @@ export default function MobileScalping() {
     [symbols]
   )
   const [mqMap, setMqMap] = useState<Map<string, QuotesData>>(new Map())
+  const mqFetchedAtRef = useRef<number>(0)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on symbolsKey, chainOpen, and WS auth
   useEffect(() => {
@@ -604,6 +606,7 @@ export default function MobileScalping() {
           for (const r of resp.results) {
             if (r.data) next.set(`${r.exchange}:${r.symbol}`, r.data)
           }
+          mqFetchedAtRef.current = Date.now()
           setMqMap(next)
         })
         .catch(() => {})
@@ -629,7 +632,8 @@ export default function MobileScalping() {
         entry?.lastUpdate,
         mqMap.get(key),
         Date.now(),
-        TICK_STALE_MS
+        TICK_STALE_MS,
+        mqFetchedAtRef.current || undefined
       )
     },
     [marketData, mqMap]
@@ -694,7 +698,7 @@ export default function MobileScalping() {
     if (posResp?.status !== 'success') return
     const openKeys = new Set(
       positions
-        .filter((p) => p.quantity !== 0)
+        .filter((p) => Number(p.quantity) !== 0)
         .map((p) => slKey(p.symbol, p.exchange, (p.product || '').toUpperCase()))
     )
     pruneClosedSLs(openKeys)
@@ -719,12 +723,13 @@ export default function MobileScalping() {
         (p) =>
           p.symbol === slDialogTarget.symbol &&
           p.exchange === slDialogTarget.exchange &&
-          p.product === slDialogTarget.product
+          (p.product || '').toUpperCase() === slDialogTarget.product.toUpperCase()
       )
     : undefined
-  const slDialogEntry = slDialogPos?.average_price ?? slDialogTick?.ltp ?? 0
-  const slDialogQty = slDialogPos ? Math.abs(slDialogPos.quantity) : 0
-  const slDialogSide: ScalpingAction = slDialogPos && slDialogPos.quantity < 0 ? 'SELL' : 'BUY'
+  const slDialogEntry = Number(slDialogPos?.average_price) || slDialogTick?.ltp || 0
+  const slDialogQty = slDialogPos ? Math.abs(Number(slDialogPos.quantity) || 0) : 0
+  const slDialogSide: ScalpingAction =
+    slDialogPos && (Number(slDialogPos.quantity) || 0) < 0 ? 'SELL' : 'BUY'
   const slDialogLeg: SelectedLeg | null = slDialogTarget
     ? {
         symbol: slDialogTarget.symbol,
@@ -870,6 +875,7 @@ export default function MobileScalping() {
         legSide: pos ? (pos.netQty < 0 ? 'SELL' : 'BUY') : (existing?.legSide ?? 'BUY'),
         highTarget: nextHigh,
         lowStop: nextLow,
+        entrySpotPrice: existing?.entrySpotPrice,
       })
       const dec = priceDecimals(underlyingExch)
       const label = shortLegLabel(legSymbol)
@@ -1055,11 +1061,13 @@ export default function MobileScalping() {
       product,
       lots,
       saveIndexEntry,
+      riskLocked,
+      riskLockReason,
     ]
   )
 
-  const openLegSL = (leg: SelectedLeg | null) => {
-    if (leg) setSlDialogTarget({ ...leg, product })
+  const openLegSL = (leg: SelectedLeg | null, prodOverride?: ScalpingProduct) => {
+    if (leg) setSlDialogTarget({ ...leg, product: prodOverride ?? product })
   }
 
   const lastFireRef = useRef(0)
@@ -1304,7 +1312,10 @@ export default function MobileScalping() {
     (row: ScalpingPositionRow) => {
       if (row.netQty === 0 || row.avgPrice <= 0) return
       const side: ScalpingAction = row.netQty > 0 ? 'BUY' : 'SELL'
-      const bePrice = Math.max(0.05, Math.round(row.avgPrice * 20) / 20)
+      const dec = priceDecimals(row.exchange)
+      const tickStep = dec >= 4 ? 0.0025 : 0.05
+      const scale = Math.round(1 / tickStep)
+      const bePrice = Math.max(tickStep, Math.round(row.avgPrice * scale) / scale)
       const existing = findLegSL(slMap, row.symbol, row.exchange, row.product)
       const live = row.ltp > 0 ? row.ltp : bePrice
       setSL({
@@ -1330,7 +1341,7 @@ export default function MobileScalping() {
         active: true,
       })
       triggerScalpCue('be')
-      showToast.success(`SL moved to breakeven (${bePrice.toFixed(2)})`, 'orders')
+      showToast.success(`SL moved to breakeven (${bePrice.toFixed(dec)})`, 'orders')
     },
     [slMap, setSL]
   )
@@ -1387,7 +1398,7 @@ export default function MobileScalping() {
   const optDec = priceDecimals(activeOptLeg?.exchange ?? foExchange)
 
   return (
-    <div className="mx-auto flex h-[100dvh] max-h-[100dvh] w-full max-w-md flex-col overflow-hidden border-x border-[#2D3137] bg-[#10141A] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-[#DFE2EB] select-none landscape:max-w-none">
+    <div className="mx-auto flex h-[100dvh] max-h-[100dvh] w-full max-w-md flex-col overflow-hidden border-x border-[#2D3137] bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[#DFE2EB] select-none landscape:max-w-none">
       {/* Compact Top Bar */}
       <header className="shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-col gap-1.5">
         {/* Row 1: Live Dot + Index/Expiry Picker + ARM + Layout + Chain + Zen */}
@@ -1662,14 +1673,14 @@ export default function MobileScalping() {
                 aria-label={`${underlying} index chart`}
                 className={
                   maximizedPane === 'INDEX'
-                    ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
+                    ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]'
                     : `relative flex min-h-0 flex-col overflow-hidden bg-[#10141A] ${
                         splitMode ? 'flex-[42] landscape:flex-none' : 'flex-1'
                       }`
                 }
               >
                 {maximizedPane !== 'INDEX' && (
-                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex items-center gap-1.5 rounded border border-[#2D3137]/80 bg-[#10141A]/80 px-2 py-0.5 backdrop-blur-sm">
+                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex max-w-[calc(100%-0.75rem)] flex-wrap items-center gap-1.5 rounded border border-[#2D3137]/80 bg-[#10141A]/80 px-2 py-0.5 backdrop-blur-sm">
                     <span className="font-mono text-[11px] font-semibold text-[#DFE2EB]">
                       {underlying}
                       <span className="text-[#86948A]"> · {chartTf}</span>
@@ -1738,7 +1749,7 @@ export default function MobileScalping() {
                       type="button"
                       aria-pressed={showOiProfile}
                       onClick={() => setShowOiProfile((v) => !v)}
-                      title="Toggle live Call/Put OI bars + OI Support & Resistance (15s refresh)"
+                      title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
                       className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
                         showOiProfile
                           ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
@@ -1747,6 +1758,16 @@ export default function MobileScalping() {
                     >
                       OI
                     </button>
+                    {zenMode && layoutMode === 'single' && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSide('CE')}
+                        title="Switch to Option chart"
+                        className="rounded border border-[#2D3137] bg-[#181C22] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#4EDEA3]"
+                      >
+                        CE/PE
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => enterFullscreenPane('INDEX')}
@@ -1870,7 +1891,7 @@ export default function MobileScalping() {
                 aria-label="Option contract chart"
                 className={
                   maximizedPane === 'OPTION'
-                    ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
+                    ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]'
                     : `relative flex min-h-0 flex-col overflow-hidden bg-[#10141A] ${
                         activeOptPos ? 'ring-1 ring-inset ring-[#10B981]/60' : ''
                       } ${splitMode ? 'flex-[58] landscape:flex-none' : 'flex-1'}`
@@ -1919,14 +1940,14 @@ export default function MobileScalping() {
                     {activeOptLeg && (
                       <button
                         type="button"
-                        onClick={() => openLegSL(activeOptLeg)}
+                        onClick={() => openLegSL(activeOptLeg, activeOptPos?.product as ScalpingProduct | undefined)}
                         className={`rounded border px-1 py-0.5 font-mono text-[9px] ${
-                          activeOptSL
+                          activeOptEffectiveSL
                             ? 'border-[#FFB4AB]/50 bg-[#93000A]/70 text-[#FFB4AB]'
                             : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
                         }`}
                       >
-                        {formatSLBadge(activeOptSL)}
+                        {formatSLBadge(activeOptEffectiveSL)}
                       </button>
                     )}
                     {activeOptPos && (
@@ -2291,7 +2312,10 @@ export default function MobileScalping() {
         onSave={saveIndexEntry}
         onDelete={deleteIndexEntry}
         onStartChartPick={(opts) => {
+          setDrawTool(null)
+          setMaximizedPane(null)
           setLayoutMode('split')
+          if (activeSide === 'INDEX') setActiveSide('CE')
           setArmedEntryPick(opts)
           showToast.info(`Tap Index chart to drop BUY ATM ${opts.optionType}`, 'orders')
         }}

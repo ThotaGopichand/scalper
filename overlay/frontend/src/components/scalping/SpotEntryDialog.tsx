@@ -3,7 +3,7 @@
  * Supports 1-tap dropping Entry + Pre-SL + Pre-TP onto the Index chart for drag,
  * click-to-place mode, or exact level entry.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -67,9 +67,17 @@ export function SpotEntryDialog({
 
   const decimals = priceDecimals(exchange || 'NSE_INDEX')
   const spotRef = ltp && ltp > 0 ? ltp : 0
+  const lastSeedKeyRef = useRef('')
 
   useEffect(() => {
-    if (!open || !spotRef) return
+    if (!open) {
+      lastSeedKeyRef.current = ''
+      return
+    }
+    if (!spotRef) return
+    const seedKey = `${optionType}:${entryOffset}:${slPts}:${tpPts}:${decimals}`
+    if (lastSeedKeyRef.current === seedKey) return
+    lastSeedKeyRef.current = seedKey
     const trig = roundSpot(
       optionType === 'CE' ? spotRef + entryOffset : Math.max(0.05, spotRef - entryOffset)
     )

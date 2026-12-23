@@ -434,11 +434,14 @@ export function PositionDrawer({
                           r.avgPrice > 0 &&
                           r.ltp > 0 &&
                           (isBuySide ? r.ltp > r.avgPrice : r.ltp < r.avgPrice)
+                        const beTolerance = priceDecimals(r.exchange) >= 4 ? 0.0025 : 0.05
                         const alreadyAtBe =
                           r.sl != null &&
                           r.sl > 0 &&
                           r.sl < 1_000_000_000 &&
-                          (isBuySide ? r.sl >= r.avgPrice : r.sl <= r.avgPrice)
+                          (isBuySide
+                            ? r.sl >= r.avgPrice - beTolerance
+                            : r.sl <= r.avgPrice + beTolerance)
                         const canBe = Boolean(onBreakevenSL && inProfit && !alreadyAtBe)
                         return (
                           <>
@@ -582,7 +585,7 @@ export function PositionDrawer({
                         <span>
                           {parsed.subtitle ? `${parsed.subtitle} · ` : ''}
                           {o.pricetype}
-                          {o.price && o.price > 0 ? ` @ ₹${o.price}` : ''}
+                          {o.price && o.price > 0 ? ` @ ₹${Number(o.price).toFixed(2)}` : ''}
                         </span>
                         <span>
                           {timeStr ? `${timeStr} · ` : ''}#{o.orderid}

@@ -3,7 +3,7 @@
  * lines directly on the Index chart for drag-and-drop.
  * Each leg executes independently when hit and OCO-cancels its own option SL/TP.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -38,8 +38,9 @@ interface IndexTriggerDialogProps {
 
 const STEP_PRESETS = [15, 30, 50, 100]
 
-function roundSpot(val: number): number {
-  return Math.round(val * 20) / 20
+function roundSpot(val: number, tickStep = 0.05): number {
+  const scale = tickStep > 0 ? Math.round(1 / tickStep) : 20
+  return Math.round(val * scale) / scale
 }
 
 export function IndexTriggerDialog({
@@ -59,20 +60,30 @@ export function IndexTriggerDialog({
   const [lowInput, setLowInput] = useState('')
   const [editError, setEditError] = useState<string | null>(null)
 
+  useEffect(() => {
+    if (!open) {
+      setEditingKey(null)
+      setHighInput('')
+      setLowInput('')
+      setEditError(null)
+    }
+  }, [open])
+
   const decimals = priceDecimals(exchange || 'NSE_INDEX')
+  const tickStep = decimals >= 4 ? 0.0025 : 0.05
   const spotRef = ltp && ltp > 0 ? ltp : 0
 
   const defaultBounds = (which: 'both' | 'high' | 'low', existing?: IndexTriggerState) => {
     const high =
       which === 'both' || which === 'high'
         ? spotRef > 0
-          ? roundSpot(spotRef + stepPts)
+          ? roundSpot(spotRef + stepPts, tickStep)
           : null
         : (existing?.highTarget ?? null)
     const low =
       which === 'both' || which === 'low'
         ? spotRef > 0
-          ? roundSpot(Math.max(0.05, spotRef - stepPts))
+          ? roundSpot(Math.max(tickStep, spotRef - stepPts), tickStep)
           : null
         : (existing?.lowStop ?? null)
     return { high, low }
@@ -247,8 +258,12 @@ export function IndexTriggerDialog({
                       <div className="flex flex-wrap items-center gap-2 font-mono">
                         <button
                           type="button"
-                          disabled={spotRef <= 0}
-                          onClick={() => handleDropOnChart(pos, 'high')}
+                          disabled={spotRef <= 0 && existing?.highTarget == null}
+                          onClick={() =>
+                            existing?.highTarget != null
+                              ? beginManualEdit(pos, existing)
+                              : handleDropOnChart(pos, 'high')
+                          }
                           className="rounded border border-[#2D3137] bg-[#181C22] px-1.5 py-0.5 hover:bg-[#262A31]"
                           style={{ color: meta.high.color }}
                         >
@@ -258,8 +273,12 @@ export function IndexTriggerDialog({
                         </button>
                         <button
                           type="button"
-                          disabled={spotRef <= 0}
-                          onClick={() => handleDropOnChart(pos, 'low')}
+                          disabled={spotRef <= 0 && existing?.lowStop == null}
+                          onClick={() =>
+                            existing?.lowStop != null
+                              ? beginManualEdit(pos, existing)
+                              : handleDropOnChart(pos, 'low')
+                          }
                           className="rounded border border-[#2D3137] bg-[#181C22] px-1.5 py-0.5 hover:bg-[#262A31]"
                           style={{ color: meta.low.color }}
                         >
@@ -292,7 +311,7 @@ export function IndexTriggerDialog({
                             </span>
                             <Input
                               type="number"
-                              step="0.05"
+                              step={tickStep}
                               value={highInput}
                               onChange={(e) => setHighInput(e.target.value)}
                               className="h-7 border-[#2D3137] bg-[#181C22] font-mono text-xs"
@@ -307,7 +326,7 @@ export function IndexTriggerDialog({
                             </span>
                             <Input
                               type="number"
-                              step="0.05"
+                              step={tickStep}
                               value={lowInput}
                               onChange={(e) => setLowInput(e.target.value)}
                               className="h-7 border-[#2D3137] bg-[#181C22] font-mono text-xs"
