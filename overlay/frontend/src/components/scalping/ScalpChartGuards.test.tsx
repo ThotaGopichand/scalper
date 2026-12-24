@@ -18,6 +18,7 @@ const { getHistory, mockTickState, seriesList, chartsList } = vi.hoisted(() => (
     fitContent: ReturnType<typeof vi.fn>
     setVisibleLogicalRange: ReturnType<typeof vi.fn>
     setTheme: ReturnType<typeof vi.fn>
+    setSeriesType: ReturnType<typeof vi.fn>
     addPriceLine: ReturnType<typeof vi.fn>
     removePrimitive: ReturnType<typeof vi.fn>
     subscribeDrag: ReturnType<typeof vi.fn>
@@ -41,6 +42,7 @@ vi.mock('openalgo-charts', async (importOriginal) => {
         setDataContext: vi.fn(),
         setAutoScale: vi.fn(),
         setTheme: vi.fn(),
+        setSeriesType: vi.fn(),
         theme: () => ({ upColor: '#0D8AFD', downColor: '#00BCD4', background: '#0A0E14' }),
         subscribeCrosshairMove: () => () => {},
         subscribeDrag: vi.fn(
@@ -846,5 +848,70 @@ describe('ScalpChart guards and recovery', () => {
     expect(ctrl.setEraser).toHaveBeenLastCalledWith(false)
     expect(ctrl.erasing()).toBe(false)
     expect(ctrl.activeTool()).toBe(null)
+  })
+
+  it('switches NFO series to scalp-volume-candle independent of hideVolume while keeping NSE_INDEX candlestick', async () => {
+    getHistory.mockResolvedValue({ status: 'success', date: '2026-12-07', candles: [] })
+
+    const view = render(
+      <ScalpChart
+        symbol="NIFTY15DEC2625800CE"
+        exchange="NFO"
+        interval="1m"
+        hideVolume
+        volumeCandles
+      />
+    )
+    await waitFor(() => {
+      expect(chartsList[0]).toBeDefined()
+    })
+
+    const candleSeries = seriesList.find((s) => s.type === 'candlestick')
+    expect(chartsList[0].setSeriesType).toHaveBeenCalledWith(candleSeries, 'scalp-volume-candle')
+    expect(candleSeries?.applyOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ scalpVolKey: expect.stringMatching(/^svc-\d+$/) })
+    )
+
+    view.rerender(
+      <ScalpChart
+        symbol="NIFTY15DEC2625800CE"
+        exchange="NFO"
+        interval="1m"
+        hideVolume={false}
+        volumeCandles={false}
+      />
+    )
+    expect(chartsList[0].setSeriesType).toHaveBeenLastCalledWith(candleSeries, 'candlestick')
+
+    seriesList.length = 0
+    chartsList.length = 0
+    render(<ScalpChart symbol="NIFTY" exchange="NSE_INDEX" interval="1m" volumeCandles />)
+    await waitFor(() => {
+      expect(chartsList[0]).toBeDefined()
+    })
+    expect(chartsList[0].setSeriesType).not.toHaveBeenCalledWith(
+      expect.anything(),
+      'scalp-volume-candle'
+    )
+  })
+
+  it('parses naive YYYY-MM-DD HH:MM:SS as IST and keeps rendering live ticks after history error', async () => {
+    const expectedDec07 = Math.floor((Date.UTC(2026, 11, 7, 10, 8, 45) - 19800 * 1000) / 1000)
+    expect(parseTickEpochSec('2026-12-07 10:08:45')).toBe(expectedDec07)
+
+    getHistory.mockResolvedValueOnce({ status: 'error', message: 'History unsupported' })
+    const view = render(<ScalpChart symbol="NIFTY" exchange="NSE_INDEX" interval="1m" />)
+    await waitFor(() => {
+      expect(chartsList[0]).toBeDefined()
+    })
+
+    const candleSeries = seriesList.find((s) => s.type === 'candlestick')
+    mockTickState.data.set('NSE_INDEX:NIFTY', {
+      data: { ltp: 25925, timestamp: Date.now(), volume: 0 },
+    })
+    view.rerender(<ScalpChart symbol="NIFTY" exchange="NSE_INDEX" interval="1m" />)
+    await waitFor(() => {
+      expect(candleSeries?.update).toHaveBeenCalledWith(expect.objectContaining({ close: 25925 }))
+    })
   })
 })

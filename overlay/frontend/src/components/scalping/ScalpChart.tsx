@@ -60,6 +60,15 @@ import { getScalpTheme, type ScalpThemeId } from '@/lib/scalpingThemes'
 import { buildChartTheme, quietVolumeStyle } from '@/lib/trading/chartTheme'
 import { buildChartLegend, legendHtml } from '@/lib/trading/legend'
 import { volumePoint } from '@/lib/trading/volumeSettings'
+import {
+  allocateScalpVolKey,
+  clearSeriesRvolMap,
+  computeCausalRvolMap,
+  ensureScalpVolumeCandleRegistered,
+  SCALP_VOLUME_CANDLE_TYPE,
+  setSeriesRvolMap,
+  updateTailCausalRvol,
+} from '@/lib/volumeCandles'
 import { useThemeStore } from '@/stores/themeStore'
 
 // Matches the IST shift the backend bakes into bar times so live bars line up
@@ -123,6 +132,7 @@ function defaultTickStep(exchange: string, decimals: number, tickSize?: number):
 
 export function parseTickEpochSec(ts: unknown): number {
   if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) {
+    if (ts > 1e15) return Math.floor(ts / 1e6)
     return ts > 1e12 ? Math.floor(ts / 1000) : Math.floor(ts)
   }
   if (typeof ts === 'string') {
@@ -131,6 +141,7 @@ export function parseTickEpochSec(ts: unknown): number {
       if (/^\d+(\.\d+)?$/.test(s)) {
         const n = Number(s)
         if (Number.isFinite(n) && n > 0) {
+          if (n > 1e15) return Math.floor(n / 1e6)
           return n > 1e12 ? Math.floor(n / 1000) : Math.floor(n)
         }
       }
@@ -139,6 +150,16 @@ export function parseTickEpochSec(ts: unknown): number {
       const dmy = s.match(/^(\d{2})[/-](\d{2})[/-](\d{4})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/)
       if (dmy) {
         const [, dd, mm, yyyy, hh = '00', min = '00', sec = '00'] = dmy
+        const ms = Date.UTC(+yyyy, +mm - 1, +dd, +hh, +min, +sec) - IST_OFFSET * 1000
+        if (Number.isFinite(ms) && ms > 0) return Math.floor(ms / 1000)
+      }
+      // Naive YYYY-MM-DD HH:MM:SS (without timezone offset/Z) should always be
+      // interpreted in IST rather than the user's browser timezone.
+      const ymdNaive = s.match(
+        /^(\d{4})[/-](\d{2})[/-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/
+      )
+      if (ymdNaive) {
+        const [, yyyy, mm, dd, hh, min, sec = '00'] = ymdNaive
         const ms = Date.UTC(+yyyy, +mm - 1, +dd, +hh, +min, +sec) - IST_OFFSET * 1000
         if (Number.isFinite(ms) && ms > 0) return Math.floor(ms / 1000)
       }
@@ -313,6 +334,7 @@ export function ScalpChart({
   drawApiRef,
   themeId = 'vega',
   hideVolume = false,
+  volumeCandles = false,
   hideTimeAxis = false,
   hideLegend = false,
   priceAxisWidth,
@@ -356,6 +378,7 @@ export function ScalpChart({
   drawApiRef?: MutableRefObject<{ undo: () => void; clearAll: () => void } | null>
   themeId?: ScalpThemeId
   hideVolume?: boolean
+  volumeCandles?: boolean
   hideTimeAxis?: boolean
   hideLegend?: boolean
   priceAxisWidth?: number
@@ -379,6 +402,10 @@ export function ScalpChart({
   const syncingDrawToolRef = useRef(false)
   const candleRef = useRef<SeriesApi | null>(null)
   const volRef = useRef<SeriesApi | null>(null)
+  const volCandleKeyRef = useRef<string | null>(null)
+  const rvolMapRef = useRef<Map<number, number>>(new Map())
+  const volumeCandlesRef = useRef<boolean>(volumeCandles)
+  volumeCandlesRef.current = volumeCandles
   const priceLinesRef = useRef<IPrimitive[]>([])
   const indexLevelsPrimRef = useRef<{
     bg: NiftyLevelsPrimitive
@@ -521,9 +548,17 @@ export function ScalpChart({
       ariaLabel: `${symbol} ${exchange} price chart`,
     })
     chart.setDataContext({ symbol, exchange, interval })
+    ensureScalpVolumeCandleRegistered()
+    const volKey = volCandleKeyRef.current ?? allocateScalpVolKey()
+    volCandleKeyRef.current = volKey
     const candle = chart.addSeries('candlestick', {
       priceFormat: { type: 'price', precision: decimals, minMove: 10 ** -decimals },
     })
+    candle.applyOptions?.({ scalpVolKey: volKey } as Record<string, unknown>)
+    if (volumeCandlesRef.current && hasVolume(exchange) && typeof chart.setSeriesType === 'function') {
+      chart.setSeriesType(candle, SCALP_VOLUME_CANDLE_TYPE)
+      candle.applyOptions?.({ scalpVolKey: volKey } as Record<string, unknown>)
+    }
     // '' is the hidden overlay scale: the histogram sits under the candles and
     // draws no axis of its own, pinned to the bottom fifth.
     const vol = chart.addSeries('histogram', {
@@ -1030,6 +1065,9 @@ export function ScalpChart({
     // immediately so the canvas never blanks out waiting for a history refetch.
     if (loadedModelKeyRef.current === modelKey && sortedRef.current.length > 0) {
       const existing = sortedRef.current
+      const rvolMap = computeCausalRvolMap(existing, IST_OFFSET)
+      rvolMapRef.current = rvolMap
+      setSeriesRvolMap(volKey, rvolMap)
       candle.setData(existing.map(toBar))
       vol.setData(existing.map((k, i) => volumeBar(k, existing[i - 1]?.close)))
       applyInitialViewport(existing)
@@ -1039,6 +1077,7 @@ export function ScalpChart({
 
     return () => {
       for (const off of unsubs) off()
+      clearSeriesRvolMap(volKey)
       draggingRef.current = null
       lineByIdRef.current.clear()
       hoveredTimeRef.current = null
@@ -1116,6 +1155,9 @@ export function ScalpChart({
     readyRef.current = false
     loadedModelKeyRef.current = modelKey
     chart.setDataContext({ symbol, exchange, interval })
+    const emptyRvol = new Map<number, number>()
+    rvolMapRef.current = emptyRvol
+    if (volCandleKeyRef.current) setSeriesRvolMap(volCandleKeyRef.current, emptyRvol)
     candle.setData([])
     vol.setData([])
     setStatus('loading...')
@@ -1130,6 +1172,9 @@ export function ScalpChart({
       const idxMap = new Map<number, number>()
       arr.forEach((k, i) => idxMap.set(k.time, i))
       idxByTimeRef.current = idxMap
+      const rvolMap = computeCausalRvolMap(arr, IST_OFFSET)
+      rvolMapRef.current = rvolMap
+      if (volCandleKeyRef.current) setSeriesRvolMap(volCandleKeyRef.current, rvolMap)
 
       const range = preserveRange ? currentChart.getVisibleLogicalRange() : null
       currentCandle.setData(arr.map(toBar))
@@ -1273,7 +1318,8 @@ export function ScalpChart({
         if (disposed) return
         if (d.status !== 'success') {
           consecutiveErrors += 1
-          setStatus(`error: ${d.message || 'history failed'}`)
+          readyRef.current = true
+          setStatus(candlesRef.current.size ? '' : `error: ${d.message || 'history failed'}`)
           schedule(true)
           return
         }
@@ -1300,7 +1346,8 @@ export function ScalpChart({
       .catch(() => {
         if (!disposed) {
           consecutiveErrors += 1
-          setStatus('history fetch failed')
+          readyRef.current = true
+          setStatus(candlesRef.current.size ? '' : 'history fetch failed')
           schedule(true)
         }
       })
@@ -1330,6 +1377,19 @@ export function ScalpChart({
     if (!vol) return
     vol.applyOptions({ visible: hasVolume(exchange) && !hideVolume })
   }, [exchange, hideVolume])
+
+  useEffect(() => {
+    const chart = chartRef.current
+    const candle = candleRef.current
+    if (!chart || !candle || typeof chart.setSeriesType !== 'function') return
+    ensureScalpVolumeCandleRegistered()
+    const targetType =
+      volumeCandles && hasVolume(exchange) ? SCALP_VOLUME_CANDLE_TYPE : 'candlestick'
+    chart.setSeriesType(candle, targetType)
+    if (volCandleKeyRef.current) {
+      candle.applyOptions?.({ scalpVolKey: volCandleKeyRef.current } as Record<string, unknown>)
+    }
+  }, [exchange, volumeCandles])
 
   // Snap back to the default live-edge bar window when the host triggers alignNonce.
   useEffect(() => {
@@ -1738,10 +1798,15 @@ export function ScalpChart({
     if (!candle || !vol || !readyRef.current || ltp == null || !Number.isFinite(ltp) || ltp <= 0)
       return
 
-    const epochUtc = parseTickEpochSec(ts)
+    const parsedUtc = parseTickEpochSec(ts)
+    const nowUtc = Math.floor(Date.now() / 1000)
     const sec = intervalSecRef.current
-    const bucket = Math.floor((epochUtc + IST_OFFSET) / sec) * sec
+    // Guard against lagged LTT / skewed broker timestamps so live LTP ticks
+    // still update the active forming bar instead of silently freezing.
+    const epochUtc = Math.abs(parsedUtc - nowUtc) > 120 ? nowUtc : parsedUtc
+    const wallBucket = Math.floor((epochUtc + IST_OFFSET) / sec) * sec
     const cur = currentBucketRef.current
+    const bucket = cur != null && wallBucket < cur && nowUtc + IST_OFFSET >= cur ? cur : wallBucket
 
     let bar: Candle
     let isNew = false
@@ -1782,6 +1847,7 @@ export function ScalpChart({
       arr[arr.length - 1] = bar
     }
 
+    updateTailCausalRvol(rvolMapRef.current, arr, IST_OFFSET)
     candle.update(toBar(bar))
     vol.update(volumeBar(bar, arr[arr.length - 2]?.close))
     renderLegendRef.current()

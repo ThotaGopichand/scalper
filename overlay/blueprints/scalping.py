@@ -68,6 +68,15 @@ _exit_leg_locks: dict[tuple[str, str, str, str], threading.Lock] = {}
 _recent_full_exits: dict[tuple[str, str, str, str], float] = {}
 _close_all_lock = threading.Lock()
 
+# Hot-path caches for intraday static symbol metadata (lotsize, freeze_qty)
+# and today's tracked/first-trade SQLite flags so repeat scalps avoid DB commits.
+_SYM_META_TTL_SEC = 300.0
+_sym_meta_guard = threading.Lock()
+_sym_meta_cache: dict[tuple[str, str], tuple[float, int, int]] = {}
+_post_fill_guard = threading.Lock()
+_tracked_today_mem: set[tuple[str, str, str, str, str]] = set()
+_first_trade_today_mem: set[tuple[str, str]] = set()
+
 
 def _get_exit_leg_lock(mode: str, symbol: str, exchange: str, product: str) -> threading.Lock:
     key = (mode, exchange.upper(), symbol, product.upper())
@@ -181,15 +190,36 @@ def underlyings():
 
 def _build_chart_candles(rows: list, keep_days: int) -> tuple[str | None, list[dict]]:
     """Filter, bucket by IST date, and deduplicate valid OHLCV bars."""
-    by_date: dict[str, list] = {}
+    parsed_rows: list[tuple[int, dict]] = []
+    max_ts = 0
     for r in rows:
         ts = r.get("timestamp")
         if ts is None:
             continue
         try:
-            ts = int(float(ts))
+            ts_int = int(float(ts))
         except (TypeError, ValueError):
             continue
+        if ts_int > 1_000_000_000_000:
+            ts_int //= 1000
+        if ts_int <= 0:
+            continue
+        if ts_int > max_ts:
+            max_ts = ts_int
+        parsed_rows.append((ts_int, r))
+
+    if not parsed_rows:
+        return None, []
+
+    # Some broker data adapters (e.g. Dhan on UTC hosts) add +19800 to intraday
+    # history timestamps, placing bars +5h30m into the future relative to UTC
+    # live ticks and causing the frontend to discard every live tick as stale.
+    now_utc = int(time.time())
+    double_ist_shift = IST_OFFSET_SECONDS if max_ts > now_utc + 3600 else 0
+
+    by_date: dict[str, list] = {}
+    for ts_raw, r in parsed_rows:
+        ts = ts_raw - double_ist_shift if ts_raw - double_ist_shift > 0 else ts_raw
         ist_dt = datetime.fromtimestamp(ts, tz=pytz.utc).astimezone(IST)
         by_date.setdefault(ist_dt.strftime("%Y-%m-%d"), []).append((ts, r))
 
@@ -794,14 +824,15 @@ def _resolve_session_auth():
     return None, None, api_key, None, None
 
 
-def _validate_quantity(symbol: str, exchange: str, quantity: int) -> str | None:
-    """Validate order quantity against the symbol's lot size server-side.
+def _get_symbol_meta_cached(symbol: str, exchange: str) -> tuple[int, int]:
+    """Return (lotsize, freeze_qty) using a 5-minute in-memory cache."""
+    key = (symbol, exchange)
+    now_mono = time.monotonic()
+    with _sym_meta_guard:
+        cached = _sym_meta_cache.get(key)
+        if cached and now_mono < cached[0]:
+            return cached[1], cached[2]
 
-    Enforces the lot cap (MAX_LOTS) regardless of whether the client supplied
-    `lots`, requires the quantity to be a whole number of lots, and rejects
-    quantities above the exchange freeze limit. Returns an error string, or None
-    if the quantity is valid.
-    """
     from database.symbol import SymToken
     from database.symbol import db_session as symbol_session
 
@@ -811,25 +842,95 @@ def _validate_quantity(symbol: str, exchange: str, quantity: int) -> str | None:
         .first()
     )
     if not rec or not rec.lotsize or rec.lotsize <= 0:
+        return 0, 0
+
+    lotsize = int(rec.lotsize)
+    freeze = 0
+    try:
+        from database.qty_freeze_db import get_freeze_qty_for_option
+
+        raw_freeze = get_freeze_qty_for_option(symbol, exchange)
+        if raw_freeze and raw_freeze > 0:
+            freeze = int(raw_freeze)
+    except Exception as e:
+        logger.warning(f"Scalping freeze-qty lookup failed for {symbol}: {e}")
+
+    with _sym_meta_guard:
+        if len(_sym_meta_cache) > 512:
+            _sym_meta_cache.clear()
+        _sym_meta_cache[key] = (now_mono + _SYM_META_TTL_SEC, lotsize, freeze)
+    return lotsize, freeze
+
+
+def _validate_quantity(symbol: str, exchange: str, quantity: int) -> str | None:
+    """Validate order quantity against the symbol's lot size server-side.
+
+    Enforces the lot cap (MAX_LOTS) regardless of whether the client supplied
+    `lots`, requires the quantity to be a whole number of lots, and rejects
+    quantities above the exchange freeze limit. Returns an error string, or None
+    if the quantity is valid.
+    """
+    lotsize, freeze = _get_symbol_meta_cached(symbol, exchange)
+    if lotsize <= 0:
         return f"Unknown symbol or lot size unavailable: {symbol}"
 
-    lotsize = rec.lotsize
     if quantity % lotsize != 0:
         return f"quantity must be a whole number of lots (lot size {lotsize})"
     if quantity > MAX_LOTS * lotsize:
         return f"quantity exceeds the {MAX_LOTS}-lot cap"
 
-    # Exchange single-order freeze limit (best-effort; don't block on lookup error).
-    try:
-        from database.qty_freeze_db import get_freeze_qty_for_option
-
-        freeze = get_freeze_qty_for_option(symbol, exchange)
-        if freeze and freeze > 0 and quantity > freeze:
-            return f"quantity exceeds the exchange freeze limit ({freeze})"
-    except Exception as e:
-        logger.warning(f"Scalping freeze-qty lookup failed for {symbol}: {e}")
+    if freeze > 0 and quantity > freeze:
+        return f"quantity exceeds the exchange freeze limit ({freeze})"
 
     return None
+
+
+def _fast_exit_positionbook(
+    mode: str,
+    api_key: str,
+    auth_token=None,
+    broker=None,
+):
+    """Fetch position quantities without slow LTP/holdings backfill when on live Kotak.
+
+    Exit guards (`close_leg`, `close_all`, locked-account exit check) only need
+    live open quantities (`symbol`, `exchange`, `product`, `quantity`), not P&L
+    quotes. Kotak's standard `get_positions` runs `_backfill_ltp` (an extra
+    `get_multiquotes` HTTP roundtrip) + `_backfill_carry_cost`; reading raw
+    Kotak positions directly cuts 100-300ms off every Exit click while falling
+    back cleanly to `get_positionbook` for Sandbox and all other brokers.
+    """
+    from services.positionbook_service import get_positionbook
+
+    if mode == "live" and api_key:
+        try:
+            from database.auth_db import get_auth_token_broker
+
+            resolved_token, resolved_broker = get_auth_token_broker(api_key)
+            eff_broker = (broker or resolved_broker or "").strip().lower()
+            eff_token = auth_token or resolved_token
+            if eff_broker == "kotak" and eff_token:
+                from broker.kotak.api.order_api import get_api_response
+                from broker.kotak.mapping.order_data import (
+                    map_position_data,
+                    transform_positions_data,
+                )
+
+                raw = get_api_response("/quick/user/positions", eff_token)
+                if isinstance(raw, dict):
+                    if raw.get("status") == "error":
+                        return (
+                            False,
+                            {"status": "error", "message": raw.get("message", "Error fetching positions")},
+                            500,
+                        )
+                    mapped = map_position_data(raw)
+                    transformed = transform_positions_data(mapped)
+                    return True, {"status": "success", "data": transformed}, 200
+        except Exception as e:
+            logger.debug("Fast Kotak position lookup fell back to standard positionbook: %s", e)
+
+    return get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
 
 
 @scalping_bp.route("/scalping/api/order", methods=["POST"])
@@ -913,14 +1014,13 @@ def order():
             prefetched_quote = None
 
     if risk_state.get("is_locked"):
-        from services.positionbook_service import get_positionbook
         from services.scalping_risk_guard import is_reducing_order
 
         # Lock per-leg so concurrent exit requests when account is locked cannot both pass is_reducing_order
         with _get_exit_leg_lock(mode, symbol, exchange, product):
             allowing_exit = False
-            ok_p, posresp, _ = get_positionbook(
-                api_key=api_key, auth_token=auth_token, broker=broker
+            ok_p, posresp, _ = _fast_exit_positionbook(
+                mode=mode, api_key=api_key, auth_token=auth_token, broker=broker
             )
             if ok_p and isinstance(posresp, dict) and isinstance(posresp.get("data"), list):
                 allowing_exit = is_reducing_order(
@@ -956,8 +1056,20 @@ def order():
     if success:
         with _exit_locks_guard:
             _recent_full_exits.pop((mode, exchange, symbol, product), None)
-        track_symbol(symbol, exchange, product, mode=mode)
-        mark_first_trade_placed(mode=mode)
+        today_ist = datetime.now(IST).strftime("%Y-%m-%d")
+        t_key = (mode, today_ist, exchange, symbol, product)
+        f_key = (mode, today_ist)
+        with _post_fill_guard:
+            need_track = t_key not in _tracked_today_mem
+            need_first = f_key not in _first_trade_today_mem
+        if need_track:
+            if track_symbol(symbol, exchange, product, mode=mode):
+                with _post_fill_guard:
+                    _tracked_today_mem.add(t_key)
+        if need_first:
+            if mark_first_trade_placed(mode=mode) is not None:
+                with _post_fill_guard:
+                    _first_trade_today_mem.add(f_key)
         try:
             from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
@@ -1103,8 +1215,6 @@ def close_leg():
     if err:
         return jsonify(err), code
 
-    from services.positionbook_service import get_positionbook
-
     mode = _current_mode()
     leg_key = (mode, exchange, symbol, product)
     leg_lock = _get_exit_leg_lock(mode, symbol, exchange, product)
@@ -1122,8 +1232,8 @@ def close_leg():
                 }
             ), 200
 
-        ok_pos, pos_resp, _pc = get_positionbook(
-            api_key=api_key, auth_token=auth_token, broker=broker
+        ok_pos, pos_resp, _pc = _fast_exit_positionbook(
+            mode=mode, api_key=api_key, auth_token=auth_token, broker=broker
         )
         if not ok_pos or not isinstance(pos_resp, dict) or not isinstance(pos_resp.get("data"), list):
             msg = (
@@ -1216,7 +1326,6 @@ def execute_scalping_close_all(
 ) -> tuple[bool, dict, int]:
     """Close all open scalping positions for `mode`, clear SL/Spot triggers, freeze-safe."""
     from database.scalping_db import clear_index_triggers, delete_sl_state, get_tracked_symbols
-    from services.positionbook_service import get_positionbook
 
     with _close_all_lock:
         tracked = get_tracked_symbols(mode=mode)
@@ -1227,8 +1336,8 @@ def execute_scalping_close_all(
                 200,
             )
 
-        ok, posresp, _pc = get_positionbook(
-            api_key=api_key, auth_token=auth_token, broker=broker
+        ok, posresp, _pc = _fast_exit_positionbook(
+            mode=mode, api_key=api_key, auth_token=auth_token, broker=broker
         )
         if not ok or not isinstance(posresp, dict):
             msg = posresp.get("message") if isinstance(posresp, dict) else "positionbook unavailable"
@@ -1396,7 +1505,11 @@ def reset_tracked():
     """Clear the scalping list (e.g. session/day reset)."""
     from database.scalping_db import clear_tracked_symbols
 
-    return jsonify({"status": "success", "cleared": clear_tracked_symbols(mode=_current_mode())})
+    mode = _current_mode()
+    with _post_fill_guard:
+        for k in [k for k in _tracked_today_mem if k[0] == mode]:
+            _tracked_today_mem.discard(k)
+    return jsonify({"status": "success", "cleared": clear_tracked_symbols(mode=mode)})
 
 
 @scalping_bp.route("/scalping/api/sl", methods=["GET"])
