@@ -73,7 +73,7 @@ export function GamepadConfigDialog({
         onOpenChange(next)
       }}
     >
-      <DialogContent className="max-h-[88vh] max-w-lg overflow-hidden border-[#2D3137] bg-[#181C22] text-[#DFE2EB] flex flex-col">
+      <DialogContent className="st-panel max-h-[88vh] max-w-lg overflow-hidden border-[#2D3137] bg-[#181C22] text-[#DFE2EB] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-[#DFE2EB]">
             <Gamepad2 className="h-4 w-4 text-[#4EDEA3]" />

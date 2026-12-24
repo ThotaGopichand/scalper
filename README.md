@@ -1,35 +1,44 @@
 # OpenAlgo Scalper Edition
 
-A dedicated, ultra-fast F&O Options & Spot Discretionary Scalping Terminal built cleanly as a plug-and-play extension for [OpenAlgo](https://github.com/marketcalls/openalgo) — featuring **Desktop 3-Pane Split (`/scalping`)**, **Mobile PWA (`/m`)**, **Server-Side Spot Auto-Entry (`BUY ATM CE` / `PE`)**, **Per-Leg Spot SL/TP triggers**, **Interactive Chart SL/TP Dragging**, **Fullscreen Horizontal Drawing Tools**, **Gamepad/Controller Trading**, and **Custom Chart Themes**.
+An [OpenAlgo](https://github.com/marketcalls/openalgo) trading terminal for desktop and mobile. Compare call, spot and put charts, select strikes and review position protection without leaving the workspace.
 
-![Desktop 3-Pane Split Scalping Terminal](./docs/images/scalper/desktop-3pane.png)
+![Desktop workspace with three linked charts, an open position and the order dock](./docs/images/scalper/workspace.png)
 
-![Spot Auto-Entry Option-A 3-Line Visual Setup](./docs/images/scalper/spot-auto-entry-3lines.png)
+These previews use simulated quotes, fills and positions.
+
+- **Desktop** — Open `/scalping`. Press `Ctrl K` or `⌘ K` to find charts, books and settings. **Focus** hides secondary controls and keeps the instrument, product, manual arming and exits visible.
+- **Mobile** — Open `/m`. Tap the symbol to configure the instrument and product. Expand the open positions row to see each leg and its exit controls.
+- **Option chain** — Tap a premium to select a single leg or a strike to select both. Selection updates the charts and order tickets without placing an order.
+- **Session review** — Inspect closed trades, win rate and maximum drawdown before charges. Download the day's fills as CSV.
 
 <details>
-<summary>More Screenshots: Fullscreen Drawing Studio & Mobile PWA (/m)</summary>
+<summary>Mobile workspace, option chain and session review</summary>
 
-![Desktop Fullscreen Index Chart with Floating Drawing & Auto-Entry Toolbar](./docs/images/scalper/desktop-fullscreen-toolbar.png)
-
-| Mobile 2-Chart Split (`/m`) | Mobile 1-Chart Zen Dock (`/m`) |
+| Mobile workspace | Strike selection |
 | :---: | :---: |
-| <img src="./docs/images/scalper/mobile-2chart.png" alt="Mobile 2-Chart Split" width="280" /> | <img src="./docs/images/scalper/mobile-zen.png" alt="Mobile 1-Chart Zen Mode" width="280" /> |
+| <img src="./docs/images/scalper/mobile-workspace.png" alt="Phone with split charts and a collapsed position" width="280" /> | <img src="./docs/images/scalper/strike-picker.png" alt="Option chain with the active strike marked" width="260" /> |
+
+![Session review of simulated trades](./docs/images/scalper/session-review.png)
 
 </details>
 
----
-
 ## Before trading
 
-Run one OpenAlgo application worker. Test in **Sandbox** before using live orders. The screenshots below the introduction show the earlier layout.
+Run one OpenAlgo application worker. Test in **Sandbox** before using live orders.
 
-- The execution bar distinguishes the order mode from the price feed. It shows quote age, remaining daily loss allowance, open legs, saved stops and targets, and pending changes. Expand **Auto / Fills** for server entries and a chronological review of fills. Spread and stop estimates exclude slippage, charges and gaps.
+- The execution bar distinguishes the order mode from the price feed. It shows quote age, remaining daily loss allowance, open legs, saved stops and targets, and pending changes. Expand **Auto** for server entries and a chronological review of fills. Spread and stop estimates exclude slippage, charges and gaps.
 - Manual orders start disarmed after a reload or mode change. Existing server entries can still fire. Cancel them individually and check for server confirmation.
 - **F6** attempts to close tracked positions in this mode. **F7** requests broker-wide order cancellation after confirmation. **Pause & exit** pauses new scalper entries, clears pending spot entries, attempts to cancel known in-flight scalper entry orders, then verifies tracked exits. It does not cancel unrelated broker orders. **Resume entries** leaves manual orders disarmed.
 - A saved stop requires a working server monitor and feed. It is not an exchange-native order. A matching broker status and position quantity are required to confirm a fill. Delayed responses, partial fills or stale books can leave a position without its requested protection. Check the broker order book, open quantity and stop immediately after any warning.
 - Order receipts, per-leg locks and the emergency pause are local to one process. They reset on restart. An unknown order ID blocks further scalper orders for that leg. Verify and resolve outstanding orders directly with the broker before restarting or retrying. Do not use multiple workers or switch modes while an order is in flight.
 
 ## Quick Install & Run
+
+The commands below clone the default branch. To test this redesign before it is merged, clone the review branch instead and then run the installer from the appropriate section.
+
+```bash
+git clone --branch fix/scalper-execution-safety https://github.com/ThotaGopichand/scalper.git
+```
 
 This repository contains **only** the Scalper package (`overlay/`), screenshots (`docs/`), feature documentation ([SCALPER_FEATURES.md](./SCALPER_FEATURES.md)), and an automatic installer (`install.py`) that wires everything safely into OpenAlgo (creating a full `.scalper_backup/` so you can uninstall cleanly at any time).
 
@@ -87,7 +96,7 @@ python3 scalper/install.py --openalgo /path/to/openalgo --uninstall
 
 ## Full Feature Breakdown
 
-See **[SCALPER_FEATURES.md](./SCALPER_FEATURES.md)** for complete details across Desktop, Mobile PWA, Server-Side Spot Auto-Entry, Per-Leg Spot SL/TP, Fullscreen Drawing Studio (`Rect`, plain-number `Pts`, `H-Line`), Chart Palettes, Cost Estimator, Positions/Orders/Trades Drawer, and Gamepad/Keyboard bindings.
+See **[SCALPER_FEATURES.md](./SCALPER_FEATURES.md)** for complete details across Desktop, Mobile PWA, Server-Side Spot Auto-Entry, Per-Leg Spot SL/TP, Fullscreen Drawing Studio (`Rect`, plain-number `Pts`, `H-Line`), Chart Palettes, Session Review, Positions/Orders/Trades Drawer, and Gamepad/Keyboard bindings.
 
 ## Requirements
 

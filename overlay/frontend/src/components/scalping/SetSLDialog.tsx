@@ -170,7 +170,7 @@ export function SetSLDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+      <DialogContent className="st-panel max-w-md border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
         <DialogHeader>
           <DialogTitle className="font-mono text-sm text-[#DFE2EB]">
             SL · Target · Trailing — {leg?.symbol ?? ''}

@@ -1,4 +1,4 @@
-export type ScalpThemeId = 'vega' | 'oled' | 'emerald' | 'slate' | 'ice' | 'indigo'
+export type ScalpThemeId = 'carbon' | 'vega' | 'oled' | 'emerald' | 'slate' | 'ice' | 'indigo'
 
 export interface ScalpChartPalette {
   id: ScalpThemeId
@@ -18,6 +18,20 @@ export interface ScalpChartPalette {
 export const SCALP_THEME_STORAGE_KEY = 'scalping.chartTheme'
 
 export const SCALP_THEMES: readonly ScalpChartPalette[] = [
+  {
+    id: 'carbon',
+    name: 'Carbon',
+    hint: 'Graphite · Jade and coral',
+    background: '#0c1016',
+    grid: '#1c232d',
+    axisText: '#98a7b9',
+    axisLine: '#242e3a',
+    paneSeparator: '#242e3a',
+    crosshair: '#9baabd',
+    crosshairLabelBackground: '#233143',
+    upColor: '#34c9a1',
+    downColor: '#f37280',
+  },
   {
     id: 'vega',
     name: 'VegaScalp',
@@ -115,7 +129,7 @@ export function loadScalpThemeId(): ScalpThemeId {
   } catch {
     // ignore storage failures
   }
-  return 'vega'
+  return 'carbon'
 }
 
 export function saveScalpThemeId(id: ScalpThemeId): void {

@@ -30,19 +30,20 @@ const KEYBOARD_GROUPS: Array<{
   {
     title: 'Fast Order Execution',
     items: [
-      { keys: '↑ / ↓', desc: 'Buy / Exit Call (CE) — or Buy / Sell single leg' },
-      { keys: '→ / ←', desc: 'Buy / Exit Put (PE)' },
-      { keys: 'F6', desc: 'Exit All open scalping positions' },
-      { keys: 'F7', desc: 'Cancel All open orders' },
+      { keys: '↑ / ↓', desc: 'Buy / sell call, or buy / sell a single instrument' },
+      { keys: '→ / ←', desc: 'Buy / sell put' },
+      { keys: 'F6', desc: 'Exit scalper positions' },
+      { keys: 'F7', desc: 'Confirm canceling all broker orders across strategies' },
     ],
   },
   {
     title: 'Positions, Books & Capital',
     items: [
-      { keys: 'P', desc: 'Toggle Positions tab' },
-      { keys: 'O', desc: 'Toggle Orders tab' },
-      { keys: 'T', desc: 'Toggle Trades & Scorecard tab' },
-      { keys: 'C', desc: 'Toggle Capital, Buying Power & Charges tab' },
+      { keys: 'Ctrl / ⌘ K', desc: 'Find workspace tools' },
+      { keys: 'P', desc: 'Open Positions' },
+      { keys: 'O', desc: 'Open Orders' },
+      { keys: 'T', desc: 'Open Trades & Scorecard' },
+      { keys: 'C', desc: 'Open Capital, Buying Power & Charges' },
     ],
   },
   {
@@ -81,7 +82,7 @@ export function ScalpingGuideDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88vh] max-w-2xl flex-col overflow-hidden border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+      <DialogContent className="st-panel flex max-h-[88vh] max-w-2xl flex-col overflow-hidden border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-sm font-bold text-[#DFE2EB]">
             <ShieldAlert className="h-4 w-4 text-[#4EDEA3]" />
@@ -89,7 +90,9 @@ export function ScalpingGuideDialog({
           </DialogTitle>
           <DialogDescription className="text-xs text-[#86948A]">
             Server-enforced daily risk protection rules
-            {compact ? ' active on Mobile & Desktop.' : ', keyboard hotkeys, and controller bindings.'}
+            {compact
+              ? ' active on Mobile & Desktop.'
+              : ', keyboard hotkeys, and controller bindings.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -126,10 +129,13 @@ export function ScalpingGuideDialog({
                 </div>
                 <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
                   <div className="text-[9px] uppercase text-[#86948A]">
-                    2% Loss / Reset ({streakPct}%)
+                    Loss threshold ({streakPct}%)
                   </div>
                   <div className="font-bold text-[#FFB95F]">
-                    ₹{(cap * (streakPct / 100)).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    ₹
+                    {(cap * (streakPct / 100)).toLocaleString('en-IN', {
+                      maximumFractionDigits: 0,
+                    })}
                   </div>
                 </div>
                 <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
@@ -154,9 +160,11 @@ export function ScalpingGuideDialog({
                   2. {maxStreak}-Loss Streak Lock (−{streakPct}%):
                 </span>{' '}
                 Any {maxStreak} consecutive closed round-trip trades losing{' '}
-                <span className="font-mono text-[#FFB4AB]">≥ {streakPct}%</span> of capital locks new
-                entries today. Only a closed win of{' '}
-                <span className="font-mono text-[#4EDEA3]">≥ +{riskGuard?.reset_win_pct ?? 2}%</span>{' '}
+                <span className="font-mono text-[#FFB4AB]">≥ {streakPct}%</span> of capital locks
+                new entries today. Only a closed win of{' '}
+                <span className="font-mono text-[#4EDEA3]">
+                  ≥ +{riskGuard?.reset_win_pct ?? 2}%
+                </span>{' '}
                 resets the streak.
               </li>
               <li className="rounded border border-[#2D3137]/60 bg-[#10141A] px-2.5 py-1.5">
@@ -167,14 +175,14 @@ export function ScalpingGuideDialog({
                 <span className="font-mono text-[#EF4444]">
                   −{riskGuard?.max_daily_loss_pct ?? 20}%
                 </span>
-                , the server automatically exits all open scalping positions, clears Spot
-                Entry/SL/TP triggers, and locks entries for the rest of the day.
+                , the server locks entries and attempts to close open scalper positions. Verify
+                fills and remaining protection with the broker.
               </li>
               <li className="rounded border border-[#2D3137]/60 bg-[#10141A] px-2.5 py-1.5">
-                <span className="font-semibold text-[#4EDEA3]">4. Exits Always Stay Open:</span>{' '}
-                When locked, new entries &amp; Spot Auto-Entries return <span className="font-mono">403</span>,
-                while closing/reducing exits (<span className="font-mono">Exit, Exit 50%, F6</span>)
-                are never blocked.
+                <span className="font-semibold text-[#4EDEA3]">4. Closing positions</span> Use the
+                leg or scalper exit controls to reduce positions during a lock. Disarming manual
+                orders leaves automatic entries active. Check the Auto list before leaving the
+                terminal.
               </li>
             </ul>
           </section>
@@ -186,6 +194,10 @@ export function ScalpingGuideDialog({
                 <Keyboard className="h-3.5 w-3.5 text-[#4EDEA3]" />
                 Keyboard Shortcuts
               </div>
+              <p className="text-xs">
+                Arrow keys send orders when manual trading is armed. A sell order can open a short
+                position. Close dialogs and leave text fields before using shortcuts.
+              </p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {KEYBOARD_GROUPS.map((grp) => (
                   <div

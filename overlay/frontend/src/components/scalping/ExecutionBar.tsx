@@ -27,15 +27,16 @@ export function QuoteDetails({
     cfg.slOn && ltp ? Number(cfg.slValue) * (cfg.slUnit === 'PCT' ? ltp / 100 : 1) * quantity : 0
   return (
     <span className="block text-[11px] tabular-nums text-[#b4bfce]">
-      {spread !== null ? 'Spread ' + spread : 'Spread —'}
+      {spread !== null ? `Spread ${spread}` : 'Spread —'}
       {Number.isFinite(loss) && loss > 0
-        ? ' · SL ≈ ₹' + Math.round(loss).toLocaleString('en-IN')
+        ? ` · SL ≈ ₹${Math.round(loss).toLocaleString('en-IN')}`
         : ''}
     </span>
   )
 }
 
 type Props = {
+  compact?: boolean
   rows: Row[]
   risk: Risk | null
   unavailable: boolean
@@ -87,6 +88,7 @@ function FillReplay({ trades }: { trades: Trade[] }) {
 
 export function ExecutionBar(p: Props) {
   const [now, setNow] = useState(Date.now)
+  const [expanded, setExpanded] = useState(false)
   const [details, setDetails] = useState(false)
   const [working, setWorking] = useState(false)
   const [notice, setNotice] = useState('')
@@ -95,11 +97,6 @@ export function ExecutionBar(p: Props) {
     const id = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(id)
   }, [])
-  useEffect(() => {
-    setPause(false)
-    setNotice('')
-    setDetails(false)
-  }, [p.mode])
   const paused = pause || Boolean(p.risk?.entries_paused)
   const age = p.lastTick ? Math.max(0, (now - p.lastTick) / 1000) : null
   const left =
@@ -134,6 +131,7 @@ export function ExecutionBar(p: Props) {
       p.onRefresh()
     }
   }
+  const missingStops = p.rows.filter((r) => !r.sl).length
   const alert = [
     p.warning,
     p.unavailable ? 'Risk unavailable · entries disabled' : '',
@@ -149,40 +147,39 @@ export function ExecutionBar(p: Props) {
   const ctl =
     'rounded border border-[#384451] bg-[#202833] px-2 py-1 hover:bg-[#313d49] disabled:opacity-50 pointer-coarse:min-h-11'
   return (
-    <section
-      aria-label="Execution and protection"
-      className="shrink-0 border-y border-[#343d49] bg-[#141a22] px-2 text-[12px] tabular-nums text-[#dce4ed]"
-    >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 whitespace-nowrap py-1 sm:flex-nowrap">
+    <section aria-label="Execution and protection" className="st-status" data-details={details}>
+      <div className="st-summary">
         <span
           className={p.mode === 'live' ? 'font-bold text-[#ffabb0]' : 'font-bold text-amber-300'}
         >
           Orders · {p.mode === 'live' ? 'LIVE' : 'Sandbox'}
         </span>
-        <div className="order-last flex min-w-0 grow basis-full items-center gap-x-3 overflow-x-auto sm:order-none sm:basis-0">
-          {p.armed ? (
-            <button
-              type="button"
-              className={ctl + ' font-semibold text-amber-300'}
-              onClick={p.onDisarm}
-            >
-              Disarm manual
-            </button>
-          ) : (
-            <span>Manual off</span>
-          )}
+        <div className="st-metrics">
+          {!p.compact &&
+            (p.armed ? (
+              <button
+                type="button"
+                className={`${ctl} font-semibold text-amber-300`}
+                onClick={p.onDisarm}
+              >
+                Disarm manual
+              </button>
+            ) : (
+              <span>Manual off</span>
+            ))}
           <span className={age === null || age > 5 ? 'text-amber-300' : 'text-[#61e7bd]'}>
-            Feed · {p.feed} · {age === null ? '—' : age.toFixed(1) + 's'}
+            {!p.compact ? 'Feed · ' : ''}
+            {p.feed} · {age === null ? '—' : `${age.toFixed(1)}s`}
           </span>
           <span>
-            Loss room {left === null ? '—' : '₹' + Math.round(left).toLocaleString('en-IN')}
+            Loss room {left === null ? '—' : `₹${Math.round(left).toLocaleString('en-IN')}`}
           </span>
           {p.orderMs !== null && <span>Fill check {p.orderMs} ms</span>}
           {p.slip && <span>Slippage {p.slip}</span>}
         </div>
         <button
           type="button"
-          className={ctl + ' ml-auto ' + (p.entries.length ? 'text-amber-300' : '')}
+          className={`${ctl} ml-auto ${p.entries.length ? 'text-amber-300' : ''}`}
           aria-expanded={details}
           onClick={() => setDetails((v) => !v)}
         >
@@ -191,7 +188,7 @@ export function ExecutionBar(p: Props) {
         </button>
         <button
           type="button"
-          className="shrink-0 rounded bg-[#701a28] px-3 py-1 font-semibold text-rose-100 pointer-coarse:min-h-11"
+          className="st-pause"
           disabled={working}
           onClick={() => emergency(false)}
         >
@@ -199,10 +196,7 @@ export function ExecutionBar(p: Props) {
         </button>
       </div>
       {(alert || p.pending.length > 0 || paused) && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-1 pb-1 text-amber-300"
-        >
+        <output className="flex flex-wrap items-center justify-between gap-1 pb-1 text-amber-300">
           {[paused ? 'Entries paused' : '', ...new Set(p.pending), alert]
             .filter(Boolean)
             .join(' · ')}
@@ -216,10 +210,10 @@ export function ExecutionBar(p: Props) {
               Resume entries
             </button>
           )}
-        </div>
+        </output>
       )}
       {details && (
-        <div className="max-h-36 overflow-auto">
+        <div className="st-fill-detail">
           {p.entries.map((e) => (
             <div key={e.entryId} className="flex items-center justify-between gap-2 py-1">
               <span>
@@ -241,8 +235,32 @@ export function ExecutionBar(p: Props) {
           <FillReplay trades={p.trades} />
         </div>
       )}
-      {!!p.rows.length && (
-        <div className="max-h-28 overflow-auto">
+      {p.compact && !!p.rows.length && (
+        <button
+          type="button"
+          className="st-peek"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <strong>
+            {p.rows.length} open · {p.rows.length === 1 ? p.rows[0].symbol : 'View positions'}
+          </strong>
+          <span className={missingStops ? 'text-amber-300' : 'st-gain'}>
+            {p.rows.length === 1 ? (
+              <>
+                SL {p.rows[0].sl || '—'} · TP {p.rows[0].target || '—'}
+              </>
+            ) : missingStops ? (
+              `${missingStops} without SL`
+            ) : (
+              'All SL saved'
+            )}{' '}
+            {expanded ? '▴' : '▾'}
+          </span>
+        </button>
+      )}
+      {!!p.rows.length && (!p.compact || expanded) && (
+        <div className="st-open-legs">
           {p.rows.map((r) => {
             const lot = p.lotSize(r)
             const profit = r.avgPrice > 0 && r.ltp > 0 && (r.ltp - r.avgPrice) * r.netQty > 0
@@ -251,7 +269,7 @@ export function ExecutionBar(p: Props) {
               v != null && v > 0 ? v.toFixed(priceDecimals(r.exchange)) : '—'
             return (
               <div
-                key={r.exchange + ':' + r.symbol + ':' + r.product}
+                key={`${r.exchange}:${r.symbol}:${r.product}`}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#303945] py-1"
               >
                 <strong>
@@ -290,7 +308,7 @@ export function ExecutionBar(p: Props) {
                   <button
                     type="button"
                     disabled={p.busy}
-                    className={ctl + ' text-rose-300'}
+                    className={`${ctl} text-rose-300`}
                     onClick={() => p.onExit(r)}
                   >
                     Exit leg

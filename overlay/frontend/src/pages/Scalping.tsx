@@ -1,3 +1,26 @@
+import { atmStrike, buildLeg } from '@/lib/scalpingChain'
+import { isTodayTs } from '@/lib/scalpingBooks'
+import {
+  ArmButton,
+  SizeControl,
+  Price,
+  Mark,
+  CommandMenu,
+  SessionReview,
+  StrikePicker,
+  money,
+} from '@/components/scalping/WorkspaceTools'
+import {
+  ChartNoAxesCombined,
+  Rows3,
+  PanelsTopLeft,
+  Scan,
+  ShieldCheck,
+  Search,
+  ArrowUpRight,
+} from 'lucide-react'
+import { Clock, DayRange } from '@/components/scalping/WorkspaceTools'
+import { BarChart2, Wallet, AlignEndHorizontal, NotebookText, ChevronDown } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -28,7 +51,7 @@ import { type QuotesData, tradingApi } from '@/api/trading'
 import { ChartDrawToolbar } from '@/components/scalping/ChartDrawToolbar'
 import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { ExecutionBar, QuoteDetails } from '@/components/scalping/ExecutionBar'
-import { CostEstimate } from '@/components/scalping/CostEstimate'
+
 import { GamepadConfigDialog } from '@/components/scalping/GamepadConfigDialog'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import {
@@ -41,7 +64,7 @@ import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scal
 import { ScalpingGuideDialog } from '@/components/scalping/ScalpingGuideDialog'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { newEntryId, SpotEntryDialog } from '@/components/scalping/SpotEntryDialog'
-import { Button } from '@/components/ui/button'
+
 import {
   loadScalpFeedbackEnabled,
   saveScalpFeedbackEnabled,
@@ -57,7 +80,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
+
 import { useGamepadScalper } from '@/hooks/useGamepadScalper'
 import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
@@ -93,7 +116,6 @@ import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import type {
-  OptionChainRow,
   OptionType,
   ScalpingAction,
   ScalpingPositionRow,
@@ -127,15 +149,6 @@ const DEFAULT_UNDERLYING: Record<string, string> = {
 }
 
 const isEquityExchange = (e: ScalpingExchange) => e === 'NSE' || e === 'BSE'
-
-const isTodayTs = (ts?: string): boolean => {
-  if (!ts) return true
-  const todayKey = new Date().toLocaleDateString('en-CA')
-  if (/^\d{4}-\d{2}-\d{2}/.test(ts)) return ts.slice(0, 10) === todayKey
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return true
-  return d.toLocaleDateString('en-CA') === todayKey
-}
 
 const BOOK_EVENTS = [
   'order_event',
@@ -189,31 +202,6 @@ function apiErrorMessage(e: unknown): string {
   return err.response?.data?.message || err.message || 'Order failed'
 }
 
-function formatInr(amount: number): string {
-  return `₹${amount.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`
-}
-
-function buildLeg(
-  row: OptionChainRow | undefined,
-  type: 'ce' | 'pe',
-  foExchange: string
-): SelectedLeg | null {
-  if (!row) return null
-  const leg = row[type]
-  if (!leg?.symbol) return null
-  return {
-    symbol: leg.symbol,
-    exchange: foExchange,
-    optionType: type.toUpperCase() as 'CE' | 'PE',
-    strike: row.strike,
-    lotsize: leg.lotsize ?? 0,
-    tickSize: leg.tick_size ?? 0,
-  }
-}
-
 export default function Scalping() {
   const apiKey = useAuthStore((s) => s.apiKey)
   const brokerName = useAuthStore((s) => s.user?.broker)
@@ -245,6 +233,11 @@ export default function Scalping() {
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null)
   const [chartTf, setChartTf] = useState<string>(loadChartTf)
   const [alignNonce, setAlignNonce] = useState(0)
+
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [chainOpen, setChainOpen] = useState(false)
+  const [volume, setVolume] = useState(true)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('positions')
   const [guideOpen, setGuideOpen] = useState(false)
@@ -286,7 +279,10 @@ export default function Scalping() {
   const [predefTgtUnit, setPredefTgtUnit] = useState<'PTS' | 'PCT'>('PTS')
   const [predefTrailStep, setPredefTrailStep] = useState('')
 
+  const previousMode = useRef(appMode)
   useEffect(() => {
+    if (previousMode.current === appMode) return
+    previousMode.current = appMode
     setArmed(false)
     setArmedEntryPick(null)
     setSlip('')
@@ -407,8 +403,9 @@ export default function Scalping() {
   }
 
   useEffect(() => {
-    if (chainResp?.atm_strike == null || chain.length === 0) return
-    const atm = String(chainResp.atm_strike)
+    const initial = atmStrike(chain, chainResp?.underlying_ltp, chainResp?.atm_strike)
+    if (initial == null) return
+    const atm = String(initial)
     const strikes = new Set(chain.map((r) => String(r.strike)))
     setCeStrike((prev) => (prev && strikes.has(prev) ? prev : atm))
     setPeStrike((prev) => (prev && strikes.has(prev) ? prev : atm))
@@ -540,11 +537,27 @@ export default function Scalping() {
     if (ceLeg) add(ceLeg.symbol, ceLeg.exchange)
     if (peLeg) add(peLeg.symbol, peLeg.exchange)
     if (singleLeg) add(singleLeg.symbol, singleLeg.exchange)
+    if (chainOpen)
+      for (const row of chain) {
+        if (row.ce?.symbol && row.ce.exists !== false) add(row.ce.symbol, foExchange)
+        if (row.pe?.symbol && row.pe.exists !== false) add(row.pe.symbol, foExchange)
+      }
     for (const p of positions) {
       if (Number(p.quantity) !== 0) add(p.symbol, p.exchange)
     }
     return list
-  }, [optionsMode, underlyingSym, underlyingExch, ceLeg, peLeg, singleLeg, positions])
+  }, [
+    optionsMode,
+    underlyingSym,
+    underlyingExch,
+    ceLeg,
+    peLeg,
+    singleLeg,
+    positions,
+    chainOpen,
+    chain,
+    foExchange,
+  ])
 
   const {
     data: marketData,
@@ -584,16 +597,16 @@ export default function Scalping() {
         .catch(() => {})
     }
     fetchMq()
-    if (isAuthenticated)
+    if (isAuthenticated && !chainOpen)
       return () => {
         cancelled = true
       }
-    const id = window.setInterval(fetchMq, 30_000)
+    const id = window.setInterval(fetchMq, chainOpen ? 5000 : 30_000)
     return () => {
       cancelled = true
       window.clearInterval(id)
     }
-  }, [apiKey, symbolsKey, isAuthenticated])
+  }, [apiKey, symbolsKey, isAuthenticated, chainOpen])
 
   const getTick = useCallback(
     (symbol: string, exchangeName: string): TickView | undefined => {
@@ -612,6 +625,7 @@ export default function Scalping() {
   )
 
   const underlyingTick = getTick(underlyingSym, underlyingExch)
+  const atmNow = atmStrike(chain, underlyingTick?.ltp, chainResp?.atm_strike)
   const ceTick = ceLeg ? getTick(ceLeg.symbol, ceLeg.exchange) : undefined
   const peTick = peLeg ? getTick(peLeg.symbol, peLeg.exchange) : undefined
   const singleTick = singleLeg ? getTick(singleLeg.symbol, singleLeg.exchange) : undefined
@@ -755,7 +769,7 @@ export default function Scalping() {
   )
   const openPositionRows = useMemo(() => positionRows.filter((r) => r.netQty !== 0), [positionRows])
   const openPositionsCount = openPositionRows.length
-  const netQty = positionRows.reduce((a, r) => a + r.netQty, 0)
+
   const mtm = positionRows.reduce((a, r) => a + r.totalPnl, 0)
 
   const [slDialogTarget, setSlDialogTarget] = useState<SLTarget | null>(null)
@@ -1124,9 +1138,12 @@ export default function Scalping() {
     ]
   )
 
-  const openLegSL = (leg: SelectedLeg | null, prodOverride?: ScalpingProduct) => {
-    if (leg) setSlDialogTarget({ ...leg, product: prodOverride ?? product })
-  }
+  const openLegSL = useCallback(
+    (leg: SelectedLeg | null, prodOverride?: ScalpingProduct) => {
+      if (leg) setSlDialogTarget({ ...leg, product: prodOverride ?? product })
+    },
+    [product]
+  )
 
   const lastEntrySideRef = useRef<OptionType>('CE')
   const lastFireRef = useRef(0)
@@ -1230,9 +1247,9 @@ export default function Scalping() {
           const fill = Number(res.fill_price)
           setSlip(
             fill > 0 && legLtp
-              ? ((fill - legLtp) * (action === 'BUY' ? 1 : -1)).toFixed(
+              ? `${((fill - legLtp) * (action === 'BUY' ? 1 : -1)).toFixed(
                   priceDecimals(leg.exchange)
-                ) + ' pts'
+                )} pts`
               : ''
           )
           if (!res.reduction && res.confirmed && useThemeStore.getState().appMode === appMode)
@@ -1334,7 +1351,7 @@ export default function Scalping() {
         triggerScalpCue('exit')
         reloadRules()
         if (res.remaining_quantity)
-          showToast.warning('Partial exit. Remaining quantity ' + res.remaining_quantity, 'orders')
+          showToast.warning(`Partial exit. Remaining quantity ${res.remaining_quantity}`, 'orders')
         refreshBooks()
         return res.confirmed === true && res.remaining_quantity === 0
       } catch (e) {
@@ -1495,12 +1512,12 @@ export default function Scalping() {
 
   const snapToAtm = useCallback(
     (side: OptionType) => {
-      if (chainResp?.atm_strike == null) return
-      const atm = String(chainResp.atm_strike)
+      if (atmNow == null) return
+      const atm = String(atmNow)
       if (side === 'CE') setCeStrike(atm)
       else setPeStrike(atm)
     },
-    [chainResp]
+    [atmNow]
   )
 
   const selectInstrumentSlot = useCallback(
@@ -1595,7 +1612,21 @@ export default function Scalping() {
   // Global keyboard shortcuts (arrows + F6/F7 + P/O/T/C/chart hotkeys)
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (e.repeat) return
+      if (e.repeat || e.defaultPrevented || e.isComposing) return
+      if (document.querySelector('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]'))
+        return
+      if (
+        e.target instanceof Element &&
+        e.target.closest(
+          'input,textarea,select,[contenteditable=true],[role=combobox],[role=slider]'
+        )
+      )
+        return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !maximizedPane) {
+        e.preventDefault()
+        setMenuOpen(true)
+        return
+      }
       if (e.key === 'Escape') {
         if (guideOpen) {
           setGuideOpen(false)
@@ -1614,19 +1645,9 @@ export default function Scalping() {
           return
         }
       }
-      if (
-        e.defaultPrevented ||
-        e.ctrlKey ||
-        e.metaKey ||
-        e.altKey ||
-        e.shiftKey ||
-        (e.target instanceof Element &&
-          e.target.closest(
-            'input,textarea,select,[contenteditable=true],[role=combobox],[role=slider]'
-          )) ||
-        document.querySelector('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]')
-      )
+      if (e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && !['?', '+', '_'].includes(e.key)))
         return
+      if (e.key === ' ' && e.target instanceof Element && e.target.closest('button,a')) return
       if (e.key === 'F6') {
         e.preventDefault()
         doCloseAll()
@@ -1770,6 +1791,13 @@ export default function Scalping() {
   // Gamepad / Joystick dispatch
   const handleGamepadAction = useCallback(
     (action: GamepadActionId) => {
+      if (
+        document.querySelector('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]') ||
+        document.activeElement?.closest(
+          'input,textarea,select,[contenteditable=true],[role=combobox],[role=slider]'
+        )
+      )
+        return
       if (action === 'toggle_arm') {
         const next = !controllerArmed
         setControllerArmed(next)
@@ -1780,8 +1808,6 @@ export default function Scalping() {
         showToast.warning('Controller MUTED — press Start (#9) to arm', 'orders')
         return
       }
-      if (document.querySelector('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]'))
-        return
       switch (action) {
         case 'buy_ce':
           void submitOrder(isSingle ? singleLeg : ceLeg, 'BUY')
@@ -1869,848 +1895,508 @@ export default function Scalping() {
   const peLotsQty = isEquityExch ? equityShares : lots * (peLeg?.lotsize || 0)
   const singleQty = isEquityExch ? equityShares : lots * (singleLeg?.lotsize || 0)
 
-  const spotUp = (underlyingTick?.change_percent ?? underlyingTick?.change ?? 0) >= 0
   const spotDec = priceDecimals(underlyingExch)
   const ceDec = priceDecimals(ceLeg?.exchange ?? foExchange)
   const peDec = priceDecimals(peLeg?.exchange ?? foExchange)
   const predefActive = predefSlOn || predefTgtOn
 
+  const actions = [
+    { label: 'Positions', hint: 'P', run: () => toggleDrawerTab('positions') },
+    { label: 'Orders', hint: 'O', run: () => toggleDrawerTab('orders') },
+    { label: 'Trades', hint: 'T', run: () => toggleDrawerTab('trades') },
+    { label: 'Capital and charges', hint: 'C', run: () => toggleDrawerTab('capital') },
+    { label: 'Session review', run: () => setReviewOpen(true) },
+    { label: 'Option chain', disabled: !optionsMode, run: () => setChainOpen(true) },
+    {
+      label: 'Configure spot entry',
+      disabled: !optionsMode || !expiry || !underlyingSym || riskLocked,
+      run: () => setSpotEntryOpen(true),
+    },
+    {
+      label: 'Configure spot SL / TP',
+      disabled: !optionsMode || !underlyingSym || !openPositionsCount,
+      run: () => setIndexTriggerOpen(true),
+    },
+    { label: 'Volume', active: volume, run: () => setVolume((v) => !v) },
+    { label: 'Focus charts', active: focused, run: () => setFocused((v) => !v) },
+    { label: 'Gamepad settings', run: () => setControllerDialogOpen(true) },
+    { label: 'Shortcuts and risk rules', run: () => setGuideOpen(true) },
+    ...CHART_TIMEFRAMES.map((tf) => ({
+      label: `Timeframe ${tf}`,
+      active: tf === chartTf,
+      run: () => setChartTf(tf),
+    })),
+  ]
+  const focusButton = (
+    <button
+      type="button"
+      className="st-btn"
+      aria-pressed={focused}
+      title="Toggle focus mode"
+      onClick={() => setFocused((v) => !v)}
+    >
+      <Scan size={16} />
+      {focused ? 'Show tools' : 'Focus'}
+    </button>
+  )
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#10141A] text-[#DFE2EB] select-none">
-      {/* Slim Single-Line Top Strip */}
-      <header
-        hidden={focused}
-        className={
-          focused
-            ? 'hidden'
-            : 'shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2'
-        }
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to="/dashboard"
-            title="Back to Dashboard"
-            className="inline-flex h-7 items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#86948A] hover:text-[#DFE2EB]"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
+    <div className="st-terminal st-desktop" data-focused={focused}>
+      {!focused && (
+        <nav className="st-rail" aria-label="Terminal navigation">
+          <Link to="/dashboard" title="Back to dashboard" aria-label="Dashboard">
+            <Mark />
           </Link>
-
-          <div className="flex items-center gap-1.5">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isAuthenticated ? 'bg-[#10B981]' : isConnected ? 'bg-[#F59E0B]' : 'bg-[#EF4444]'
-              }`}
-              title={
-                isFallbackMode ? 'Polling (REST)' : isAuthenticated ? 'Live WebSocket' : 'Offline'
-              }
-            />
-            <span className="font-mono text-[11px] font-semibold text-[#86948A]">
-              {isFallbackMode ? 'REST' : isAuthenticated ? 'Feed · WS' : 'Feed off'}
-            </span>
-          </div>
-
-          <Select value={exchange} onValueChange={(v) => setExchange(v as ScalpingExchange)}>
-            <SelectTrigger className="h-7 w-[74px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-              {EXCHANGES.map((x) => (
-                <SelectItem key={x} value={x} className="font-mono text-xs">
-                  {x}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={segment}
-            onValueChange={(v) => {
-              const nextSeg = v as Segment
-              setSegment(nextSeg)
-              if (nextSeg === 'OPTIONS') {
-                setInstrument(null)
-              } else {
-                setCeStrike('')
-                setPeStrike('')
-              }
-            }}
+          <button
+            type="button"
+            title="Find a view · Ctrl K"
+            aria-label="Find tools"
+            onClick={() => setMenuOpen(true)}
           >
-            <SelectTrigger className="h-7 w-[92px] border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-              {isEquityExch ? (
-                <SelectItem value="EQUITY" className="text-xs">
-                  Equity
-                </SelectItem>
-              ) : (
-                <>
-                  <SelectItem value="OPTIONS" className="text-xs">
-                    Options
-                  </SelectItem>
-                  <SelectItem value="FUTURES" className="text-xs">
-                    Futures
-                  </SelectItem>
-                </>
-              )}
-            </SelectContent>
-          </Select>
-
-          {isEquityExch ? (
-            <div className="relative">
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={instrument?.symbol ?? 'Search stock…'}
-                className="h-7 w-40 border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB] placeholder:text-[#86948A]"
-              />
-              {equityResults.length > 0 && (
-                <div className="absolute left-0 z-30 mt-1 max-h-60 w-60 overflow-auto rounded border border-[#2D3137] bg-[#181C22] shadow-lg">
-                  {equityResults.slice(0, 25).map((r) => (
-                    <button
-                      type="button"
-                      key={`${r.exchange}:${r.symbol}`}
-                      className="block w-full px-2.5 py-1.5 text-left font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31]"
-                      onClick={() => {
-                        setInstrument(r)
-                        setSearchQuery('')
-                      }}
-                    >
-                      {r.symbol}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="relative">
-              <Input
-                value={underlyingOpen ? underlyingQuery : underlying}
-                placeholder="Underlying…"
-                onFocus={() => {
-                  setUnderlyingQuery('')
-                  setUnderlyingOpen(true)
-                }}
-                onChange={(e) => setUnderlyingQuery(e.target.value)}
-                onBlur={() => window.setTimeout(() => setUnderlyingOpen(false), 150)}
-                className="h-7 w-32 border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs font-semibold text-[#DFE2EB]"
-              />
-              {underlyingOpen && underlyingMatches.length > 0 && (
-                <div className="absolute left-0 z-30 mt-1 max-h-72 w-44 overflow-auto rounded border border-[#2D3137] bg-[#181C22] shadow-lg">
-                  {underlyingMatches.map((nm) => (
-                    <button
-                      type="button"
-                      key={nm}
-                      className={`block w-full px-2.5 py-1.5 text-left font-mono text-xs hover:bg-[#262A31] ${
-                        nm === underlying ? 'bg-[#262A31] text-[#4EDEA3]' : 'text-[#DFE2EB]'
-                      }`}
-                      onMouseDown={(ev) => ev.preventDefault()}
-                      onClick={() => {
-                        setUnderlying(nm)
-                        setUnderlyingQuery('')
-                        setUnderlyingOpen(false)
-                        setExpiry('')
-                        setCeStrike('')
-                        setPeStrike('')
-                        setInstrument(null)
-                      }}
-                    >
-                      {nm}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {optionsMode && (
-            <Select value={expiry} onValueChange={setExpiry} disabled={!underlying}>
-              <SelectTrigger className="h-7 w-[108px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
-                <SelectValue placeholder="Expiry" />
+            <Search />
+          </button>
+          <i />
+          <button
+            type="button"
+            title="Option chain"
+            aria-label="Option chain"
+            disabled={!optionsMode}
+            onClick={() => setChainOpen(true)}
+          >
+            <Rows3 />
+          </button>
+          <button
+            type="button"
+            title="Positions · P"
+            aria-label="Positions"
+            onClick={() => toggleDrawerTab('positions')}
+          >
+            <PanelsTopLeft />
+            {openPositionsCount > 0 && <b>{openPositionsCount}</b>}
+          </button>
+          <button
+            type="button"
+            title="Orders · O"
+            aria-label="Orders"
+            onClick={() => toggleDrawerTab('orders')}
+          >
+            <NotebookText />
+          </button>
+          <button
+            type="button"
+            title="Session review"
+            aria-label="Session review"
+            onClick={() => setReviewOpen(true)}
+          >
+            <ChartNoAxesCombined />
+          </button>
+          <button
+            type="button"
+            title="Capital and charges · C"
+            aria-label="Capital"
+            onClick={() => toggleDrawerTab('capital')}
+          >
+            <Wallet />
+          </button>
+          <div />
+          <button
+            type="button"
+            aria-label="Gamepad settings"
+            aria-pressed={gamepad.connected && controllerArmed}
+            title={
+              gamepad.connected
+                ? controllerArmed
+                  ? 'Gamepad armed'
+                  : 'Gamepad muted'
+                : 'Gamepad settings'
+            }
+            onClick={() => setControllerDialogOpen(true)}
+          >
+            <Gamepad2 />
+          </button>
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-pressed={soundEnabled}
+            aria-label="Toggle sound and haptics"
+            title="Sound and haptics"
+          >
+            {soundEnabled ? <Volume2 /> : <VolumeX />}
+          </button>
+          <button
+            type="button"
+            title="Shortcuts and risk rules"
+            aria-label="Shortcuts and risk rules"
+            onClick={() => setGuideOpen(true)}
+          >
+            <HelpCircle />
+          </button>
+          <Link to="/dashboard" title="Back to dashboard" aria-label="Back to dashboard">
+            <ArrowLeft />
+          </Link>
+        </nav>
+      )}
+      <div className="st-content">
+        <header className="st-head">
+          <div className="st-brand">Scalper</div>
+          <div className="st-instruments">
+            <Select value={exchange} onValueChange={(v) => setExchange(v as ScalpingExchange)}>
+              <SelectTrigger className="h-7 w-[74px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
+                <SelectValue />
               </SelectTrigger>
               <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                {expiries.map((e) => (
-                  <SelectItem key={e} value={e} className="font-mono text-xs">
-                    {e}
+                {EXCHANGES.map((x) => (
+                  <SelectItem key={x} value={x} className="font-mono text-xs">
+                    {x}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          )}
 
-          {!isEquityExch && segment === 'FUTURES' && (
             <Select
-              value={instrument?.symbol ?? ''}
-              disabled={!underlying || futContracts.length === 0}
-              onValueChange={(sym) => {
-                const c = futContracts.find((x) => x.symbol === sym)
-                if (c) {
-                  setInstrument({
-                    symbol: c.symbol,
-                    exchange,
-                    lotsize: c.lotsize,
-                    name: underlying,
-                  })
+              value={segment}
+              onValueChange={(v) => {
+                const nextSeg = v as Segment
+                setSegment(nextSeg)
+                if (nextSeg === 'OPTIONS') {
+                  setInstrument(null)
+                } else {
+                  setCeStrike('')
+                  setPeStrike('')
                 }
               }}
             >
-              <SelectTrigger className="h-7 w-[112px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
-                <SelectValue placeholder="Expiry" />
+              <SelectTrigger className="h-7 w-[92px] border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB]">
+                <SelectValue />
               </SelectTrigger>
               <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                {futContracts.map((c) => (
-                  <SelectItem key={c.symbol} value={c.symbol} className="font-mono text-xs">
-                    {c.expiry}
+                {isEquityExch ? (
+                  <SelectItem value="EQUITY" className="text-xs">
+                    Equity
                   </SelectItem>
-                ))}
+                ) : (
+                  <>
+                    <SelectItem value="OPTIONS" className="text-xs">
+                      Options
+                    </SelectItem>
+                    <SelectItem value="FUTURES" className="text-xs">
+                      Futures
+                    </SelectItem>
+                  </>
+                )}
               </SelectContent>
             </Select>
-          )}
 
-          <div className="inline-flex items-center rounded border border-[#2D3137] bg-[#10141A] p-0.5">
-            {CHART_TIMEFRAMES.map((tf) => (
-              <button
-                type="button"
-                key={tf}
-                onClick={() => setChartTf(tf)}
-                className={`rounded-sm px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors ${
-                  chartTf === tf
-                    ? 'bg-[#3C4A42] text-[#4EDEA3]'
-                    : 'text-[#86948A] hover:text-[#DFE2EB]'
-                }`}
+            {isEquityExch ? (
+              <div className="relative">
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={instrument?.symbol ?? 'Search stock…'}
+                  className="h-7 w-40 border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB] placeholder:text-[#86948A]"
+                />
+                {equityResults.length > 0 && (
+                  <div className="absolute left-0 z-30 mt-1 max-h-60 w-60 overflow-auto rounded border border-[#2D3137] bg-[#181C22] shadow-lg">
+                    {equityResults.slice(0, 25).map((r) => (
+                      <button
+                        type="button"
+                        key={`${r.exchange}:${r.symbol}`}
+                        className="block w-full px-2.5 py-1.5 text-left font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31]"
+                        onClick={() => {
+                          setInstrument(r)
+                          setSearchQuery('')
+                        }}
+                      >
+                        {r.symbol}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="relative">
+                <Input
+                  value={underlyingOpen ? underlyingQuery : underlying}
+                  placeholder="Underlying…"
+                  aria-label="Underlying"
+                  onFocus={() => {
+                    setUnderlyingQuery('')
+                    setUnderlyingOpen(true)
+                  }}
+                  onChange={(e) => setUnderlyingQuery(e.target.value)}
+                  onBlur={() => window.setTimeout(() => setUnderlyingOpen(false), 150)}
+                  className="h-7 w-32 border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs font-semibold text-[#DFE2EB]"
+                />
+                {underlyingOpen && underlyingMatches.length > 0 && (
+                  <div className="absolute left-0 z-30 mt-1 max-h-72 w-44 overflow-auto rounded border border-[#2D3137] bg-[#181C22] shadow-lg">
+                    {underlyingMatches.map((nm) => (
+                      <button
+                        type="button"
+                        key={nm}
+                        className={`block w-full px-2.5 py-1.5 text-left font-mono text-xs hover:bg-[#262A31] ${
+                          nm === underlying ? 'bg-[#262A31] text-[#4EDEA3]' : 'text-[#DFE2EB]'
+                        }`}
+                        onMouseDown={(ev) => ev.preventDefault()}
+                        onClick={() => {
+                          setUnderlying(nm)
+                          setUnderlyingQuery('')
+                          setUnderlyingOpen(false)
+                          setExpiry('')
+                          setCeStrike('')
+                          setPeStrike('')
+                          setInstrument(null)
+                        }}
+                      >
+                        {nm}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {optionsMode && (
+              <Select value={expiry} onValueChange={setExpiry} disabled={!underlying}>
+                <SelectTrigger className="h-7 w-[108px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
+                  <SelectValue placeholder="Expiry" />
+                </SelectTrigger>
+                <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+                  {expiries.map((e) => (
+                    <SelectItem key={e} value={e} className="font-mono text-xs">
+                      {e}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+
+            {!isEquityExch && segment === 'FUTURES' && (
+              <Select
+                value={instrument?.symbol ?? ''}
+                disabled={!underlying || futContracts.length === 0}
+                onValueChange={(sym) => {
+                  const c = futContracts.find((x) => x.symbol === sym)
+                  if (c) {
+                    setInstrument({
+                      symbol: c.symbol,
+                      exchange,
+                      lotsize: c.lotsize,
+                      name: underlying,
+                    })
+                  }
+                }}
               >
-                {tf}
-              </button>
-            ))}
+                <SelectTrigger className="h-7 w-[112px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
+                  <SelectValue placeholder="Expiry" />
+                </SelectTrigger>
+                <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+                  {futContracts.map((c) => (
+                    <SelectItem key={c.symbol} value={c.symbol} className="font-mono text-xs">
+                      {c.expiry}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </div>
-
-          {!isSingle && (
+          <div className="st-account">
             <button
               type="button"
-              onClick={() => setAlignNonce((n) => n + 1)}
-              title="Align all 3 charts to the latest 60 candles"
-              className="h-7 rounded border border-[#2D3137] bg-[#10141A] px-2 font-mono text-[11px] font-semibold text-[#86948A] transition-colors hover:border-[#4EDEA3]/50 hover:text-[#4EDEA3]"
+              className="st-palette"
+              aria-label="Search workspace"
+              onClick={() => setMenuOpen(true)}
             >
-              Align
+              <Search size={14} />
+              <span>Find tools</span>
+              <kbd>Ctrl K</kbd>
             </button>
-          )}
-
-          <ChartThemePicker value={chartTheme} onChange={setChartTheme} />
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={product} onValueChange={(v) => setProduct(v as ScalpingProduct)}>
-            <SelectTrigger className="h-7 w-[78px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-              <SelectItem value="MIS" className="font-mono text-xs">
-                MIS
-              </SelectItem>
-              {segment !== 'EQUITY' && (
-                <SelectItem value="NRML" className="font-mono text-xs">
-                  NRML
-                </SelectItem>
-              )}
-              {segment === 'EQUITY' && (
-                <SelectItem value="CNC" className="font-mono text-xs">
-                  CNC
-                </SelectItem>
-              )}
-            </SelectContent>
-          </Select>
-
-          <Popover>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium ${
-                  predefActive
-                    ? 'border-[#4EDEA3]/60 bg-[#3C4A42]/50 text-[#4EDEA3]'
-                    : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
-                }`}
-              >
-                <SlidersHorizontal className="h-3 w-3" />
-                SL/TGT
-              </button>
-            </PopoverTrigger>
-            <PopoverContent className="w-64 space-y-3 border-[#2D3137] bg-[#181C22] p-3 text-[#DFE2EB]">
-              <div className="text-xs font-semibold">Auto SL &amp; Target on Entry</div>
-              <div className="flex items-center gap-1.5">
-                <Checkbox checked={predefSlOn} onCheckedChange={(v) => setPredefSlOn(v === true)} />
-                <span className="w-10 text-xs text-[#86948A]">SL</span>
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  disabled={!predefSlOn}
-                  value={predefSlValue}
-                  onChange={(e) => setPredefSlValue(e.target.value)}
-                  placeholder="0"
-                  className="h-7 w-20 border-[#2D3137] bg-[#10141A] text-xs"
-                />
-                <Select
-                  value={predefSlUnit}
-                  onValueChange={(v) => setPredefSlUnit(v as 'PTS' | 'PCT')}
+            <Clock />
+            <button className="st-mtm" onClick={() => setReviewOpen(true)} type="button">
+              <small>Session P&amp;L</small>
+              <strong className={mtm >= 0 ? 'st-gain' : 'st-loss'}>{money(mtm)}</strong>
+            </button>
+            <ArmButton armed={armed} onChange={setArmed} locked={riskLocked} />
+          </div>
+          {focused && focusButton}
+        </header>
+        {!focused && (
+          <div className="st-toolbar">
+            <div className="st-tabs">
+              {CHART_TIMEFRAMES.map((tf) => (
+                <button
+                  type="button"
+                  key={tf}
+                  aria-pressed={tf === chartTf}
+                  onClick={() => setChartTf(tf)}
                 >
-                  <SelectTrigger className="h-7 w-16 border-[#2D3137] bg-[#10141A] text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                    <SelectItem value="PTS">Pts</SelectItem>
-                    <SelectItem value="PCT">%</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Checkbox
-                  checked={predefTgtOn}
-                  onCheckedChange={(v) => setPredefTgtOn(v === true)}
-                />
-                <span className="w-10 text-xs text-[#86948A]">TGT</span>
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  disabled={!predefTgtOn}
-                  value={predefTgtValue}
-                  onChange={(e) => setPredefTgtValue(e.target.value)}
-                  placeholder="0"
-                  className="h-7 w-20 border-[#2D3137] bg-[#10141A] text-xs"
-                />
-                <Select
-                  value={predefTgtUnit}
-                  onValueChange={(v) => setPredefTgtUnit(v as 'PTS' | 'PCT')}
+                  {tf}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="st-tool"
+              aria-pressed={volume}
+              onClick={() => setVolume((v) => !v)}
+              title="Toggle volume"
+            >
+              <BarChart2 size={15} />
+              Vol
+            </button>
+            {optionsMode && (
+              <>
+                <button
+                  type="button"
+                  className="st-tool"
+                  title="Align all panes"
+                  onClick={() => setAlignNonce((n) => n + 1)}
                 >
-                  <SelectTrigger className="h-7 w-16 border-[#2D3137] bg-[#10141A] text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                    <SelectItem value="PTS">Pts</SelectItem>
-                    <SelectItem value="PCT">%</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-[62px] pl-5 text-xs text-[#86948A]">Trail</span>
-                <Input
-                  type="number"
-                  inputMode="decimal"
-                  disabled={!predefSlOn}
-                  value={predefTrailStep}
-                  onChange={(e) => setPredefTrailStep(e.target.value)}
-                  placeholder="0 (optional step)"
-                  className="h-7 flex-1 border-[#2D3137] bg-[#10141A] text-xs"
-                />
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          <button
-            type="button"
-            onClick={() => setControllerDialogOpen(true)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded border px-2 font-mono text-[11px] font-semibold ${
-              gamepad.connected
-                ? controllerArmed
-                  ? 'border-[#10B981]/60 bg-[#003824] text-[#4EDEA3]'
-                  : 'border-[#F59E0B]/60 bg-[#2A1700] text-[#FFB95F]'
-                : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
-            }`}
-            title="Configure Gamepad / Joystick bindings"
-          >
-            <Gamepad2 className="h-3.5 w-3.5" />
-            {gamepad.connected ? (controllerArmed ? 'PAD ARMED' : 'PAD MUTED') : 'PAD'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setGuideOpen(true)}
-            title="View Keyboard Shortcuts, Controller Bindings & Risk Guard Rules (?)"
-            aria-label="Shortcuts and Risk Guard rules"
-            className="inline-flex h-7 items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] px-2 font-mono text-[11px] font-semibold text-[#86948A] transition-colors hover:border-[#4EDEA3]/50 hover:text-[#DFE2EB]"
-          >
-            <HelpCircle className="h-3.5 w-3.5 text-[#4EDEA3]" />
-            <span className="hidden lg:inline">Rules</span>
-          </button>
-
-          <span
-            className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
-              appMode === 'analyzer' ? 'bg-[#2A1700] text-[#FFB95F]' : 'bg-[#93000A] text-[#FFDAD6]'
-            }`}
-          >
-            {appMode === 'analyzer' ? 'Sandbox' : 'Live'}
-          </span>
-
-          <label className="flex cursor-pointer items-center gap-1.5 rounded border border-[#2D3137] bg-[#10141A] px-2 py-0.5">
-            <Switch checked={armed} onCheckedChange={setArmed} />
-            <span
-              className={`font-mono text-[11px] font-bold ${
-                armed ? 'text-[#EF4444]' : 'text-[#86948A]'
-              }`}
-            >
-              {armed ? 'ARMED' : 'Manual off'}
-            </span>
-          </label>
-        </div>
-      </header>
-
-      <RiskLockBanner riskGuard={riskGuard} />
-
-      {/* Feed Warning Banner (only if not authenticated) */}
-      {!isAuthenticated && (
-        <div className="shrink-0 border-b border-[#EF4444]/40 bg-[#93000A]/30 px-3 py-1 text-center text-xs text-[#FFB4AB]">
-          {isFallbackMode
-            ? 'WebSocket paused — using REST quote polling.'
-            : isConnected
-              ? 'Reconnecting live market-data stream…'
-              : 'Market-data feed disconnected — reconnecting…'}
-        </div>
-      )}
-
-      {/* Full-Height Chart Workspace */}
-      <main className="flex-1 min-h-0 overflow-y-auto bg-[#0A0E14] p-1.5 md:overflow-hidden">
-        <Suspense
-          fallback={<div className="h-full w-full rounded border border-[#2D3137] bg-[#10141A]" />}
-        >
-          {isSingle ? (
-            <section
-              className={
-                maximizedPane === 'SINGLE'
-                  ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
-                  : `flex h-full flex-col overflow-hidden rounded border bg-[#10141A] ${
-                      singlePos ? 'border-[#10B981]/60' : 'border-[#2D3137]'
-                    }`
-              }
-            >
-              {maximizedPane !== 'SINGLE' && (
-                <div className="flex shrink-0 items-center justify-between border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-[#DFE2EB]">
-                      {singleLeg?.symbol ?? 'Select instrument'} · {chartTf}
-                    </span>
-                    {singlePos && (
-                      <button
-                        type="button"
-                        onClick={() => setDrawerOpen(true)}
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                          singlePos.totalPnl >= 0
-                            ? 'bg-[#003824] text-[#4EDEA3]'
-                            : 'bg-[#410002] text-[#FFB4AB]'
-                        }`}
-                      >
-                        {singlePos.netQty > 0 ? `+${singlePos.netQty}` : singlePos.netQty} ·{' '}
-                        {singlePos.totalPnl >= 0 ? '+' : ''}
-                        {singlePos.totalPnl.toFixed(0)}
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-semibold text-[#4EDEA3] tabular-nums">
-                      {singleTick?.ltp != null
-                        ? singleTick.ltp.toFixed(priceDecimals(singleLeg?.exchange))
-                        : '—'}
-                    </span>
-                    {singleLeg && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openLegSL(singleLeg, singlePos?.product as ScalpingProduct | undefined)
-                        }
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                          (singleEffectiveSL ?? singleSL)
-                            ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
-                            : 'border-[#2D3137] bg-[#10141A] text-[#DFE2EB] hover:bg-[#262A31]'
-                        }`}
-                      >
-                        {(singleEffectiveSL ?? singleSL)
-                          ? formatSLBadge(
-                              singleEffectiveSL ?? singleSL,
-                              priceDecimals(singleLeg.exchange)
-                            )
-                          : 'Set SL'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      title="Maximize chart fullscreen with drawing tools"
-                      onClick={() => {
-                        setDrawTool(null)
-                        setArmedEntryPick(null)
-                        setMaximizedPane('SINGLE')
-                      }}
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
-                    >
-                      <Maximize2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              )}
-              <div className="relative flex-1 min-h-0">
-                {maximizedPane === 'SINGLE' && (
-                  <ChartDrawToolbar
-                    title={singleLeg?.symbol ?? 'Chart'}
-                    ltpText={
-                      singleTick?.ltp != null
-                        ? singleTick.ltp.toFixed(priceDecimals(singleLeg?.exchange))
-                        : undefined
+                  <AlignEndHorizontal size={15} />
+                  Align
+                </button>
+                <span className="st-sep" />
+                <button type="button" className="st-tool" onClick={() => setChainOpen(true)}>
+                  <Rows3 size={15} />
+                  Chain
+                </button>
+                <button
+                  type="button"
+                  className="st-tool"
+                  title="Show open interest"
+                  aria-pressed={showOiProfile}
+                  onClick={() => setShowOiProfile((v) => !v)}
+                >
+                  OI
+                </button>
+                <button
+                  type="button"
+                  className="st-tool"
+                  title="Show index level markers"
+                  aria-pressed={showIndexLevels}
+                  onClick={() => setShowIndexLevels((v) => !v)}
+                >
+                  Levels
+                </button>
+                <span className="st-sep" />
+                <button
+                  type="button"
+                  className="st-tool"
+                  disabled={!underlyingSym || !expiry || riskLocked}
+                  onClick={() => setSpotEntryOpen(true)}
+                >
+                  <ArrowUpRight size={15} />
+                  Auto entry{activeSpotEntries.length ? ` · ${activeSpotEntries.length}` : ''}
+                </button>
+                <button
+                  type="button"
+                  className="st-tool"
+                  disabled={!underlyingSym || openPositionsCount === 0}
+                  onClick={() => setIndexTriggerOpen(true)}
+                >
+                  <ShieldCheck size={15} />
+                  Spot SL/TP
+                  {activeSpotTriggerItems.length ? ` · ${activeSpotTriggerItems.length}` : ''}
+                </button>
+              </>
+            )}
+            <div className="st-spacer" />
+            {optionsMode && (
+              <label className="st-ratio">
+                Spot {centerWidth}%
+                <input
+                  type="range"
+                  aria-label="Spot pane width"
+                  value={centerWidth}
+                  min={26}
+                  max={60}
+                  step={2}
+                  onChange={(e) => {
+                    setCenterWidth(+e.target.value)
+                    try {
+                      localStorage.setItem('scalping.centerWidth', e.target.value)
+                    } catch {
+                      /* session only */
                     }
-                    activeTool={drawTool}
-                    onSelectTool={(t) => {
-                      setArmedEntryPick(null)
-                      setDrawTool(t)
-                    }}
-                    onUndo={() => singleDrawApiRef.current?.undo()}
-                    onClearDrawings={() => singleDrawApiRef.current?.clearAll()}
-                    onExitMaximize={() => {
-                      setMaximizedPane(null)
-                      setDrawTool(null)
-                      setArmedEntryPick(null)
-                    }}
-                  />
-                )}
-                <ScalpChart
-                  symbol={singleLeg?.symbol ?? ''}
-                  exchange={singleLeg?.exchange ?? ''}
-                  interval={chartTf}
-                  title={segment === 'EQUITY' ? 'Equity' : 'Futures'}
-                  showOhlc={false}
-                  visibleBars={80}
-                  positionLine={toPositionLine(
-                    singlePos,
-                    singleEffectiveSL ?? singleSL,
-                    singleLeg?.tickSize
-                  )}
-                  onUpdateLevels={
-                    singleLeg && singlePos
-                      ? (patch) =>
-                          handleChartLevelUpdate(
-                            singleLeg,
-                            singlePos,
-                            singleEffectiveSL ?? singleSL,
-                            patch
-                          )
-                      : undefined
-                  }
-                  onClearLevel={
-                    singleEffectiveSL || singleSL
-                      ? (which) => handleChartLevelClear(singleEffectiveSL ?? singleSL, which)
-                      : undefined
-                  }
-                  onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
-                  enableDrawings={maximizedPane === 'SINGLE'}
-                  activeDrawTool={maximizedPane === 'SINGLE' ? drawTool : null}
-                  onDrawToolChange={setDrawTool}
-                  drawApiRef={singleDrawApiRef}
-                  themeId={chartTheme}
+                  }}
                 />
-              </div>
-            </section>
-          ) : (
-            <div
-              className="grid h-full grid-cols-1 gap-1.5 md:grid-cols-[var(--scalp-panes)]"
-              style={
-                {
-                  '--scalp-panes': 'minmax(0,1fr) ' + centerWidth + '% minmax(0,1fr)',
-                } as React.CSSProperties
-              }
-            >
-              {/* LEFT PANE: CALL (CE) */}
+              </label>
+            )}
+            <ChartThemePicker value={chartTheme} onChange={setChartTheme} />
+            {focusButton}
+          </div>
+        )}
+        <RiskLockBanner riskGuard={riskGuard} />
+
+        {/* Feed Warning Banner (only if not authenticated) */}
+        {!isAuthenticated && (
+          <div className="shrink-0 border-b border-[#EF4444]/40 bg-[#93000A]/30 px-3 py-1 text-center text-xs text-[#FFB4AB]">
+            {isFallbackMode
+              ? 'WebSocket paused — using REST quote polling.'
+              : isConnected
+                ? 'Reconnecting live market-data stream…'
+                : 'Market-data feed disconnected — reconnecting…'}
+          </div>
+        )}
+
+        {/* Full-Height Chart Workspace */}
+        <main className="st-stage">
+          <Suspense
+            fallback={
+              <div className="h-full w-full rounded border border-[#2D3137] bg-[#10141A]" />
+            }
+          >
+            {isSingle ? (
               <section
-                aria-label="Call option chart"
                 className={
-                  maximizedPane === 'CE'
+                  maximizedPane === 'SINGLE'
                     ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
-                    : `flex min-h-0 flex-col overflow-hidden rounded border bg-[#10141A] transition-colors ${
-                        cePos ? 'border-[#10B981]/60' : 'border-[#2D3137]'
+                    : `flex h-full flex-col overflow-hidden rounded border bg-[#10141A] ${
+                        singlePos ? 'border-[#10B981]/60' : 'border-[#2D3137]'
                       }`
                 }
               >
-                {maximizedPane !== 'CE' && (
-                  <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[#2D3137] bg-[#181C22] px-2 py-1">
-                    <div className="flex min-w-0 items-center gap-1">
-                      <span className="rounded bg-[#003824] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#4EDEA3]">
-                        CE
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => stepStrike('CE', -1)}
-                        disabled={chain.length === 0}
-                        aria-label="Previous Call strike"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31] disabled:opacity-40"
-                      >
-                        −
-                      </button>
-                      <Select
-                        value={ceStrike}
-                        onValueChange={setCeStrike}
-                        disabled={chain.length === 0}
-                      >
-                        <SelectTrigger className="h-6 w-[108px] border-[#2D3137] bg-[#10141A] px-1.5 font-mono text-xs font-semibold text-[#DFE2EB]">
-                          <SelectValue placeholder="Strike" />
-                        </SelectTrigger>
-                        <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                          {chain.map((r) => (
-                            <SelectItem
-                              key={`ce-${r.strike}`}
-                              value={String(r.strike)}
-                              className="font-mono text-xs"
-                            >
-                              {r.strike} {r.ce.label ? `(${r.ce.label})` : ''}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <button
-                        type="button"
-                        onClick={() => stepStrike('CE', 1)}
-                        disabled={chain.length === 0}
-                        aria-label="Next Call strike"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31] disabled:opacity-40"
-                      >
-                        +
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => snapToAtm('CE')}
-                        disabled={chainResp?.atm_strike == null}
-                        title="Snap Call to ATM"
-                        className="h-6 rounded border border-[#2D3137] bg-[#10141A] px-1.5 font-mono text-[10px] font-semibold text-[#86948A] hover:text-[#4EDEA3]"
-                      >
-                        ATM
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {cePos && (
+                {maximizedPane !== 'SINGLE' && (
+                  <div className="st-chart-head" data-kind="SINGLE">
+                    <div>
+                      <b className="st-badge">{segment}</b>
+                      <strong>{singleLeg?.symbol ?? 'Choose a contract'}</strong>
+                      <div className="st-spacer" />
+                      {singleLeg && (
                         <button
                           type="button"
-                          onClick={() => setDrawerOpen(true)}
-                          title="Open position for Call leg"
-                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                            cePos.totalPnl >= 0
-                              ? 'bg-[#003824] text-[#4EDEA3]'
-                              : 'bg-[#410002] text-[#FFB4AB]'
-                          }`}
-                        >
-                          {cePos.netQty > 0 ? `+${cePos.netQty}` : cePos.netQty} ·{' '}
-                          {cePos.totalPnl >= 0 ? '+' : ''}
-                          {cePos.totalPnl.toFixed(0)}
-                        </button>
-                      )}
-                      {ceLeg && (
-                        <button
-                          type="button"
+                          className="st-sl"
                           onClick={() =>
-                            openLegSL(ceLeg, cePos?.product as ScalpingProduct | undefined)
+                            openLegSL(singleLeg, singlePos?.product as ScalpingProduct | undefined)
                           }
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            (ceEffectiveSL ?? ceSL)
-                              ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
-                              : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
-                          }`}
                         >
-                          {formatSLBadge(ceEffectiveSL ?? ceSL)}
+                          {formatSLBadge(singleEffectiveSL ?? singleSL)}
                         </button>
                       )}
-                      <span className="font-mono text-xs font-bold text-[#4EDEA3] tabular-nums">
-                        {ceTick?.ltp != null ? ceTick.ltp.toFixed(ceDec) : '—'}
-                      </span>
                       <button
                         type="button"
-                        title="Maximize Call chart fullscreen with drawing tools"
+                        title="Maximize Instrument chart"
                         onClick={() => {
                           setDrawTool(null)
                           setArmedEntryPick(null)
-                          setMaximizedPane('CE')
+                          setMaximizedPane('SINGLE')
                         }}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
                       >
-                        <Maximize2 className="h-3 w-3" />
+                        <Maximize2 size={15} />
                       </button>
+                    </div>
+                    <div>
+                      <Price tick={singleTick} exchange={singleLeg?.exchange} />
+                      <div className="st-spacer" />
+                      <DayRange tick={singleTick} />
                     </div>
                   </div>
                 )}
                 <div className="relative flex-1 min-h-0">
-                  {maximizedPane === 'CE' && (
+                  {maximizedPane === 'SINGLE' && (
                     <ChartDrawToolbar
-                      title={ceLeg?.symbol ?? 'Call (CE)'}
-                      ltpText={ceTick?.ltp != null ? ceTick.ltp.toFixed(ceDec) : undefined}
-                      activeTool={drawTool}
-                      onSelectTool={(t) => {
-                        setArmedEntryPick(null)
-                        setDrawTool(t)
-                      }}
-                      onUndo={() => ceDrawApiRef.current?.undo()}
-                      onClearDrawings={() => ceDrawApiRef.current?.clearAll()}
-                      onExitMaximize={() => {
-                        setMaximizedPane(null)
-                        setDrawTool(null)
-                        setArmedEntryPick(null)
-                      }}
-                    />
-                  )}
-                  <ScalpChart
-                    symbol={ceLeg?.symbol ?? ''}
-                    exchange={ceLeg?.exchange ?? ''}
-                    interval={chartTf}
-                    title="Call (CE)"
-                    showOhlc={false}
-                    visibleBars={60}
-                    linkGroup={chartLinkGroup}
-                    alignNonce={alignNonce}
-                    positionLine={toPositionLine(cePos, ceEffectiveSL ?? ceSL, ceLeg?.tickSize)}
-                    onUpdateLevels={
-                      ceLeg && cePos
-                        ? (patch) =>
-                            handleChartLevelUpdate(ceLeg, cePos, ceEffectiveSL ?? ceSL, patch)
-                        : undefined
-                    }
-                    onClearLevel={
-                      ceEffectiveSL || ceSL
-                        ? (which) => handleChartLevelClear(ceEffectiveSL ?? ceSL, which)
-                        : undefined
-                    }
-                    onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
-                    enableDrawings={maximizedPane === 'CE'}
-                    activeDrawTool={maximizedPane === 'CE' ? drawTool : null}
-                    onDrawToolChange={setDrawTool}
-                    drawApiRef={ceDrawApiRef}
-                    themeId={chartTheme}
-                  />
-                </div>
-              </section>
-
-              {/* MIDDLE PANE: INDEX */}
-              <section
-                aria-label="Index chart"
-                className={
-                  maximizedPane === 'INDEX'
-                    ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
-                    : 'flex min-h-0 flex-col overflow-hidden rounded border border-[#2D3137] bg-[#10141A]'
-                }
-              >
-                {maximizedPane !== 'INDEX' && (
-                  <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#2D3137] bg-[#181C22] px-2 py-1">
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => selectInstrumentSlot(-1)}
-                        title="Previous Instrument Slot (D-Pad Left)"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="font-mono text-xs font-bold text-[#DFE2EB]">
-                        {underlying || 'INDEX'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => selectInstrumentSlot(1)}
-                        title="Next Instrument Slot (D-Pad Right)"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
-                      <span className="font-mono text-[10px] text-[#86948A]">
-                        {underlyingExch} · {chartTf}
-                      </span>
-                    </div>
-
-                    <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
-                      <button
-                        type="button"
-                        onClick={() => setSpotEntryOpen(true)}
-                        disabled={!underlyingSym || !expiry || riskLocked}
-                        title="Set server-side Spot Auto-Entry line (Buy ATM CE / PE)"
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                          activeSpotEntries.length > 0
-                            ? 'border-[#38BDF8]/60 bg-[#0C4A6E]/70 text-[#7DD3FC] hover:bg-[#0C4A6E]'
-                            : 'border-[#2D3137] bg-[#10141A] text-[#38BDF8] hover:bg-[#262A31]'
-                        }`}
-                      >
-                        {activeSpotEntries.length > 0
-                          ? `Entry (${activeSpotEntries.length})`
-                          : 'Entry'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIndexTriggerOpen(true)}
-                        disabled={!underlyingSym || openPositionsCount === 0}
-                        title={
-                          openPositionsCount === 0
-                            ? 'Open a position to set Spot SL/TP'
-                            : 'Choose open positions to set individual Spot SL/TP on index chart'
-                        }
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                          activeSpotTriggerItems.length > 0
-                            ? 'border-[#4EDEA3]/50 bg-[#003824]/70 text-[#4EDEA3] hover:bg-[#003824]'
-                            : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
-                        }`}
-                      >
-                        {activeSpotTriggerItems.length > 0
-                          ? `Spot (${activeSpotTriggerItems.length})`
-                          : 'Spot SL/TP'}
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={showIndexLevels}
-                        onClick={() => setShowIndexLevels((v) => !v)}
-                        title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
-                          showIndexLevels
-                            ? 'border-[#94A3B8]/60 bg-[#1E293B] text-[#E2E8F0]'
-                            : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
-                        }`}
-                      >
-                        50s
-                      </button>
-                      {optionsMode && (
-                        <button
-                          type="button"
-                          aria-pressed={showOiProfile}
-                          onClick={() => setShowOiProfile((v) => !v)}
-                          title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
-                            showOiProfile
-                              ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
-                              : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
-                          }`}
-                        >
-                          OI
-                        </button>
-                      )}
-                      <span className="text-xs font-bold text-[#DFE2EB]">
-                        {underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : '—'}
-                      </span>
-                      {underlyingTick?.change_percent != null && (
-                        <span
-                          className={`text-[11px] font-semibold ${
-                            spotUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
-                          }`}
-                        >
-                          {spotUp ? '+' : ''}
-                          {underlyingTick.change_percent.toFixed(2)}%
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        title="Maximize Index chart fullscreen with drawing tools & Auto-Entry"
-                        onClick={() => {
-                          setDrawTool(null)
-                          setMaximizedPane('INDEX')
-                        }}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
-                      >
-                        <Maximize2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-                <div className="relative flex-1 min-h-0">
-                  {maximizedPane === 'INDEX' && (
-                    <ChartDrawToolbar
-                      title={underlying || 'INDEX'}
+                      title={singleLeg?.symbol ?? 'Chart'}
                       ltpText={
-                        underlyingTick?.ltp != null
-                          ? underlyingTick.ltp.toFixed(spotDec)
+                        singleTick?.ltp != null
+                          ? singleTick.ltp.toFixed(priceDecimals(singleLeg?.exchange))
                           : undefined
                       }
                       activeTool={drawTool}
@@ -2718,222 +2404,8 @@ export default function Scalping() {
                         setArmedEntryPick(null)
                         setDrawTool(t)
                       }}
-                      onUndo={() => indexDrawApiRef.current?.undo()}
-                      onClearDrawings={() => indexDrawApiRef.current?.clearAll()}
-                      onExitMaximize={() => {
-                        setMaximizedPane(null)
-                        setDrawTool(null)
-                        setArmedEntryPick(null)
-                      }}
-                      isIndexPane
-                      armedEntryOption={armedEntryPick?.optionType ?? null}
-                      onToggleArmEntry={(opt) => {
-                        setDrawTool(null)
-                        setArmedEntryPick((cur) =>
-                          cur?.optionType === opt ? null : { optionType: opt, slPts: 25, tpPts: 50 }
-                        )
-                      }}
-                      onOpenEntryDialog={() => {
-                        if (riskLocked) {
-                          showToast.error(
-                            `Entry blocked: ${riskLockReason || 'Daily risk limit reached'}`,
-                            'orders'
-                          )
-                          return
-                        }
-                        setSpotEntryOpen(true)
-                      }}
-                      onOpenSpotTriggers={() => setIndexTriggerOpen(true)}
-                      hasOpenPositions={openPositionsCount > 0}
-                      pendingEntriesCount={activeSpotEntries.length}
-                      activeSpotTriggersCount={activeSpotTriggerItems.length}
-                      showIndexLevels={showIndexLevels}
-                      onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
-                      showOiProfile={showOiProfile}
-                      onToggleOiProfile={
-                        optionsMode ? () => setShowOiProfile((v) => !v) : undefined
-                      }
-                    />
-                  )}
-                  {armedEntryPick && maximizedPane !== 'INDEX' && (
-                    <div className="pointer-events-auto absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-2 rounded border border-[#38BDF8] bg-[#0C4A6E]/90 px-2.5 py-1 font-mono text-[11px] text-[#E0F2FE] shadow-lg backdrop-blur-sm">
-                      <span>Click chart to place BUY ATM {armedEntryPick.optionType}</span>
-                      <button
-                        type="button"
-                        onClick={() => setArmedEntryPick(null)}
-                        className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[10px] hover:bg-[#334155]"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  )}
-                  <ScalpChart
-                    symbol={underlyingSym}
-                    exchange={underlyingExch}
-                    interval={chartTf}
-                    title={underlying || 'Underlying'}
-                    showOhlc={false}
-                    visibleBars={60}
-                    linkGroup={chartLinkGroup}
-                    alignNonce={alignNonce}
-                    themeId={chartTheme}
-                    spotTriggers={activeSpotTriggerItems}
-                    onUpdateSpotTrigger={
-                      openPositionsCount > 0 || activeSpotTriggerItems.length > 0
-                        ? handleIndexTriggerDragUpdate
-                        : undefined
-                    }
-                    onClearSpotTrigger={
-                      openPositionsCount > 0 || activeSpotTriggerItems.length > 0
-                        ? handleIndexTriggerClear
-                        : undefined
-                    }
-                    spotEntries={activeSpotEntryItems}
-                    onUpdateSpotEntry={handleSpotEntryDragUpdate}
-                    onClearSpotEntry={handleSpotEntryClear}
-                    armedEntryPick={armedEntryPick !== null}
-                    onPickEntryPrice={handlePickEntryPrice}
-                    enableDrawings={maximizedPane === 'INDEX'}
-                    activeDrawTool={maximizedPane === 'INDEX' ? drawTool : null}
-                    onDrawToolChange={setDrawTool}
-                    drawApiRef={indexDrawApiRef}
-                    showIndexLevels={showIndexLevels}
-                    prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
-                    showOiProfile={showOiProfile}
-                    oiProfile={oiProfile}
-                    onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
-                  />
-                </div>
-              </section>
-
-              {/* RIGHT PANE: PUT (PE) */}
-              <section
-                aria-label="Put option chart"
-                className={
-                  maximizedPane === 'PE'
-                    ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
-                    : `flex min-h-0 flex-col overflow-hidden rounded border bg-[#10141A] transition-colors ${
-                        pePos ? 'border-[#10B981]/60' : 'border-[#2D3137]'
-                      }`
-                }
-              >
-                {maximizedPane !== 'PE' && (
-                  <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[#2D3137] bg-[#181C22] px-2 py-1">
-                    <div className="flex min-w-0 items-center gap-1">
-                      <span className="rounded bg-[#410002] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFB4AB]">
-                        PE
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => stepStrike('PE', -1)}
-                        disabled={chain.length === 0}
-                        aria-label="Previous Put strike"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31] disabled:opacity-40"
-                      >
-                        −
-                      </button>
-                      <Select
-                        value={peStrike}
-                        onValueChange={setPeStrike}
-                        disabled={chain.length === 0}
-                      >
-                        <SelectTrigger className="h-6 w-[108px] border-[#2D3137] bg-[#10141A] px-1.5 font-mono text-xs font-semibold text-[#DFE2EB]">
-                          <SelectValue placeholder="Strike" />
-                        </SelectTrigger>
-                        <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                          {chain.map((r) => (
-                            <SelectItem
-                              key={`pe-${r.strike}`}
-                              value={String(r.strike)}
-                              className="font-mono text-xs"
-                            >
-                              {r.strike} {r.pe.label ? `(${r.pe.label})` : ''}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <button
-                        type="button"
-                        onClick={() => stepStrike('PE', 1)}
-                        disabled={chain.length === 0}
-                        aria-label="Next Put strike"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31] disabled:opacity-40"
-                      >
-                        +
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => snapToAtm('PE')}
-                        disabled={chainResp?.atm_strike == null}
-                        title="Snap Put to ATM"
-                        className="h-6 rounded border border-[#2D3137] bg-[#10141A] px-1.5 font-mono text-[10px] font-semibold text-[#86948A] hover:text-[#FFB4AB]"
-                      >
-                        ATM
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {pePos && (
-                        <button
-                          type="button"
-                          onClick={() => setDrawerOpen(true)}
-                          title="Open position for Put leg"
-                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                            pePos.totalPnl >= 0
-                              ? 'bg-[#003824] text-[#4EDEA3]'
-                              : 'bg-[#410002] text-[#FFB4AB]'
-                          }`}
-                        >
-                          {pePos.netQty > 0 ? `+${pePos.netQty}` : pePos.netQty} ·{' '}
-                          {pePos.totalPnl >= 0 ? '+' : ''}
-                          {pePos.totalPnl.toFixed(0)}
-                        </button>
-                      )}
-                      {peLeg && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openLegSL(peLeg, pePos?.product as ScalpingProduct | undefined)
-                          }
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            (peEffectiveSL ?? peSL)
-                              ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
-                              : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
-                          }`}
-                        >
-                          {formatSLBadge(peEffectiveSL ?? peSL)}
-                        </button>
-                      )}
-                      <span className="font-mono text-xs font-bold text-[#FFB4AB] tabular-nums">
-                        {peTick?.ltp != null ? peTick.ltp.toFixed(peDec) : '—'}
-                      </span>
-                      <button
-                        type="button"
-                        title="Maximize Put chart fullscreen with drawing tools"
-                        onClick={() => {
-                          setDrawTool(null)
-                          setArmedEntryPick(null)
-                          setMaximizedPane('PE')
-                        }}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
-                      >
-                        <Maximize2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-                <div className="relative flex-1 min-h-0">
-                  {maximizedPane === 'PE' && (
-                    <ChartDrawToolbar
-                      title={peLeg?.symbol ?? 'Put (PE)'}
-                      ltpText={peTick?.ltp != null ? peTick.ltp.toFixed(peDec) : undefined}
-                      activeTool={drawTool}
-                      onSelectTool={(t) => {
-                        setArmedEntryPick(null)
-                        setDrawTool(t)
-                      }}
-                      onUndo={() => peDrawApiRef.current?.undo()}
-                      onClearDrawings={() => peDrawApiRef.current?.clearAll()}
+                      onUndo={() => singleDrawApiRef.current?.undo()}
+                      onClearDrawings={() => singleDrawApiRef.current?.clearAll()}
                       onExitMaximize={() => {
                         setMaximizedPane(null)
                         setDrawTool(null)
@@ -2942,334 +2414,766 @@ export default function Scalping() {
                     />
                   )}
                   <ScalpChart
-                    symbol={peLeg?.symbol ?? ''}
-                    exchange={peLeg?.exchange ?? ''}
+                    hideVolume={!volume}
+                    symbol={singleLeg?.symbol ?? ''}
+                    exchange={singleLeg?.exchange ?? ''}
                     interval={chartTf}
-                    title="Put (PE)"
+                    title={segment === 'EQUITY' ? 'Equity' : 'Futures'}
                     showOhlc={false}
-                    visibleBars={60}
-                    linkGroup={chartLinkGroup}
-                    alignNonce={alignNonce}
-                    positionLine={toPositionLine(pePos, peEffectiveSL ?? peSL, peLeg?.tickSize)}
+                    visibleBars={80}
+                    positionLine={toPositionLine(
+                      singlePos,
+                      singleEffectiveSL ?? singleSL,
+                      singleLeg?.tickSize
+                    )}
                     onUpdateLevels={
-                      peLeg && pePos
+                      singleLeg && singlePos
                         ? (patch) =>
-                            handleChartLevelUpdate(peLeg, pePos, peEffectiveSL ?? peSL, patch)
+                            handleChartLevelUpdate(
+                              singleLeg,
+                              singlePos,
+                              singleEffectiveSL ?? singleSL,
+                              patch
+                            )
                         : undefined
                     }
                     onClearLevel={
-                      peEffectiveSL || peSL
-                        ? (which) => handleChartLevelClear(peEffectiveSL ?? peSL, which)
+                      singleEffectiveSL || singleSL
+                        ? (which) => handleChartLevelClear(singleEffectiveSL ?? singleSL, which)
                         : undefined
                     }
                     onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
-                    enableDrawings={maximizedPane === 'PE'}
-                    activeDrawTool={maximizedPane === 'PE' ? drawTool : null}
+                    enableDrawings={maximizedPane === 'SINGLE'}
+                    activeDrawTool={maximizedPane === 'SINGLE' ? drawTool : null}
                     onDrawToolChange={setDrawTool}
-                    drawApiRef={peDrawApiRef}
+                    drawApiRef={singleDrawApiRef}
                     themeId={chartTheme}
                   />
                 </div>
               </section>
-            </div>
-          )}
-        </Suspense>
-      </main>
-
-      <ExecutionBar
-        key={appMode}
-        rows={openPositionRows}
-        risk={riskGuard}
-        unavailable={riskUnavailable}
-        mode={appMode === 'analyzer' ? 'analyze' : 'live'}
-        entries={Object.values(entryMap)}
-        busy={closingAll || closingKeys.size > 0}
-        lotSize={lotSizeForRow}
-        onHalf={doCloseHalf}
-        onBE={doBreakevenSL}
-        onExit={doCloseRow}
-        onCancel={deleteIndexEntry}
-        onRefresh={() => {
-          reloadRules()
-          refreshBooks()
-          void refreshRiskGuard()
-        }}
-        armed={armed}
-        onDisarm={() => {
-          setArmed(false)
-          setArmedEntryPick(null)
-        }}
-        warning={[stops.warning, triggers.warning, entries.warning].filter(Boolean).join(' · ')}
-        pending={[
-          ...Object.values(stops.pending),
-          ...Object.values(triggers.pending),
-          ...Object.values(entries.pending),
-        ]}
-        lastTick={
-          isFallbackMode
-            ? mqFetchedAtRef.current
-            : marketData.get(
-                singleLeg
-                  ? singleLeg.exchange + ':' + singleLeg.symbol
-                  : underlyingExch + ':' + underlyingSym
-              )?.lastUpdate
-        }
-        feed={isFallbackMode ? 'REST' : isAuthenticated ? 'WS' : 'Offline'}
-        orderMs={lastLatencyMs}
-        slip={slip}
-        trades={scopedTrades}
-      />
-      {/* Compact Bottom Execution Toolbar */}
-      <footer className="shrink-0 border-t border-[#2D3137] bg-[#181C22] px-3 py-1.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className="rounded border border-slate-600 px-2 py-1 text-xs"
-            aria-pressed={focused}
-            onClick={() => setFocused((v) => !v)}
-          >
-            {focused ? 'Show controls' : 'Focus'}
-          </button>
-          {!focused && optionsMode && (
-            <label className="hidden items-center gap-1 text-xs md:flex">
-              Spot {centerWidth}%
-              <input
-                className="w-16"
-                type="range"
-                min={26}
-                max={60}
-                step={2}
-                value={centerWidth}
-                onChange={(e) => {
-                  const n = Number(e.target.value)
-                  setCenterWidth(n)
-                  try {
-                    localStorage.setItem('scalping.centerWidth', String(n))
-                  } catch {
-                    /* storage disabled */
-                  }
-                }}
-              />
-            </label>
-          )}
-        </div>
-        {/* Left: Lots Stepper + MTM */}
-        <div className="flex items-center gap-3">
-          {segment === 'EQUITY' ? (
-            <div className="flex items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] px-2 py-1">
-              <span className="font-mono text-[10px] text-[#86948A]">QTY</span>
-              <button
-                type="button"
-                onClick={() => setEquityShares((q) => Math.max(1, q - 1))}
-                className="h-6 w-6 rounded bg-[#262A31] font-mono text-xs hover:bg-[#353940]"
-              >
-                −
-              </button>
-              <Input
-                type="number"
-                min={1}
-                value={equityShares}
-                onChange={(e) => setEquityShares(Math.max(1, Number(e.target.value) || 1))}
-                className="h-6 w-16 border-[#2D3137] bg-[#181C22] px-1 text-center font-mono text-xs"
-              />
-              <button
-                type="button"
-                onClick={() => setEquityShares((q) => q + 1)}
-                className="h-6 w-6 rounded bg-[#262A31] font-mono text-xs hover:bg-[#353940]"
-              >
-                +
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1.5 rounded border border-[#2D3137] bg-[#10141A] px-2 py-1">
-              <span className="font-mono text-[10px] font-semibold text-[#86948A]">LOTS</span>
-              <button
-                type="button"
-                onClick={() => setLots((n) => Math.max(1, n - 1))}
-                aria-label="Decrease lots"
-                className="h-6 w-6 rounded bg-[#262A31] font-mono text-xs text-[#DFE2EB] hover:bg-[#353940]"
-              >
-                −
-              </button>
-              <span className="min-w-[68px] text-center font-mono text-xs font-semibold tabular-nums text-[#DFE2EB]">
-                {lots}L (
-                {isSingle
-                  ? singleLeg?.lotsize
-                    ? lots * singleLeg.lotsize
-                    : '—'
-                  : ceLeg?.lotsize || peLeg?.lotsize
-                    ? lots * (ceLeg?.lotsize || peLeg?.lotsize || 0)
-                    : '—'}
-                )
-              </span>
-              <button
-                type="button"
-                onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
-                aria-label="Increase lots"
-                className="h-6 w-6 rounded bg-[#262A31] font-mono text-xs text-[#DFE2EB] hover:bg-[#353940]"
-              >
-                +
-              </button>
-            </div>
-          )}
-
-          <div className="flex items-center gap-2 border-l border-[#2D3137] pl-3 font-mono">
-            <span className="text-[10px] font-semibold text-[#86948A]">MTM</span>
-            <span
-              className={`text-sm font-bold tabular-nums ${
-                mtm >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
-              }`}
-            >
-              {mtm >= 0 ? '+' : ''}
-              {formatInr(mtm)}
-            </span>
-            {netQty !== 0 && (
-              <span className="text-[11px] text-[#86948A]">
-                ({netQty > 0 ? `+${netQty}` : netQty})
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Center: Call & Put Execution Buttons with Live Cost Below */}
-        {isSingle ? (
-          <div className="flex items-start gap-3">
-            <div className="flex flex-col items-center gap-0.5">
-              <Button
-                type="button"
-                disabled={
-                  !singleLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${singleLeg.exchange}:${singleLeg.symbol}:BUY`)
-                }
-                onClick={() => submitOrder(singleLeg, 'BUY')}
-                className="h-8 rounded bg-[#10B981] px-5 text-xs font-bold text-[#002113] hover:bg-[#4EDEA3] disabled:opacity-60"
-              >
-                ↑ Buy {singleLeg?.symbol ?? ''}
-              </Button>
-              <CostEstimate
-                symbol={singleLeg?.symbol}
-                exchange={singleLeg?.exchange}
-                qty={singleQty}
-                switchKey={`${underlying}:${singleLeg?.symbol ?? ''}`}
-                showQty
-                decimals={2}
-              />
-            </div>
-            <div className="flex flex-col items-center gap-0.5">
-              <Button
-                type="button"
-                disabled={
-                  !singleLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${singleLeg.exchange}:${singleLeg.symbol}:SELL`)
-                }
-                onClick={() => submitOrder(singleLeg, 'SELL')}
-                className="h-8 rounded bg-[#93000A] px-5 text-xs font-bold text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-60"
-              >
-                ↓ Sell {singleLeg?.symbol ?? ''}
-              </Button>
-              <span className="font-mono text-[11px] text-[#86948A] tabular-nums">
-                Qty {singleQty}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-start gap-3">
-            <div className="flex flex-col items-center gap-0.5">
-              <Button
-                type="button"
-                disabled={
-                  !armed ||
-                  !ceLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
-                }
-                onClick={() => submitOrder(ceLeg, 'BUY')}
-                className="h-8 rounded bg-[#10B981] px-5 text-xs font-bold text-[#002113] hover:bg-[#4EDEA3] disabled:opacity-60"
-              >
-                ↑ Buy Call ({ceStrike || '—'} CE)
-              </Button>
-              <QuoteDetails tick={ceTick} quantity={ceLotsQty} cfg={predefConfig} />
-              <CostEstimate
-                symbol={ceLeg?.symbol}
-                exchange={ceLeg?.exchange}
-                qty={ceLotsQty}
-                switchKey={`${underlying}:${ceStrike}:${expiry}`}
-                showQty
-                decimals={2}
-              />
-            </div>
-
-            <div className="flex flex-col items-center gap-0.5">
-              <Button
-                type="button"
-                disabled={
-                  !armed ||
-                  !peLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
-                }
-                onClick={() => submitOrder(peLeg, 'BUY')}
-                className="h-8 rounded border border-[#418af4] bg-[#17479b] px-5 text-xs font-bold text-[#e6f2ff] hover:bg-[#418af4] hover:text-white disabled:opacity-60"
-              >
-                → Buy Put ({peStrike || '—'} PE)
-              </Button>
-              <QuoteDetails tick={peTick} quantity={peLotsQty} cfg={predefConfig} />
-              <CostEstimate
-                symbol={peLeg?.symbol}
-                exchange={peLeg?.exchange}
-                qty={peLotsQty}
-                switchKey={`${underlying}:${peStrike}:${expiry}`}
-                showQty
-                decimals={2}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Right: Keyboard Hint, Sound Toggle, Positions Drawer & Exit All */}
-        <div className="flex items-center gap-2">
-          <span className="hidden font-mono text-[10px] text-[#86948A] xl:inline">
-            {!isSingle ? '↑/↓ CE · →/← PE · ' : ''}P Pos · C Cap · F7 Cancel broker orders
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={toggleSound}
-            title={soundEnabled ? 'Mute sound & haptics' : 'Enable sound & haptics'}
-            aria-label={soundEnabled ? 'Mute sound & haptics' : 'Enable sound & haptics'}
-            className="h-8 w-8 border-[#2D3137] bg-[#1C2026] p-0 text-[#DFE2EB] hover:bg-[#262A31]"
-          >
-            {soundEnabled ? (
-              <Volume2 className="h-3.5 w-3.5 text-[#4EDEA3]" />
             ) : (
-              <VolumeX className="h-3.5 w-3.5 text-[#86948A]" />
+              <div
+                className="st-panes"
+                style={
+                  {
+                    '--scalp-panes': `minmax(0,1fr) ${centerWidth}% minmax(0,1fr)`,
+                  } as React.CSSProperties
+                }
+              >
+                {/* LEFT PANE: CALL (CE) */}
+                <section
+                  aria-label="Call option chart"
+                  className={
+                    maximizedPane === 'CE'
+                      ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
+                      : `flex min-h-0 flex-col overflow-hidden rounded border bg-[#10141A] transition-colors ${
+                          cePos ? 'border-[#10B981]/60' : 'border-[#2D3137]'
+                        }`
+                  }
+                >
+                  {maximizedPane !== 'CE' && (
+                    <div className="st-chart-head" data-kind="CE">
+                      <div>
+                        <b className="st-badge">Call</b>
+                        <div className="st-switch">
+                          <button
+                            type="button"
+                            title="Previous Call strike"
+                            onClick={() => stepStrike('CE', -1)}
+                            disabled={!chain.length}
+                          >
+                            <ChevronLeft size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setChainOpen(true)}
+                            title="Select Call strike"
+                          >
+                            {ceStrike || 'Strike'} <ChevronDown size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Next Call strike"
+                            onClick={() => stepStrike('CE', 1)}
+                            disabled={!chain.length}
+                          >
+                            <ChevronRight size={15} />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="st-atm"
+                          onClick={() => snapToAtm('CE')}
+                          disabled={!chain.length}
+                        >
+                          ATM
+                        </button>
+                        <div className="st-spacer" />
+                        {ceLeg && (
+                          <button
+                            type="button"
+                            className="st-sl"
+                            onClick={() =>
+                              openLegSL(ceLeg, cePos?.product as ScalpingProduct | undefined)
+                            }
+                          >
+                            {formatSLBadge(ceEffectiveSL ?? ceSL)}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="Maximize Call chart"
+                          onClick={() => {
+                            setDrawTool(null)
+                            setArmedEntryPick(null)
+                            setMaximizedPane('CE')
+                          }}
+                        >
+                          <Maximize2 size={15} />
+                        </button>
+                      </div>
+                      <div>
+                        <Price tick={ceTick} exchange={ceLeg?.exchange} />
+                        <div className="st-spacer" />
+                        <DayRange tick={ceTick} />
+                      </div>
+                    </div>
+                  )}
+                  <div className="relative flex-1 min-h-0">
+                    {maximizedPane === 'CE' && (
+                      <ChartDrawToolbar
+                        title={ceLeg?.symbol ?? 'Call (CE)'}
+                        ltpText={ceTick?.ltp != null ? ceTick.ltp.toFixed(ceDec) : undefined}
+                        activeTool={drawTool}
+                        onSelectTool={(t) => {
+                          setArmedEntryPick(null)
+                          setDrawTool(t)
+                        }}
+                        onUndo={() => ceDrawApiRef.current?.undo()}
+                        onClearDrawings={() => ceDrawApiRef.current?.clearAll()}
+                        onExitMaximize={() => {
+                          setMaximizedPane(null)
+                          setDrawTool(null)
+                          setArmedEntryPick(null)
+                        }}
+                      />
+                    )}
+                    <ScalpChart
+                      hideVolume={!volume}
+                      symbol={ceLeg?.symbol ?? ''}
+                      exchange={ceLeg?.exchange ?? ''}
+                      interval={chartTf}
+                      title="Call (CE)"
+                      showOhlc={false}
+                      visibleBars={60}
+                      linkGroup={chartLinkGroup}
+                      alignNonce={alignNonce}
+                      positionLine={toPositionLine(cePos, ceEffectiveSL ?? ceSL, ceLeg?.tickSize)}
+                      onUpdateLevels={
+                        ceLeg && cePos
+                          ? (patch) =>
+                              handleChartLevelUpdate(ceLeg, cePos, ceEffectiveSL ?? ceSL, patch)
+                          : undefined
+                      }
+                      onClearLevel={
+                        ceEffectiveSL || ceSL
+                          ? (which) => handleChartLevelClear(ceEffectiveSL ?? ceSL, which)
+                          : undefined
+                      }
+                      onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
+                      enableDrawings={maximizedPane === 'CE'}
+                      activeDrawTool={maximizedPane === 'CE' ? drawTool : null}
+                      onDrawToolChange={setDrawTool}
+                      drawApiRef={ceDrawApiRef}
+                      themeId={chartTheme}
+                    />
+                  </div>
+                </section>
+
+                {/* MIDDLE PANE: INDEX */}
+                <section
+                  aria-label="Index chart"
+                  className={
+                    maximizedPane === 'INDEX'
+                      ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
+                      : 'flex min-h-0 flex-col overflow-hidden rounded border border-[#2D3137] bg-[#10141A]'
+                  }
+                >
+                  {maximizedPane !== 'INDEX' && (
+                    <div className="st-chart-head" data-kind="INDEX">
+                      <div>
+                        <b className="st-badge">Spot</b>
+                        <div className="st-switch">
+                          <button
+                            type="button"
+                            title="Previous index"
+                            onClick={() => selectInstrumentSlot(-1)}
+                          >
+                            <ChevronLeft size={15} />
+                          </button>
+                          <strong>{underlying}</strong>
+                          <button
+                            type="button"
+                            title="Next index"
+                            onClick={() => selectInstrumentSlot(1)}
+                          >
+                            <ChevronRight size={15} />
+                          </button>
+                        </div>
+                        <div className="st-spacer" />
+                        <button
+                          type="button"
+                          title="Maximize Spot chart"
+                          onClick={() => {
+                            setDrawTool(null)
+                            setArmedEntryPick(null)
+                            setMaximizedPane('INDEX')
+                          }}
+                        >
+                          <Maximize2 size={15} />
+                        </button>
+                      </div>
+                      <div>
+                        <Price tick={underlyingTick} exchange={underlyingExch} />
+                        <div className="st-spacer" />
+                        <DayRange tick={underlyingTick} />
+                      </div>
+                    </div>
+                  )}
+                  <div className="relative flex-1 min-h-0">
+                    {maximizedPane === 'INDEX' && (
+                      <ChartDrawToolbar
+                        title={underlying || 'INDEX'}
+                        ltpText={
+                          underlyingTick?.ltp != null
+                            ? underlyingTick.ltp.toFixed(spotDec)
+                            : undefined
+                        }
+                        activeTool={drawTool}
+                        onSelectTool={(t) => {
+                          setArmedEntryPick(null)
+                          setDrawTool(t)
+                        }}
+                        onUndo={() => indexDrawApiRef.current?.undo()}
+                        onClearDrawings={() => indexDrawApiRef.current?.clearAll()}
+                        onExitMaximize={() => {
+                          setMaximizedPane(null)
+                          setDrawTool(null)
+                          setArmedEntryPick(null)
+                        }}
+                        isIndexPane
+                        armedEntryOption={armedEntryPick?.optionType ?? null}
+                        onToggleArmEntry={(opt) => {
+                          setDrawTool(null)
+                          setArmedEntryPick((cur) =>
+                            cur?.optionType === opt
+                              ? null
+                              : { optionType: opt, slPts: 25, tpPts: 50 }
+                          )
+                        }}
+                        onOpenEntryDialog={() => {
+                          if (riskLocked) {
+                            showToast.error(
+                              `Entry blocked: ${riskLockReason || 'Daily risk limit reached'}`,
+                              'orders'
+                            )
+                            return
+                          }
+                          setSpotEntryOpen(true)
+                        }}
+                        onOpenSpotTriggers={() => setIndexTriggerOpen(true)}
+                        hasOpenPositions={openPositionsCount > 0}
+                        pendingEntriesCount={activeSpotEntries.length}
+                        activeSpotTriggersCount={activeSpotTriggerItems.length}
+                        showIndexLevels={showIndexLevels}
+                        onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
+                        showOiProfile={showOiProfile}
+                        onToggleOiProfile={
+                          optionsMode ? () => setShowOiProfile((v) => !v) : undefined
+                        }
+                      />
+                    )}
+                    {armedEntryPick && maximizedPane !== 'INDEX' && (
+                      <div className="pointer-events-auto absolute left-1/2 top-2 z-20 flex -translate-x-1/2 items-center gap-2 rounded border border-[#38BDF8] bg-[#0C4A6E]/90 px-2.5 py-1 font-mono text-[11px] text-[#E0F2FE] shadow-lg backdrop-blur-sm">
+                        <span>Click chart to place BUY ATM {armedEntryPick.optionType}</span>
+                        <button
+                          type="button"
+                          onClick={() => setArmedEntryPick(null)}
+                          className="rounded bg-[#1E293B] px-1.5 py-0.5 text-[10px] hover:bg-[#334155]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                    <ScalpChart
+                      hideVolume={!volume}
+                      symbol={underlyingSym}
+                      exchange={underlyingExch}
+                      interval={chartTf}
+                      title={underlying || 'Underlying'}
+                      showOhlc={false}
+                      visibleBars={60}
+                      linkGroup={chartLinkGroup}
+                      alignNonce={alignNonce}
+                      themeId={chartTheme}
+                      spotTriggers={activeSpotTriggerItems}
+                      onUpdateSpotTrigger={
+                        openPositionsCount > 0 || activeSpotTriggerItems.length > 0
+                          ? handleIndexTriggerDragUpdate
+                          : undefined
+                      }
+                      onClearSpotTrigger={
+                        openPositionsCount > 0 || activeSpotTriggerItems.length > 0
+                          ? handleIndexTriggerClear
+                          : undefined
+                      }
+                      spotEntries={activeSpotEntryItems}
+                      onUpdateSpotEntry={handleSpotEntryDragUpdate}
+                      onClearSpotEntry={handleSpotEntryClear}
+                      armedEntryPick={armedEntryPick !== null}
+                      onPickEntryPrice={handlePickEntryPrice}
+                      enableDrawings={maximizedPane === 'INDEX'}
+                      activeDrawTool={maximizedPane === 'INDEX' ? drawTool : null}
+                      onDrawToolChange={setDrawTool}
+                      drawApiRef={indexDrawApiRef}
+                      showIndexLevels={showIndexLevels}
+                      prevClose={
+                        mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null
+                      }
+                      showOiProfile={showOiProfile}
+                      oiProfile={oiProfile}
+                      onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
+                    />
+                  </div>
+                </section>
+
+                {/* RIGHT PANE: PUT (PE) */}
+                <section
+                  aria-label="Put option chart"
+                  className={
+                    maximizedPane === 'PE'
+                      ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A]'
+                      : `flex min-h-0 flex-col overflow-hidden rounded border bg-[#10141A] transition-colors ${
+                          pePos ? 'border-[#10B981]/60' : 'border-[#2D3137]'
+                        }`
+                  }
+                >
+                  {maximizedPane !== 'PE' && (
+                    <div className="st-chart-head" data-kind="PE">
+                      <div>
+                        <b className="st-badge">Put</b>
+                        <div className="st-switch">
+                          <button
+                            type="button"
+                            title="Previous Put strike"
+                            onClick={() => stepStrike('PE', -1)}
+                            disabled={!chain.length}
+                          >
+                            <ChevronLeft size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setChainOpen(true)}
+                            title="Select Put strike"
+                          >
+                            {peStrike || 'Strike'} <ChevronDown size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Next Put strike"
+                            onClick={() => stepStrike('PE', 1)}
+                            disabled={!chain.length}
+                          >
+                            <ChevronRight size={15} />
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="st-atm"
+                          onClick={() => snapToAtm('PE')}
+                          disabled={!chain.length}
+                        >
+                          ATM
+                        </button>
+                        <div className="st-spacer" />
+                        {peLeg && (
+                          <button
+                            type="button"
+                            className="st-sl"
+                            onClick={() =>
+                              openLegSL(peLeg, pePos?.product as ScalpingProduct | undefined)
+                            }
+                          >
+                            {formatSLBadge(peEffectiveSL ?? peSL)}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="Maximize Put chart"
+                          onClick={() => {
+                            setDrawTool(null)
+                            setArmedEntryPick(null)
+                            setMaximizedPane('PE')
+                          }}
+                        >
+                          <Maximize2 size={15} />
+                        </button>
+                      </div>
+                      <div>
+                        <Price tick={peTick} exchange={peLeg?.exchange} />
+                        <div className="st-spacer" />
+                        <DayRange tick={peTick} />
+                      </div>
+                    </div>
+                  )}
+                  <div className="relative flex-1 min-h-0">
+                    {maximizedPane === 'PE' && (
+                      <ChartDrawToolbar
+                        title={peLeg?.symbol ?? 'Put (PE)'}
+                        ltpText={peTick?.ltp != null ? peTick.ltp.toFixed(peDec) : undefined}
+                        activeTool={drawTool}
+                        onSelectTool={(t) => {
+                          setArmedEntryPick(null)
+                          setDrawTool(t)
+                        }}
+                        onUndo={() => peDrawApiRef.current?.undo()}
+                        onClearDrawings={() => peDrawApiRef.current?.clearAll()}
+                        onExitMaximize={() => {
+                          setMaximizedPane(null)
+                          setDrawTool(null)
+                          setArmedEntryPick(null)
+                        }}
+                      />
+                    )}
+                    <ScalpChart
+                      hideVolume={!volume}
+                      symbol={peLeg?.symbol ?? ''}
+                      exchange={peLeg?.exchange ?? ''}
+                      interval={chartTf}
+                      title="Put (PE)"
+                      showOhlc={false}
+                      visibleBars={60}
+                      linkGroup={chartLinkGroup}
+                      alignNonce={alignNonce}
+                      positionLine={toPositionLine(pePos, peEffectiveSL ?? peSL, peLeg?.tickSize)}
+                      onUpdateLevels={
+                        peLeg && pePos
+                          ? (patch) =>
+                              handleChartLevelUpdate(peLeg, pePos, peEffectiveSL ?? peSL, patch)
+                          : undefined
+                      }
+                      onClearLevel={
+                        peEffectiveSL || peSL
+                          ? (which) => handleChartLevelClear(peEffectiveSL ?? peSL, which)
+                          : undefined
+                      }
+                      onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
+                      enableDrawings={maximizedPane === 'PE'}
+                      activeDrawTool={maximizedPane === 'PE' ? drawTool : null}
+                      onDrawToolChange={setDrawTool}
+                      drawApiRef={peDrawApiRef}
+                      themeId={chartTheme}
+                    />
+                  </div>
+                </section>
+              </div>
             )}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setDrawerOpen((v) => !v)}
-            className="h-8 gap-1.5 border-[#2D3137] bg-[#262A31] px-3 text-xs font-semibold text-[#DFE2EB] hover:bg-[#353940]"
-          >
-            <ListChecks className="h-3.5 w-3.5 text-[#4EDEA3]" />
-            Positions ({openPositionsCount})
-          </Button>
+          </Suspense>
+        </main>
 
-          <Button
-            type="button"
-            disabled={closingAll}
-            onClick={doCloseAll}
-            title="Square off all open scalping positions (F6 / Gamepad Y)"
-            className="h-8 border border-[#EF4444]/60 bg-[#410002] px-4 text-xs font-bold text-[#FFB4AB] hover:bg-[#EF4444] hover:text-white disabled:opacity-50"
-          >
-            {closingAll ? 'Exiting...' : 'Exit scalper · F6'}
-          </Button>
-        </div>
-      </footer>
+        <ExecutionBar
+          key={appMode}
+          rows={openPositionRows}
+          risk={riskGuard}
+          unavailable={riskUnavailable}
+          mode={appMode === 'analyzer' ? 'analyze' : 'live'}
+          entries={Object.values(entryMap)}
+          busy={closingAll || closingKeys.size > 0}
+          lotSize={lotSizeForRow}
+          onHalf={doCloseHalf}
+          onBE={doBreakevenSL}
+          onExit={doCloseRow}
+          onCancel={deleteIndexEntry}
+          onRefresh={() => {
+            reloadRules()
+            refreshBooks()
+            void refreshRiskGuard()
+          }}
+          armed={armed}
+          onDisarm={() => {
+            setControllerArmed(false)
+            setArmed(false)
+            setArmedEntryPick(null)
+          }}
+          warning={[stops.warning, triggers.warning, entries.warning].filter(Boolean).join(' · ')}
+          pending={[
+            ...Object.values(stops.pending),
+            ...Object.values(triggers.pending),
+            ...Object.values(entries.pending),
+          ]}
+          lastTick={
+            isFallbackMode
+              ? mqFetchedAtRef.current
+              : marketData.get(
+                  singleLeg
+                    ? `${singleLeg.exchange}:${singleLeg.symbol}`
+                    : `${underlyingExch}:${underlyingSym}`
+                )?.lastUpdate
+          }
+          feed={isFallbackMode ? 'REST' : isAuthenticated ? 'WS' : 'Offline'}
+          orderMs={lastLatencyMs}
+          slip={slip}
+          trades={scopedTrades}
+        />
+        {/* Execution dock */}
+        <footer className="st-dock">
+          <div className="st-order-type">
+            {' '}
+            <Select value={product} onValueChange={(v) => setProduct(v as ScalpingProduct)}>
+              <SelectTrigger className="h-7 w-[78px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+                <SelectItem value="MIS" className="font-mono text-xs">
+                  MIS
+                </SelectItem>
+                {segment !== 'EQUITY' && (
+                  <SelectItem value="NRML" className="font-mono text-xs">
+                    NRML
+                  </SelectItem>
+                )}
+                {segment === 'EQUITY' && (
+                  <SelectItem value="CNC" className="font-mono text-xs">
+                    CNC
+                  </SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium ${
+                    predefActive
+                      ? 'border-[#4EDEA3]/60 bg-[#3C4A42]/50 text-[#4EDEA3]'
+                      : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                  Protection
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-64 space-y-3 border-[#2D3137] bg-[#181C22] p-3 text-[#DFE2EB]">
+                <div className="text-xs font-semibold">Auto SL &amp; Target on Entry</div>
+                <div className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={predefSlOn}
+                    onCheckedChange={(v) => setPredefSlOn(v === true)}
+                  />
+                  <span className="w-10 text-xs text-[#86948A]">SL</span>
+                  <Input
+                    type="number"
+                    inputMode="decimal"
+                    disabled={!predefSlOn}
+                    value={predefSlValue}
+                    onChange={(e) => setPredefSlValue(e.target.value)}
+                    placeholder="0"
+                    className="h-7 w-20 border-[#2D3137] bg-[#10141A] text-xs"
+                  />
+                  <Select
+                    value={predefSlUnit}
+                    onValueChange={(v) => setPredefSlUnit(v as 'PTS' | 'PCT')}
+                  >
+                    <SelectTrigger className="h-7 w-16 border-[#2D3137] bg-[#10141A] text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+                      <SelectItem value="PTS">Pts</SelectItem>
+                      <SelectItem value="PCT">%</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Checkbox
+                    checked={predefTgtOn}
+                    onCheckedChange={(v) => setPredefTgtOn(v === true)}
+                  />
+                  <span className="w-10 text-xs text-[#86948A]">TGT</span>
+                  <Input
+                    type="number"
+                    inputMode="decimal"
+                    disabled={!predefTgtOn}
+                    value={predefTgtValue}
+                    onChange={(e) => setPredefTgtValue(e.target.value)}
+                    placeholder="0"
+                    className="h-7 w-20 border-[#2D3137] bg-[#10141A] text-xs"
+                  />
+                  <Select
+                    value={predefTgtUnit}
+                    onValueChange={(v) => setPredefTgtUnit(v as 'PTS' | 'PCT')}
+                  >
+                    <SelectTrigger className="h-7 w-16 border-[#2D3137] bg-[#10141A] text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+                      <SelectItem value="PTS">Pts</SelectItem>
+                      <SelectItem value="PCT">%</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-[62px] pl-5 text-xs text-[#86948A]">Trail</span>
+                  <Input
+                    type="number"
+                    inputMode="decimal"
+                    disabled={!predefSlOn}
+                    value={predefTrailStep}
+                    onChange={(e) => setPredefTrailStep(e.target.value)}
+                    placeholder="0 (optional step)"
+                    className="h-7 flex-1 border-[#2D3137] bg-[#10141A] text-xs"
+                  />
+                </div>
+              </PopoverContent>
+            </Popover>
+          </div>
+          <SizeControl
+            value={isEquityExch ? equityShares : lots}
+            equity={isEquityExch}
+            max={isEquityExch ? undefined : MAX_LOTS}
+            lot={isSingle ? singleLeg?.lotsize || 0 : ceLeg?.lotsize || peLeg?.lotsize || 0}
+            onChange={isEquityExch ? setEquityShares : setLots}
+          />
+          <div className="st-tickets">
+            {isSingle ? (
+              (['BUY', 'SELL'] as const).map((action) => (
+                <div key={action} className="st-ticket" data-kind={action}>
+                  <button
+                    type="button"
+                    disabled={
+                      !armed ||
+                      !singleLeg ||
+                      riskLocked ||
+                      pendingOrderKeys.has(`${singleLeg.exchange}:${singleLeg.symbol}:${action}`)
+                    }
+                    onClick={() => submitOrder(singleLeg, action)}
+                  >
+                    <span>
+                      {action} <b>{singleLeg?.symbol}</b>
+                    </span>
+                    <strong>{singleQty} qty</strong>
+                  </button>
+                  <div>
+                    <span>
+                      {singleTick?.ltp
+                        ? `LTP ${money(singleTick.ltp, priceDecimals(singleLeg?.exchange))}`
+                        : 'LTP —'}
+                    </span>
+                    <QuoteDetails tick={singleTick} quantity={singleQty} cfg={predefConfig} />
+                  </div>
+                </div>
+              ))
+            ) : (
+              <>
+                <div className="st-ticket" data-kind="CE">
+                  <button
+                    type="button"
+                    disabled={
+                      !armed ||
+                      !ceLeg ||
+                      riskLocked ||
+                      pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
+                    }
+                    onClick={() => void submitOrder(ceLeg, 'BUY')}
+                  >
+                    <span>
+                      Buy call <b>{ceStrike || '—'} CE</b>
+                    </span>
+                    <strong>
+                      {ceTick?.ltp ? money(ceTick.ltp, priceDecimals(ceLeg?.exchange)) : '—'}
+                    </strong>
+                  </button>
+                  <div>
+                    <span title="Premium at last price, excluding charges">
+                      {ceTick?.ltp && ceLotsQty
+                        ? `Est. ${money(ceTick.ltp * ceLotsQty)}`
+                        : 'Est. —'}
+                    </span>
+                    <QuoteDetails tick={ceTick} quantity={ceLotsQty} cfg={predefConfig} />
+                  </div>
+                </div>
+                <div className="st-ticket" data-kind="PE">
+                  <button
+                    type="button"
+                    disabled={
+                      !armed ||
+                      !peLeg ||
+                      riskLocked ||
+                      pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
+                    }
+                    onClick={() => void submitOrder(peLeg, 'BUY')}
+                  >
+                    <span>
+                      Buy put <b>{peStrike || '—'} PE</b>
+                    </span>
+                    <strong>
+                      {peTick?.ltp ? money(peTick.ltp, priceDecimals(peLeg?.exchange)) : '—'}
+                    </strong>
+                  </button>
+                  <div>
+                    <span title="Premium at last price, excluding charges">
+                      {peTick?.ltp && peLotsQty
+                        ? `Est. ${money(peTick.ltp * peLotsQty)}`
+                        : 'Est. —'}
+                    </span>
+                    <QuoteDetails tick={peTick} quantity={peLotsQty} cfg={predefConfig} />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+          <div className="st-actions">
+            <button type="button" className="st-books" onClick={() => toggleDrawerTab('positions')}>
+              <ListChecks size={17} />
+              Positions · {openPositionsCount}
+            </button>
+            <button
+              type="button"
+              className="st-exit"
+              disabled={closingAll}
+              onClick={doCloseAll}
+              title="Exit tracked positions"
+            >
+              {closingAll ? 'Exiting…' : 'Exit scalper'} <kbd>F6</kbd>
+            </button>
+          </div>
+        </footer>
+      </div>
 
+      <CommandMenu open={menuOpen} close={() => setMenuOpen(false)} actions={actions} />
+      <SessionReview
+        open={reviewOpen}
+        close={() => setReviewOpen(false)}
+        trades={scopedTrades}
+        positions={positionRows}
+        mode={appMode}
+        risk={riskGuard}
+      />
+      <StrikePicker
+        open={chainOpen}
+        close={() => setChainOpen(false)}
+        chain={chain}
+        atm={atmNow}
+        exchange={foExchange}
+        underlying={underlying}
+        expiry={expiry}
+        getTick={getTick}
+        call={ceStrike}
+        put={peStrike}
+        select={(strike, side) => {
+          if (side !== 'PE') setCeStrike(strike)
+          if (side !== 'CE') setPeStrike(strike)
+        }}
+      />
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}

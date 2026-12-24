@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildTradeSessions,
+  isTodayTs,
   computeSessionScorecard,
   parseBookTimestampMs,
   sortOrdersByTimeDesc,
@@ -9,6 +10,15 @@ import {
 import type { ScalpingPositionRow } from '@/types/scalping'
 
 describe('scalpingBooks', () => {
+  it('uses IST for broker day boundaries, including UTC timestamps and day-first dates', () => {
+    const midnight = Date.parse('2026-12-14T18:30:00Z')
+    expect(parseBookTimestampMs('2026-12-15 00:00:00')).toBe(midnight)
+    expect(isTodayTs('15/12/2026 09:30:00', midnight)).toBe(true)
+    expect(isTodayTs('2026-12-14T18:29:59Z', midnight)).toBe(false)
+    expect(isTodayTs('2026-12-14T18:30:00Z', midnight)).toBe(true)
+    expect(isTodayTs('14-Dec-2026 23:59:59', midnight)).toBe(false)
+    expect(isTodayTs(undefined, midnight)).toBe(true)
+  })
   it('parses OpenAlgo, Kotak, Sandbox, and bare time timestamps accurately', () => {
     const isoA = parseBookTimestampMs('2026-12-15 10:05:12')
     const isoB = parseBookTimestampMs('2026-12-15 10:05:13.250000')

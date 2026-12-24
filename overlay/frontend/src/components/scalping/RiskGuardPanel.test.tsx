@@ -57,8 +57,11 @@ describe('ScalpingGuideDialog', () => {
       />
     )
     expect(screen.getByText(/ACTIVE · Streak 1\/3/)).toBeTruthy()
-    expect(screen.getByText('Toggle Positions tab')).toBeTruthy()
-    expect(screen.getByText('Toggle Capital, Buying Power & Charges tab')).toBeTruthy()
+    expect(screen.getByText('Open Positions')).toBeTruthy()
+    expect(screen.getByText('Open Capital, Buying Power & Charges')).toBeTruthy()
+    expect(screen.getByText('Find workspace tools')).toBeTruthy()
+    expect(screen.getByText(/canceling all broker orders across strategies/)).toBeTruthy()
+    expect(screen.getByText(/can open a short position/)).toBeTruthy()
     expect(screen.getByText('Toggle Positions Drawer')).toBeTruthy()
   })
 })

@@ -1,5 +1,33 @@
+import { atmStrike, buildLeg } from '@/lib/scalpingChain'
+import { isTodayTs } from '@/lib/scalpingBooks'
+import {
+  ArmButton,
+  SizeControl,
+  Price,
+  Mark,
+  CommandMenu,
+  SessionReview,
+  StrikePicker,
+  money,
+} from '@/components/scalping/WorkspaceTools'
+import {
+  ChartNoAxesCombined,
+  Rows3,
+  PanelsTopLeft,
+  Scan,
+  ShieldCheck,
+  ChevronRight,
+} from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart2, ChevronDown, HelpCircle, Maximize2, Minimize2, X } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronLeft,
+  Maximize2,
+  Minimize2,
+  Ellipsis,
+  PanelsTopBottom,
+  Square,
+} from 'lucide-react'
 import { createLinkGroup } from 'openalgo-charts'
 import {
   lazy,
@@ -16,7 +44,7 @@ import { type QuotesData, tradingApi } from '@/api/trading'
 import { ChartDrawToolbar } from '@/components/scalping/ChartDrawToolbar'
 import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { ExecutionBar, QuoteDetails } from '@/components/scalping/ExecutionBar'
-import { CostEstimate } from '@/components/scalping/CostEstimate'
+
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
 import { type CapitalBuyLeg, PositionDrawer } from '@/components/scalping/PositionDrawer'
@@ -61,7 +89,6 @@ import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import type {
-  OptionChainRow,
   OptionType,
   ScalpingAction,
   ScalpingPositionRow,
@@ -128,15 +155,6 @@ interface SLTarget {
   optionType: OptionType
 }
 
-const isTodayTs = (ts?: string): boolean => {
-  if (!ts) return true
-  const todayKey = new Date().toLocaleDateString('en-CA')
-  if (/^\d{4}-\d{2}-\d{2}/.test(ts)) return ts.slice(0, 10) === todayKey
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return true
-  return d.toLocaleDateString('en-CA') === todayKey
-}
-
 function loadBool(key: string, fallback: boolean): boolean {
   try {
     const v = localStorage.getItem(key)
@@ -159,24 +177,6 @@ function loadChartTf(): string {
 function apiErrorMessage(e: unknown): string {
   const err = e as { response?: { data?: { message?: string } }; message?: string }
   return err.response?.data?.message || err.message || 'Order failed'
-}
-
-function buildLeg(
-  row: OptionChainRow | undefined,
-  type: 'ce' | 'pe',
-  foExchange: string
-): SelectedLeg | null {
-  if (!row) return null
-  const leg = row[type]
-  if (!leg?.symbol) return null
-  return {
-    symbol: leg.symbol,
-    exchange: foExchange,
-    optionType: type.toUpperCase() as OptionType,
-    strike: row.strike,
-    lotsize: leg.lotsize ?? 0,
-    tickSize: leg.tick_size ?? 0,
-  }
 }
 
 export default function MobileScalping() {
@@ -211,6 +211,9 @@ export default function MobileScalping() {
   const [alignNonce, setAlignNonce] = useState(0)
   const chartLinkGroup = useMemo(() => createLinkGroup({ crosshair: true, viewport: true }), [])
   useEffect(() => () => chartLinkGroup.destroy(), [chartLinkGroup])
+
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [chainOpen, setChainOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
@@ -237,7 +240,10 @@ export default function MobileScalping() {
   const [predefTgtUnit, setPredefTgtUnit] = useState<'PTS' | 'PCT'>('PTS')
   const [predefTrailStep, setPredefTrailStep] = useState('')
 
+  const previousMode = useRef(appMode)
   useEffect(() => {
+    if (previousMode.current === appMode) return
+    previousMode.current = appMode
     setArmed(false)
     setArmedEntryPick(null)
     setSlip('')
@@ -447,8 +453,9 @@ export default function MobileScalping() {
   const underlyingExch = chainResp?.underlying_exchange ?? ''
 
   useEffect(() => {
-    if (chainResp?.atm_strike == null || chain.length === 0) return
-    const atm = String(chainResp.atm_strike)
+    const initial = atmStrike(chain, chainResp?.underlying_ltp, chainResp?.atm_strike)
+    if (initial == null) return
+    const atm = String(initial)
     const strikes = new Set(chain.map((r) => String(r.strike)))
     setCeStrike((prev) => (prev && strikes.has(prev) ? prev : atm))
     setPeStrike((prev) => (prev && strikes.has(prev) ? prev : atm))
@@ -565,22 +572,22 @@ export default function MobileScalping() {
       list.push({ symbol, exchange: exchangeName })
     }
     if (underlyingSym && underlyingExch) add(underlyingSym, underlyingExch)
-    if (activeOptLeg) add(activeOptLeg.symbol, activeOptLeg.exchange)
+    if (ceLeg) add(ceLeg.symbol, ceLeg.exchange)
+    if (peLeg) add(peLeg.symbol, peLeg.exchange)
     if (chainOpen) {
       for (const r of chain) {
-        if (r.ce?.symbol) add(r.ce.symbol, foExchange)
-        if (r.pe?.symbol) add(r.pe.symbol, foExchange)
+        if (r.ce?.symbol && r.ce.exists !== false) add(r.ce.symbol, foExchange)
+        if (r.pe?.symbol && r.pe.exists !== false) add(r.pe.symbol, foExchange)
       }
     }
     for (const p of positions) {
       if (Number(p.quantity) !== 0) add(p.symbol, p.exchange)
     }
     return list
-  }, [underlyingSym, underlyingExch, activeOptLeg, chainOpen, chain, foExchange, positions])
+  }, [underlyingSym, underlyingExch, ceLeg, peLeg, chainOpen, chain, foExchange, positions])
 
   const {
     data: marketData,
-    isConnected,
     isAuthenticated,
     isFallbackMode,
   } = useMarketData({
@@ -644,6 +651,7 @@ export default function MobileScalping() {
   )
 
   const underlyingTick = getTick(underlyingSym, underlyingExch)
+  const atmNow = atmStrike(chain, underlyingTick?.ltp, chainResp?.atm_strike)
   const ceTick = ceLeg ? getTick(ceLeg.symbol, ceLeg.exchange) : undefined
   const peTick = peLeg ? getTick(peLeg.symbol, peLeg.exchange) : undefined
   const activeOptTick = activeOptSide === 'PE' ? peTick : ceTick
@@ -1201,9 +1209,9 @@ export default function MobileScalping() {
           const fill = Number(res.fill_price)
           setSlip(
             fill > 0 && legLtp
-              ? ((fill - legLtp) * (action === 'BUY' ? 1 : -1)).toFixed(
+              ? `${((fill - legLtp) * (action === 'BUY' ? 1 : -1)).toFixed(
                   priceDecimals(leg.exchange)
-                ) + ' pts'
+                )} pts`
               : ''
           )
           if (!res.reduction && res.confirmed && useThemeStore.getState().appMode === appMode)
@@ -1309,7 +1317,7 @@ export default function MobileScalping() {
           reloadRules()
           if (res.remaining_quantity)
             showToast.warning(
-              'Partial exit. Remaining quantity ' + res.remaining_quantity,
+              `Partial exit. Remaining quantity ${res.remaining_quantity}`,
               'orders'
             )
         } else {
@@ -1457,8 +1465,8 @@ export default function MobileScalping() {
   }
 
   const snapActiveToAtm = () => {
-    if (chainResp?.atm_strike == null) return
-    const atm = String(chainResp.atm_strike)
+    if (atmNow == null) return
+    const atm = String(atmNow)
     if (activeOptSide === 'PE') setPeStrike(atm)
     else setCeStrike(atm)
   }
@@ -1473,190 +1481,112 @@ export default function MobileScalping() {
   const peQty = lots * (peLeg?.lotsize || 0)
 
   const spotDec = priceDecimals(underlyingExch)
-  const spotUp = (underlyingTick?.change_percent ?? underlyingTick?.change ?? 0) >= 0
   const optDec = priceDecimals(activeOptLeg?.exchange ?? foExchange)
 
+  const actions = [
+    { label: 'Session review', run: () => setReviewOpen(true) },
+    { label: 'Positions and orders', run: () => setDrawerOpen(true) },
+    { label: 'Instrument and order settings', run: () => setConfigOpen(true) },
+    {
+      label: 'Spot auto-entry',
+      disabled: !underlyingSym || !expiry || riskLocked,
+      run: () => setSpotEntryOpen(true),
+    },
+    {
+      label: 'Spot SL / TP',
+      disabled: !underlyingSym || !openPositionsCount,
+      run: () => setIndexTriggerOpen(true),
+    },
+    { label: 'Volume', active: showVolume, run: () => setShowVolume((v) => !v) },
+    { label: 'Index levels', active: showIndexLevels, run: () => setShowIndexLevels((v) => !v) },
+    { label: 'Open interest', active: showOiProfile, run: () => setShowOiProfile((v) => !v) },
+    { label: 'Align charts', run: () => setAlignNonce((n) => n + 1) },
+    { label: 'Risk rules and help', run: () => setGuideOpen(true) },
+    { label: 'Zen mode', active: zenMode, run: () => setZenMode((v) => !v) },
+  ]
   return (
-    <div className="mx-auto flex h-[100dvh] max-h-[100dvh] w-full max-w-md flex-col overflow-hidden border-x border-[#2D3137] bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[#DFE2EB] select-none landscape:max-w-none">
-      {/* Compact Top Bar */}
-      <header className="shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-col gap-1.5">
-        {/* Row 1: Live Dot + Index/Expiry Picker + ARM + Layout + Chain + Zen */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex min-w-0 items-center gap-1">
-            <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                isAuthenticated ? 'bg-[#10B981]' : isConnected ? 'bg-[#F59E0B]' : 'bg-[#EF4444]'
-              }`}
-              title={isFallbackMode ? 'Polling feed' : isAuthenticated ? 'Live feed' : 'Offline'}
-            />
-            <button
-              type="button"
-              onClick={() => setConfigOpen(true)}
-              className="inline-flex items-center gap-1 truncate rounded bg-[#1C2026] px-1.5 py-0.5 text-[11px] font-semibold text-[#DFE2EB] hover:bg-[#262A31]"
-            >
-              <span className="truncate">
-                {underlying} · {expiry ? expiry.slice(0, 5) : 'EXP'}
-              </span>
-              <span className="hidden font-mono text-[9px] text-[#86948A] sm:inline">
-                {product}·{appMode === 'analyzer' ? 'SBX' : 'LIVE'}
-              </span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-[#86948A]" />
-            </button>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setGuideOpen(true)}
-              title="Risk Guard Rules"
-              aria-label="Risk Guard rules"
-              className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#2D3137] bg-[#1C2026] text-[#4EDEA3] hover:bg-[#262A31]"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setArmed((v) => !v)}
-              className={`rounded border px-1.5 py-1 font-mono text-[10px] font-bold transition-colors ${
-                armed
-                  ? 'border-[#EF4444] bg-[#93000A] text-[#FFDAD6]'
-                  : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
-              }`}
-            >
-              {armed ? 'ARMED' : 'Manual off'}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCycleLayout}
-              title="Toggle 2-Chart / 1-Chart layout"
-              className={`rounded-full border px-2 py-1 text-[10px] font-semibold transition-colors ${
-                splitMode
-                  ? 'border-[#4EDEA3] bg-[#3C4A42] text-[#4EDEA3]'
-                  : 'border-[#2D3137] bg-[#1C2026] text-[#DFE2EB]'
-              }`}
-            >
-              {splitMode ? '2-Chart' : '1-Chart'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setChainOpen((v) => !v)}
-              className={`rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
-                chainOpen
-                  ? 'border-[#FFB95F] bg-[#472A00] text-[#FFB95F]'
-                  : 'border-[#2D3137] bg-[#262A31] text-[#FFB95F] hover:bg-[#353940]'
-              }`}
-            >
-              Chain
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={zenMode}
-              onClick={() => setZenMode((v) => !v)}
-              title={zenMode ? 'Exit Max Chart Mode' : 'Max Chart Mode (hide toolbars)'}
-              className={`inline-flex h-6 w-6 items-center justify-center rounded border transition-colors ${
-                zenMode
-                  ? 'border-[#4EDEA3] bg-[#3C4A42] text-[#4EDEA3]'
-                  : 'border-[#2D3137] bg-[#1C2026] text-[#86948A] hover:text-[#DFE2EB]'
-              }`}
-            >
-              {zenMode ? (
-                <Minimize2 className="h-3.5 w-3.5" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
+    <div className="st-terminal st-mobile" data-zen={zenMode}>
+      <header className="st-touch-head">
+        <div>
+          <button
+            type="button"
+            className="st-symbol"
+            onClick={() => setConfigOpen(true)}
+            aria-label="Instrument settings"
+          >
+            <Mark />
+            <span>
+              <b>{underlying}</b>
+              <small>
+                {expiry || 'Expiry'} · {product}
+              </small>
+            </span>
+            <ChevronDown size={14} />
+          </button>
+          <div className="st-spacer" />
+          <button type="button" aria-label="Session review" onClick={() => setReviewOpen(true)}>
+            <ChartNoAxesCombined size={17} />
+          </button>
+          <ArmButton armed={armed} onChange={setArmed} locked={riskLocked} />
+          <button type="button" aria-label="Option chain" onClick={() => setChainOpen(true)}>
+            <Rows3 size={17} />
+          </button>
+          <button type="button" aria-label="Find tools" onClick={() => setMenuOpen(true)}>
+            <Ellipsis size={19} />
+          </button>
         </div>
-
-        {/* Row 2: Active Chart Switcher + Vol/Theme/Align/TF (collapsed in Zen Mode) */}
         {!zenMode && (
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="grid flex-1 grid-cols-3 gap-0.5 rounded border border-[#2D3137] bg-[#0A0E14] p-0.5">
-              <button
-                type="button"
-                onClick={() => handleSelectSide('INDEX')}
-                className={`rounded-sm px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors ${
-                  activeSide === 'INDEX'
-                    ? 'bg-[#262A31] font-semibold text-[#DFE2EB]'
-                    : 'text-[#86948A] hover:text-[#DFE2EB]'
-                }`}
-              >
-                {underlying}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectSide('CE')}
-                className={`rounded-sm px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors ${
-                  activeSide === 'CE'
-                    ? 'bg-[#262A31] font-semibold text-[#4EDEA3]'
-                    : 'text-[#86948A] hover:text-[#DFE2EB]'
-                }`}
-              >
-                {ceStrike ? `${ceStrike} CE` : 'CE'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectSide('PE')}
-                className={`rounded-sm px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors ${
-                  activeSide === 'PE'
-                    ? 'bg-[#262A31] font-semibold text-[#FFB4AB]'
-                    : 'text-[#86948A] hover:text-[#DFE2EB]'
-                }`}
-              >
-                {peStrike ? `${peStrike} PE` : 'PE'}
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-pressed={showVolume}
-                onClick={() => setShowVolume((v) => !v)}
-                title={showVolume ? 'Hide volume bars to enlarge candles' : 'Show volume bars'}
-                className={`inline-flex h-7 items-center gap-1 rounded border px-1.5 font-mono text-[10px] font-semibold transition-colors ${
-                  showVolume
-                    ? 'border-[#4EDEA3]/50 bg-[#3C4A42]/40 text-[#4EDEA3]'
-                    : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
-                }`}
-              >
-                <BarChart2 className="h-3 w-3" />
-                Vol
-              </button>
-              {splitMode && (
+          <div>
+            <div className="st-tabs">
+              {(['INDEX', 'CE', 'PE'] as const).map((a) => (
                 <button
+                  key={a}
                   type="button"
-                  onClick={() => setAlignNonce((n) => n + 1)}
-                  title="Align charts to latest candles"
-                  className="h-7 shrink-0 rounded border border-[#2D3137] bg-[#1C2026] px-1.5 font-mono text-[10px] font-semibold text-[#86948A] hover:border-[#4EDEA3]/50 hover:text-[#4EDEA3]"
+                  aria-pressed={a === activeSide}
+                  onClick={() => handleSelectSide(a)}
                 >
-                  Align
+                  {a === 'INDEX' ? 'Spot' : a}
                 </button>
-              )}
-              <ChartThemePicker value={chartTheme} onChange={setChartTheme} compactTrigger />
-              <Select value={chartTf} onValueChange={setChartTf}>
-                <SelectTrigger
-                  aria-label="Chart timeframe"
-                  className="h-7 w-[56px] shrink-0 border-[#2D3137] bg-[#1C2026] px-1.5 font-mono text-[11px] font-semibold text-[#4EDEA3]"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                  {CHART_TIMEFRAMES.map((tf) => (
-                    <SelectItem key={tf} value={tf} className="font-mono text-xs">
-                      {tf}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              ))}
             </div>
+            <Select value={chartTf} onValueChange={setChartTf}>
+              <SelectTrigger
+                aria-label="Chart timeframe"
+                className="h-7 w-[56px] shrink-0 border-[#2D3137] bg-[#1C2026] px-1.5 font-mono text-[11px] font-semibold text-[#4EDEA3]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+                {CHART_TIMEFRAMES.map((tf) => (
+                  <SelectItem key={tf} value={tf} className="font-mono text-xs">
+                    {tf}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <div className="st-spacer" />
+            <ChartThemePicker value={chartTheme} onChange={setChartTheme} compactTrigger />
+            <button
+              type="button"
+              aria-label="Split layout"
+              aria-pressed={splitMode}
+              onClick={handleCycleLayout}
+            >
+              {splitMode ? <PanelsTopBottom size={16} /> : <Square size={16} />}
+            </button>
+            <button type="button" aria-label="Zen mode" onClick={() => setZenMode(true)}>
+              <Scan size={16} />
+            </button>
           </div>
         )}
+        {zenMode && (
+          <button type="button" className="st-resume" onClick={() => setZenMode(false)}>
+            <Minimize2 size={13} /> Show tools
+          </button>
+        )}
       </header>
-
       <ExecutionBar
+        compact
         key={appMode}
         rows={openPositionRows}
         risk={riskGuard}
@@ -1688,7 +1618,7 @@ export default function MobileScalping() {
         lastTick={
           isFallbackMode
             ? mqFetchedAtRef.current
-            : marketData.get(underlyingExch + ':' + underlyingSym)?.lastUpdate
+            : marketData.get(`${underlyingExch}:${underlyingSym}`)?.lastUpdate
         }
         feed={isFallbackMode ? 'REST' : isAuthenticated ? 'WS' : 'Offline'}
         orderMs={lastLatencyMs}
@@ -1705,94 +1635,6 @@ export default function MobileScalping() {
             splitMode ? 'landscape:grid landscape:grid-cols-2' : ''
           }`}
         >
-          {chainOpen && (
-            <section
-              aria-label="Option chain strike and LTP"
-              className="absolute inset-x-1.5 top-1.5 z-20 flex max-h-[72%] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#181C22] shadow-2xl"
-            >
-              <div className="grid grid-cols-3 items-center border-b border-[#2D3137] bg-[#1C2026] px-2 py-1.5 text-center">
-                <span className="text-[11px] font-semibold text-[#4EDEA3]">CALL LTP</span>
-                <span className="text-[11px] font-semibold text-[#86948A]">STRIKE</span>
-                <div className="flex items-center justify-end gap-2 pr-1">
-                  <span className="text-[11px] font-semibold text-[#FFB4AB]">PUT LTP</span>
-                  <button
-                    type="button"
-                    aria-label="Close chain"
-                    onClick={() => setChainOpen(false)}
-                    className="text-[#86948A] hover:text-[#DFE2EB]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="divide-y divide-[#2D3137] overflow-y-auto">
-                {chain.map((r) => {
-                  const isAtm = chainResp?.atm_strike === r.strike
-                  const isSelectedCe = String(r.strike) === ceStrike && activeSide === 'CE'
-                  const isSelectedPe = String(r.strike) === peStrike && activeSide === 'PE'
-                  const cTick = r.ce?.symbol ? getTick(r.ce.symbol, foExchange) : undefined
-                  const pTick = r.pe?.symbol ? getTick(r.pe.symbol, foExchange) : undefined
-                  const cLtp = cTick?.ltp ?? (r.ce?.ltp && r.ce.ltp > 0 ? r.ce.ltp : undefined)
-                  const pLtp = pTick?.ltp ?? (r.pe?.ltp && r.pe.ltp > 0 ? r.pe.ltp : undefined)
-
-                  return (
-                    <div
-                      key={r.strike}
-                      className={`grid grid-cols-3 items-center text-center ${
-                        isAtm ? 'bg-[#3C4A42]/20' : ''
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCeStrike(String(r.strike))
-                          setActiveSide('CE')
-                          setChainOpen(false)
-                        }}
-                        className={`py-2 font-mono text-xs tabular-nums transition-colors ${
-                          isSelectedCe
-                            ? 'border border-[#4EDEA3] bg-[#3C4A42] font-bold text-[#4EDEA3]'
-                            : 'text-[#4EDEA3] hover:bg-[#262A31]'
-                        }`}
-                      >
-                        {cLtp != null ? cLtp.toFixed(2) : '—'}
-                      </button>
-                      <span
-                        className={`bg-[#0A0E14] py-2 font-mono text-xs tabular-nums ${
-                          isAtm ? 'font-bold text-[#FFB95F]' : 'text-[#BBCABF]'
-                        }`}
-                      >
-                        {r.strike}
-                        {isAtm ? ' ATM' : ''}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPeStrike(String(r.strike))
-                          setActiveSide('PE')
-                          setChainOpen(false)
-                        }}
-                        className={`py-2 font-mono text-xs tabular-nums transition-colors ${
-                          isSelectedPe
-                            ? 'border border-[#EF4444] bg-[#93000A] font-bold text-[#FFDAD6]'
-                            : 'text-[#FFB4AB] hover:bg-[#262A31]'
-                        }`}
-                      >
-                        {pLtp != null ? pLtp.toFixed(2) : '—'}
-                      </button>
-                    </div>
-                  )
-                })}
-                {chain.length === 0 && (
-                  <div className="py-6 text-center text-xs text-[#86948A]">
-                    Loading option chain…
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
           <Suspense fallback={<div className="flex-1 bg-[#10141A]" />}>
             {/* Chart 1: Index (Portrait 2-Chart hides redundant top time axis; header floats inside canvas) */}
             {showIndexChart && (
@@ -1807,102 +1649,33 @@ export default function MobileScalping() {
                 }
               >
                 {maximizedPane !== 'INDEX' && (
-                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex max-w-[calc(100%-0.75rem)] flex-wrap items-center gap-1.5 rounded border border-[#2D3137]/80 bg-[#10141A]/80 px-2 py-0.5 backdrop-blur-sm">
-                    <span className="font-mono text-[11px] font-semibold text-[#DFE2EB]">
-                      {underlying}
-                      <span className="text-[#86948A]"> · {chartTf}</span>
-                    </span>
-                    <span className="font-mono text-[11px] font-bold tabular-nums text-[#DFE2EB]">
-                      {underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : '—'}
-                    </span>
-                    {underlyingTick?.change_percent != null && (
-                      <span
-                        className={`font-mono text-[10px] font-semibold tabular-nums ${
-                          spotUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
-                        }`}
-                      >
-                        {spotUp ? '+' : ''}
-                        {underlyingTick.change_percent.toFixed(2)}%
-                      </span>
-                    )}
+                  <div className="st-mini-head">
+                    <b>Spot</b>
+                    <Price tick={underlyingTick} exchange={underlyingExch} />
+                    <div className="st-spacer" />
                     <button
                       type="button"
-                      onClick={() => setSpotEntryOpen(true)}
+                      aria-label="Spot auto-entry"
+                      title="Spot auto-entry"
                       disabled={!underlyingSym || !expiry || riskLocked}
-                      title="Set Spot Auto-Entry (Buy ATM CE / PE)"
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
-                        activeSpotEntries.length > 0
-                          ? 'border-[#38BDF8]/60 bg-[#0C4A6E]/80 text-[#7DD3FC]'
-                          : 'border-[#2D3137] bg-[#181C22] text-[#38BDF8]'
-                      }`}
+                      onClick={() => setSpotEntryOpen(true)}
                     >
-                      {activeSpotEntries.length > 0
-                        ? `Entry (${activeSpotEntries.length})`
-                        : 'Entry'}
+                      Entry
                     </button>
                     <button
                       type="button"
+                      aria-label="Spot SL and target"
+                      disabled={!underlyingSym || !openPositionsCount}
                       onClick={() => setIndexTriggerOpen(true)}
-                      disabled={!underlyingSym || openPositionsCount === 0}
-                      title={
-                        openPositionsCount === 0
-                          ? 'Open a position to set Spot SL/TP'
-                          : 'Select open positions to drop Spot SL/TP lines onto index chart'
-                      }
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
-                        activeSpotTriggerItems.length > 0
-                          ? 'border-[#4EDEA3]/50 bg-[#003824]/80 text-[#4EDEA3]'
-                          : 'border-[#2D3137] bg-[#181C22] text-[#86948A] hover:text-[#DFE2EB]'
-                      }`}
                     >
-                      {activeSpotTriggerItems.length > 0
-                        ? `Spot (${activeSpotTriggerItems.length})`
-                        : 'Spot X'}
+                      <ShieldCheck size={16} />
                     </button>
-                    <button
-                      type="button"
-                      aria-pressed={showIndexLevels}
-                      onClick={() => setShowIndexLevels((v) => !v)}
-                      title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
-                        showIndexLevels
-                          ? 'border-[#94A3B8]/60 bg-[#1E293B] text-[#E2E8F0]'
-                          : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
-                      }`}
-                    >
-                      50s
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={showOiProfile}
-                      onClick={() => setShowOiProfile((v) => !v)}
-                      title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
-                        showOiProfile
-                          ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
-                          : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
-                      }`}
-                    >
-                      OI
-                    </button>
-                    {zenMode && layoutMode === 'single' && (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectSide('CE')}
-                        title="Switch to Option chart"
-                        className="rounded border border-[#2D3137] bg-[#181C22] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#4EDEA3]"
-                      >
-                        CE/PE
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={() => enterFullscreenPane('INDEX')}
-                      title="Fullscreen horizontal chart with drawing tools & Auto-Entry"
                       aria-label="Fullscreen Index chart"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#181C22] text-[#86948A] hover:text-[#DFE2EB]"
                     >
-                      <Maximize2 className="h-3 w-3" />
+                      <Maximize2 size={15} />
                     </button>
                   </div>
                 )}
@@ -2026,92 +1799,56 @@ export default function MobileScalping() {
               >
                 {/* Floating Top-Left Option HUD */}
                 {maximizedPane !== 'OPTION' && (
-                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex flex-wrap items-center gap-1 rounded border border-[#2D3137]/85 bg-[#10141A]/82 px-1.5 py-0.5 backdrop-blur-sm">
-                    <button
-                      type="button"
-                      onClick={() => stepActiveStrike(-1)}
-                      disabled={chain.length === 0}
-                      aria-label="Step strike down"
-                      className="h-5 w-5 rounded bg-[#1C2026] font-mono text-xs text-[#DFE2EB] disabled:opacity-40"
-                    >
-                      −
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveSide(activeOptSide === 'CE' ? 'PE' : 'CE')}
-                      title="Tap to flip CE / PE"
-                      className={`rounded px-1 font-mono text-[11px] font-bold tabular-nums hover:bg-[#262A31] ${
-                        activeOptSide === 'CE' ? 'text-[#4EDEA3]' : 'text-[#FFB4AB]'
-                      }`}
-                    >
-                      {activeOptLeg?.strike ?? '—'} {activeOptSide}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => stepActiveStrike(1)}
-                      disabled={chain.length === 0}
-                      aria-label="Step strike up"
-                      className="h-5 w-5 rounded bg-[#1C2026] font-mono text-xs text-[#DFE2EB] disabled:opacity-40"
-                    >
-                      +
-                    </button>
-                    <button
-                      type="button"
-                      onClick={snapActiveToAtm}
-                      disabled={chainResp?.atm_strike == null}
-                      title="Snap to ATM"
-                      className="rounded border border-[#2D3137] bg-[#181C22] px-1 py-0.5 font-mono text-[9px] font-semibold text-[#86948A] hover:text-[#DFE2EB] disabled:opacity-40"
-                    >
+                  <div className="st-mini-head" data-kind={activeOptSide}>
+                    <div className="st-switch">
+                      <button
+                        type="button"
+                        onClick={() => stepActiveStrike(-1)}
+                        disabled={!chain.length}
+                        aria-label="Previous strike"
+                      >
+                        <ChevronLeft size={15} />
+                      </button>
+                      <button type="button" onClick={() => setChainOpen(true)}>
+                        {activeOptLeg?.strike ?? '—'} {activeOptSide}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepActiveStrike(1)}
+                        disabled={!chain.length}
+                        aria-label="Next strike"
+                      >
+                        <ChevronRight size={15} />
+                      </button>
+                    </div>
+                    <button type="button" onClick={snapActiveToAtm} disabled={!chain.length}>
                       ATM
                     </button>
+                    <div className="st-spacer" />
+                    <strong>{activeOptTick?.ltp?.toFixed(optDec) ?? '—'}</strong>
                     {activeOptLeg && (
                       <button
                         type="button"
+                        title={formatSLBadge(activeOptEffectiveSL)}
                         onClick={() =>
                           openLegSL(
                             activeOptLeg,
                             activeOptPos?.product as ScalpingProduct | undefined
                           )
                         }
-                        className={`rounded border px-1 py-0.5 font-mono text-[9px] ${
-                          activeOptEffectiveSL
-                            ? 'border-[#FFB4AB]/50 bg-[#93000A]/70 text-[#FFB4AB]'
-                            : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
-                        }`}
                       >
-                        {formatSLBadge(activeOptEffectiveSL)}
+                        SL
                       </button>
                     )}
-                    {activeOptPos && (
-                      <button
-                        type="button"
-                        onClick={() => setDrawerOpen(true)}
-                        className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
-                          activeOptPos.totalPnl >= 0
-                            ? 'bg-[#003824] text-[#4EDEA3]'
-                            : 'bg-[#410002] text-[#FFB4AB]'
-                        }`}
-                      >
-                        {activeOptPos.netQty > 0 ? `+${activeOptPos.netQty}` : activeOptPos.netQty}{' '}
-                        · {activeOptPos.totalPnl >= 0 ? '+' : ''}
-                        {activeOptPos.totalPnl.toFixed(0)}
-                      </button>
-                    )}
-                    <span className="font-mono text-[11px] font-bold tabular-nums text-[#DFE2EB]">
-                      {activeOptTick?.ltp != null ? activeOptTick.ltp.toFixed(optDec) : '—'}
-                    </span>
                     <button
                       type="button"
                       onClick={() => enterFullscreenPane('OPTION')}
-                      title="Fullscreen horizontal chart with drawing tools"
                       aria-label="Fullscreen Option chart"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#181C22] text-[#86948A] hover:text-[#DFE2EB]"
                     >
-                      <Maximize2 className="h-3 w-3" />
+                      <Maximize2 size={15} />
                     </button>
                   </div>
                 )}
-
                 <div className="relative flex-1 min-h-0">
                   {maximizedPane === 'OPTION' && (
                     <ChartDrawToolbar
@@ -2165,35 +1902,31 @@ export default function MobileScalping() {
           </Suspense>
         </main>
 
-        {/* Compact Bottom Dock (Portrait) / Slim Single-Row Zen Dock / Right Thumb Rail (Landscape) */}
-        <footer
-          className={`shrink-0 border-t border-[#2D3137] bg-[#181C22] landscape:w-[132px] landscape:border-t-0 landscape:border-l landscape:p-1.5 landscape:flex landscape:flex-col landscape:justify-between ${
-            zenMode ? 'px-2 py-1' : 'px-2.5 py-1.5 flex flex-col gap-1.5'
-          }`}
-        >
-          {zenMode && !isLandscape ? (
-            <div className="flex items-center gap-1">
-              <div className="flex shrink-0 items-center gap-0.5 rounded border border-[#2D3137] bg-[#1C2026] px-1 py-0.5">
-                <button
-                  type="button"
-                  onClick={() => setLots((n) => Math.max(1, n - 1))}
-                  aria-label="Decrease lots"
-                  className="rounded-sm bg-[#262A31] px-1.5 py-0.5 font-mono text-xs text-[#DFE2EB]"
-                >
-                  −
-                </button>
-                <span className="px-1 font-mono text-[11px] font-semibold tabular-nums text-[#DFE2EB]">
-                  {lots}L
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
-                  aria-label="Increase lots"
-                  className="rounded-sm bg-[#262A31] px-1.5 py-0.5 font-mono text-xs text-[#DFE2EB]"
-                >
-                  +
-                </button>
-              </div>
+        <footer className="st-phone-dock">
+          <div className="st-line">
+            <SizeControl value={lots} max={MAX_LOTS} lot={lotSize} onChange={setLots} />
+            <button
+              type="button"
+              className="st-books"
+              aria-label="Positions"
+              onClick={() => setDrawerOpen(true)}
+            >
+              <PanelsTopLeft size={16} />
+              {openPositionsCount}{' '}
+              <strong className={mtm >= 0 ? 'st-gain' : 'st-loss'}>{money(mtm)}</strong>
+            </button>
+            <button
+              type="button"
+              className="st-exit"
+              disabled={closingAll}
+              onClick={doCloseAll}
+              aria-label="Exit scalper positions"
+            >
+              {closingAll ? '…' : 'Exit scalper'}
+            </button>
+          </div>
+          <div className="st-tickets">
+            <div className="st-ticket" data-kind="CE">
               <button
                 type="button"
                 disabled={
@@ -2203,10 +1936,22 @@ export default function MobileScalping() {
                   pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
                 }
                 onClick={() => void submitOrder(ceLeg, 'BUY')}
-                className="min-h-11 flex-1 truncate rounded bg-[#10B981] px-1.5 py-1.5 text-xs font-bold text-[#002113] active:scale-95 disabled:opacity-50"
               >
-                ↑ {ceStrike || '—'} CE
+                <span>
+                  Buy call <b>{ceStrike || '—'} CE</b>
+                </span>
+                <strong>
+                  {ceTick?.ltp ? money(ceTick.ltp, priceDecimals(ceLeg?.exchange)) : '—'}
+                </strong>
               </button>
+              <div>
+                <span title="Premium at last price, excluding charges">
+                  {ceTick?.ltp && ceQty ? `Est. ${money(ceTick.ltp * ceQty)}` : 'Est. —'}
+                </span>
+                <QuoteDetails tick={ceTick} quantity={ceQty} cfg={predefConfig} />
+              </div>
+            </div>
+            <div className="st-ticket" data-kind="PE">
               <button
                 type="button"
                 disabled={
@@ -2216,130 +1961,51 @@ export default function MobileScalping() {
                   pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
                 }
                 onClick={() => void submitOrder(peLeg, 'BUY')}
-                className="min-h-11 flex-1 truncate rounded border border-[#418af4] bg-[#17479b] px-1.5 py-1.5 text-xs font-bold text-[#e6f2ff] active:scale-95 disabled:opacity-50"
               >
-                → {peStrike || '—'} PE
+                <span>
+                  Buy put <b>{peStrike || '—'} PE</b>
+                </span>
+                <strong>
+                  {peTick?.ltp ? money(peTick.ltp, priceDecimals(peLeg?.exchange)) : '—'}
+                </strong>
               </button>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen((v) => !v)}
-                className="shrink-0 rounded border border-[#2D3137] bg-[#262A31] px-2 py-1.5 font-mono text-[11px] font-semibold text-[#DFE2EB]"
-              >
-                {openPositionsCount}
-              </button>
-              <button
-                type="button"
-                disabled={closingAll}
-                onClick={doCloseAll}
-                title="Exit scalper positions"
-                className="ml-2 min-h-11 shrink-0 rounded border border-[#EF4444]/60 bg-[#410002] px-2 py-1.5 text-[11px] font-bold text-[#FFB4AB] disabled:opacity-50"
-              >
-                {closingAll ? '...' : 'Exit'}
-              </button>
+              <div>
+                <span title="Premium at last price, excluding charges">
+                  {peTick?.ltp && peQty ? `Est. ${money(peTick.ltp * peQty)}` : 'Est. —'}
+                </span>
+                <QuoteDetails tick={peTick} quantity={peQty} cfg={predefConfig} />
+              </div>
             </div>
-          ) : (
-            <>
-              {/* Row 1 (or Top of Landscape Rail): Lots Stepper + Pos + Exit All */}
-              <div className="flex items-center justify-between gap-1.5 landscape:flex-col landscape:items-stretch">
-                <div className="flex items-center justify-between gap-1 rounded border border-[#2D3137] bg-[#1C2026] px-1.5 py-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setLots((n) => Math.max(1, n - 1))}
-                    aria-label="Decrease lots"
-                    className="rounded-sm bg-[#262A31] px-2 py-0.5 font-mono text-xs text-[#DFE2EB] hover:bg-[#353940]"
-                  >
-                    −
-                  </button>
-                  <span className="px-1 font-mono text-xs font-semibold tabular-nums text-[#DFE2EB]">
-                    {lots}L{!isLandscape && lotSize > 0 ? ` (${lots * lotSize})` : ''}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
-                    aria-label="Increase lots"
-                    className="rounded-sm bg-[#262A31] px-2 py-0.5 font-mono text-xs text-[#DFE2EB] hover:bg-[#353940]"
-                  >
-                    +
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1 landscape:grid landscape:grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => setDrawerOpen((v) => !v)}
-                    className="rounded border border-[#2D3137] bg-[#262A31] px-2 py-1 text-[11px] font-semibold text-[#DFE2EB] hover:bg-[#353940]"
-                  >
-                    Pos ({openPositionsCount})
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={closingAll}
-                    onClick={doCloseAll}
-                    className="min-h-11 rounded border border-[#2D3137] bg-[#262A31] px-2 py-1 text-[11px] font-semibold text-[#FFB4AB] hover:bg-[#93000A] hover:text-[#FFDAD6] disabled:opacity-50"
-                  >
-                    {closingAll ? 'Exiting...' : 'Exit'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Row 2 (or Bottom of Landscape Rail): Buy Call + Buy Put with Live Cost */}
-              <div className="grid grid-cols-2 gap-1.5 landscape:grid-cols-1">
-                <div className="flex flex-col items-center gap-0.5">
-                  <button
-                    type="button"
-                    disabled={
-                      !armed ||
-                      !ceLeg ||
-                      riskLocked ||
-                      pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
-                    }
-                    onClick={() => void submitOrder(ceLeg, 'BUY')}
-                    className="min-h-11 w-full rounded bg-[#10B981] py-2 text-xs font-bold text-[#002113] transition-transform hover:bg-[#4EDEA3] active:scale-95 disabled:opacity-50 sm:text-sm"
-                  >
-                    ↑ Buy {ceStrike || '—'} CE
-                  </button>
-                  <QuoteDetails tick={ceTick} quantity={ceQty} cfg={predefConfig} />
-                  <CostEstimate
-                    symbol={ceLeg?.symbol}
-                    exchange={ceLeg?.exchange}
-                    qty={ceQty}
-                    switchKey={`${activeSide}:${underlying}:${ceStrike}:${expiry}`}
-                    decimals={0}
-                    className="text-[11px]"
-                  />
-                </div>
-
-                <div className="flex flex-col items-center gap-0.5">
-                  <button
-                    type="button"
-                    disabled={
-                      !armed ||
-                      !peLeg ||
-                      riskLocked ||
-                      pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
-                    }
-                    onClick={() => void submitOrder(peLeg, 'BUY')}
-                    className="min-h-11 w-full rounded border border-[#418af4] bg-[#17479b] py-2 text-xs font-bold text-[#e6f2ff] transition-transform hover:bg-[#418af4] hover:text-white active:scale-95 disabled:opacity-50 sm:text-sm"
-                  >
-                    → Buy {peStrike || '—'} PE
-                  </button>
-                  <QuoteDetails tick={peTick} quantity={peQty} cfg={predefConfig} />
-                  <CostEstimate
-                    symbol={peLeg?.symbol}
-                    exchange={peLeg?.exchange}
-                    qty={peQty}
-                    switchKey={`${activeSide}:${underlying}:${peStrike}:${expiry}`}
-                    decimals={0}
-                    className="text-[11px]"
-                  />
-                </div>
-              </div>
-            </>
-          )}
+          </div>
         </footer>
       </div>
 
+      <CommandMenu open={menuOpen} close={() => setMenuOpen(false)} actions={actions} />
+      <SessionReview
+        open={reviewOpen}
+        close={() => setReviewOpen(false)}
+        trades={scopedTrades}
+        positions={positionRows}
+        mode={appMode}
+        risk={riskGuard}
+      />
+      <StrikePicker
+        open={chainOpen}
+        close={() => setChainOpen(false)}
+        chain={chain}
+        atm={atmNow}
+        exchange={foExchange}
+        underlying={underlying}
+        expiry={expiry}
+        getTick={getTick}
+        call={ceStrike}
+        put={peStrike}
+        select={(strike, side) => {
+          if (side !== 'PE') setCeStrike(strike)
+          if (side !== 'CE') setPeStrike(strike)
+          if (side !== 'both') handleSelectSide(side)
+        }}
+      />
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}

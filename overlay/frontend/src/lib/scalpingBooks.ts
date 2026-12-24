@@ -63,6 +63,16 @@ const MONTHS: Record<string, number> = {
   dec: 11,
 }
 
+// Broker timestamps without a zone represent exchange time, regardless of the browser's zone.
+const IST_OFFSET = 330 * 60_000
+const exchangeDay = (ms: number) => Math.floor((ms + IST_OFFSET) / 86_400_000)
+
+export function isTodayTs(ts?: string, now = Date.now()): boolean {
+  const ms = parseBookTimestampMs(ts)
+  // Some brokers return today's book with no timestamps.
+  return !ms || exchangeDay(ms) === exchangeDay(now)
+}
+
 /**
  * Parse timestamps emitted by OpenAlgo, Kotak, and Sandbox into epoch ms.
  * Supports ISO (`YYYY-MM-DD HH:MM:SS[.ffffff]`), `DD-MMM-YYYY HH:MM:SS`,
@@ -80,7 +90,7 @@ export function parseBookTimestampMs(ts?: string): number {
   if (iso) {
     const [, y, m, d, hh = '0', mm = '0', ss = '0', frac = '0'] = iso
     const msPart = Number(frac.slice(0, 3).padEnd(3, '0'))
-    return new Date(+y, +m - 1, +d, +hh, +mm, +ss, msPart).getTime()
+    return Date.UTC(+y, +m - 1, +d, +hh, +mm, +ss, msPart) - IST_OFFSET
   }
 
   // 2. DD-MMM-YYYY HH:MM:SS (e.g. 15-Dec-2026 10:05:12)
@@ -91,7 +101,7 @@ export function parseBookTimestampMs(ts?: string): number {
     const [, dd, monStr, yyyy, hh = '0', mm = '0', ss = '0'] = dmony
     const mon = MONTHS[monStr.toLowerCase()]
     if (mon !== undefined) {
-      return new Date(+yyyy, mon, +dd, +hh, +mm, +ss).getTime()
+      return Date.UTC(+yyyy, mon, +dd, +hh, +mm, +ss) - IST_OFFSET
     }
   }
 
@@ -101,7 +111,7 @@ export function parseBookTimestampMs(ts?: string): number {
   )
   if (dmy) {
     const [, dd, mm, yyyy, hh = '0', mmTime = '0', ss = '0'] = dmy
-    return new Date(+yyyy, +mm - 1, +dd, +hh, +mmTime, +ss).getTime()
+    return Date.UTC(+yyyy, +mm - 1, +dd, +hh, +mmTime, +ss) - IST_OFFSET
   }
 
   // 4. Time-only HH:MM:SS(.ms)?
@@ -109,16 +119,8 @@ export function parseBookTimestampMs(ts?: string): number {
   if (hms) {
     const [, hh, mm, ss, frac = '0'] = hms
     const msPart = Number(frac.slice(0, 3).padEnd(3, '0'))
-    const now = new Date()
-    return new Date(
-      now.getFullYear(),
-      now.getMonth(),
-      now.getDate(),
-      +hh,
-      +mm,
-      +ss,
-      msPart
-    ).getTime()
+    const midnight = exchangeDay(Date.now()) * 86_400_000 - IST_OFFSET
+    return midnight + (+hh * 3600 + +mm * 60 + +ss) * 1000 + msPart
   }
 
   const parsed = Date.parse(s)
@@ -432,5 +434,5 @@ export function computeSessionScorecard(sessions: readonly TradeSessionRow[]): S
 
 export function halfLabel(qty: number, lot: number) {
   const lots = Math.floor(Math.abs(qty) / lot)
-  return 'Exit ' + Math.floor(lots / 2) + ' of ' + lots + ' lots'
+  return `Exit ${Math.floor(lots / 2)} of ${lots} lots`
 }

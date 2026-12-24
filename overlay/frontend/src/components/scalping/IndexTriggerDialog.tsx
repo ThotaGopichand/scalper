@@ -159,7 +159,7 @@ export function IndexTriggerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB] sm:max-w-lg">
+      <DialogContent className="st-panel border-[#2D3137] bg-[#181C22] text-[#DFE2EB] sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center justify-between text-base font-semibold">
             <span>Spot SL / TP by Position — {symbol || 'Index'}</span>

@@ -386,7 +386,15 @@ describe('ScalpChart guards and recovery', () => {
   it('applies selected theme palette and space-saving mobile axis/volume/legend options', async () => {
     getHistory.mockResolvedValue({ status: 'success', date: '2026-12-07', candles: [] })
 
-    expect(SCALP_THEMES).toHaveLength(6)
+    expect(SCALP_THEMES.map((t) => t.id)).toEqual([
+      'carbon',
+      'vega',
+      'oled',
+      'emerald',
+      'slate',
+      'ice',
+      'indigo',
+    ])
     const oled = SCALP_THEMES.find((t) => t.id === 'oled')!
 
     const view = render(
@@ -666,7 +674,9 @@ describe('ScalpChart guards and recovery', () => {
     // Valid drop: PE upper SL dragged to 25842.13 -> updates live points label and snaps to 0.05.
     c.emit('drag:start', { id: `scalp-idx::${peKey}::high`, price: 25800 })
     c.emit('drag', { id: `scalp-idx::${peKey}::high`, price: 25842.13 })
-    const peHighLine = c.addPriceLine.mock.results[2]?.value as { setLeftLabel: ReturnType<typeof vi.fn> }
+    const peHighLine = c.addPriceLine.mock.results[2]?.value as {
+      setLeftLabel: ReturnType<typeof vi.fn>
+    }
     expect(peHighLine.setLeftLabel).toHaveBeenLastCalledWith('25900 PE · -142.15 pts')
     c.emit('drag:end', { id: `scalp-idx::${peKey}::high`, price: 25842.13 })
     expect(onUpdateSpotTrigger).toHaveBeenLastCalledWith(peKey, { high: 25842.15 })

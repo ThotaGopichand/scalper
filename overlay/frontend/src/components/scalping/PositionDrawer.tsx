@@ -1,3 +1,4 @@
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import {
   Activity,
   AlertCircle,
@@ -280,18 +281,6 @@ export function PositionDrawer({
     }
   }
 
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
-
   if (!open) return null
 
   const openRows = positionRows.filter((r) => r.netQty !== 0)
@@ -328,15 +317,29 @@ export function PositionDrawer({
   const brokerBadge = (brokerName || 'BROKER').toUpperCase()
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/45" onClick={onClose}>
-      <aside
-        aria-label="Positions and Order Book"
-        className="flex h-full w-full max-w-[440px] flex-col border-l border-[#2D3137] bg-[#181C22] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-[#DFE2EB] shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
+    <Dialog
+      open
+      onOpenChange={(v) => {
+        if (!v) onClose()
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        onOpenAutoFocus={(event) => {
+          const close = (event.target as HTMLElement).querySelector<HTMLButtonElement>(
+            '[aria-label="Close drawer"]'
+          )
+          if (close) {
+            event.preventDefault()
+            close.focus()
+          }
+        }}
+        aria-describedby={undefined}
+        className="st-book translate-x-0 translate-y-0"
       >
         <div className="flex items-center justify-between border-b border-[#2D3137] px-4 py-3">
           <div>
-            <h2 className="text-sm font-semibold text-[#DFE2EB]">Positions &amp; Books</h2>
+            <DialogTitle>Positions &amp; Books</DialogTitle>
             <div className="flex flex-wrap items-baseline gap-2 font-mono text-xs text-[#86948A]">
               <span>
                 MTM:{' '}
@@ -361,7 +364,7 @@ export function PositionDrawer({
               onClick={onCancelAll}
               className="h-7 border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB] hover:bg-[#262A31]"
             >
-              Cancel broker orders · F7
+              Cancel broker orders
             </Button>
             {openRows.length > 0 && (
               <Button
@@ -759,7 +762,7 @@ export function PositionDrawer({
               )}
 
               {scorecard.closedCount > 0 && (
-                <div
+                <section
                   aria-label="Session Scorecard"
                   className="grid grid-cols-4 gap-1.5 rounded-md border border-[#2D3137] bg-[#10141A] p-2 font-mono text-[10px]"
                 >
@@ -795,7 +798,7 @@ export function PositionDrawer({
                       {formatInrSigned(scorecard.netPnl)}
                     </div>
                   </div>
-                </div>
+                </section>
               )}
 
               {tradesView === 'trades' ? (
@@ -1308,7 +1311,7 @@ export function PositionDrawer({
             </div>
           )}
         </div>
-      </aside>
-    </div>
+      </DialogContent>
+    </Dialog>
   )
 }

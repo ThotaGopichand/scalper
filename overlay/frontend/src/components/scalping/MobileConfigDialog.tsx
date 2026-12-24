@@ -105,7 +105,7 @@ export function MobileConfigDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88dvh] max-w-md overflow-y-auto border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+      <DialogContent className="st-panel max-h-[88dvh] max-w-md overflow-y-auto border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
         <DialogHeader>
           <DialogTitle className="flex items-center justify-between pr-6 text-sm text-[#DFE2EB]">
             <span>Instrument &amp; Trade Settings</span>
