@@ -2272,14 +2272,7 @@ export default function MobileScalping() {
         closingAll={closingAll}
         brokerName={brokerName}
         appMode={appMode}
-        funds={
-          fundsQuery.data
-            ? {
-                ...fundsQuery.data,
-                openingCapital: riskGuard?.opening_capital ?? null,
-              }
-            : null
-        }
+        funds={fundsQuery.data ?? null}
         fundsLoading={fundsQuery.isFetching}
         onRefreshFunds={() => void fundsQuery.refetch()}
         capitalBuyLegs={capitalBuyLegs}

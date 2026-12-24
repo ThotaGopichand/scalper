@@ -52,7 +52,6 @@ export interface CapitalFundsSnapshot {
   availablecash: number
   utiliseddebits: number
   collateral: number
-  openingCapital?: number | null
 }
 
 export interface CapitalBuyLeg {
@@ -323,7 +322,7 @@ export function PositionDrawer({
   const availCash = funds?.availablecash ?? 0
   const usedCapital = funds?.utiliseddebits ?? 0
   const collateral = funds?.collateral ?? 0
-  const baseTotal = Math.max(availCash + usedCapital, funds?.openingCapital ?? 0)
+  const baseTotal = Math.max(0, availCash + usedCapital)
   const usedPct = baseTotal > 0 ? Math.min(100, Math.max(0, (usedCapital / baseTotal) * 100)) : 0
   const brokerBadge = (brokerName || 'BROKER').toUpperCase()
 
@@ -1062,7 +1061,7 @@ export function PositionDrawer({
                     <div className="grid grid-cols-3 gap-1.5">
                       <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
                         <div className="font-mono text-[9px] uppercase text-[#86948A]">
-                          {funds.openingCapital && funds.openingCapital > 0 ? 'Opening' : 'Total'}
+                          Total Capital
                         </div>
                         <div className="font-mono text-xs font-bold tabular-nums text-[#DFE2EB]">
                           {formatInr(baseTotal, 0)}

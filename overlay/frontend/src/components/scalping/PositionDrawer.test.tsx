@@ -371,7 +371,6 @@ describe('PositionDrawer formatting and tabs', () => {
           availablecash: 45000,
           utiliseddebits: 15000,
           collateral: 0,
-          openingCapital: 60000,
         }}
         onRefreshFunds={onRefreshFunds}
         capitalBuyLegs={[
