@@ -3108,15 +3108,9 @@ export default function Scalping() {
 
         {/* Right: Keyboard Hint, Sound Toggle, Positions Drawer & Exit All */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setGuideOpen(true)}
-            title="Click or press ? for all shortcuts & Risk Guard rules"
-            className="hidden font-mono text-[10px] text-[#86948A] transition-colors hover:text-[#DFE2EB] xl:inline"
-          >
-            {!isSingle ? '↑/↓ CE · →/← PE · ' : ''}P Pos · C Cap · F7 Cxl ·{' '}
-            <span className="text-[#4EDEA3]">? Help</span>
-          </button>
+          <span className="hidden font-mono text-[10px] text-[#86948A] xl:inline">
+            {!isSingle ? '↑/↓ CE · →/← PE · ' : ''}P Pos · C Cap · F7 Cxl
+          </span>
           <Button
             type="button"
             variant="outline"
