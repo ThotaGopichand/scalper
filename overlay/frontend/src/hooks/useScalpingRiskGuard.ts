@@ -2,7 +2,7 @@
  * Shared React hook for server-enforced daily risk guard state & live lock updates.
  * Used identically by both Desktop (/scalping) and Mobile (/m).
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { scalpingApi } from '@/api/scalping'
 import { useSocketContext } from '@/components/socket/SocketProvider'
@@ -24,17 +24,15 @@ const RISK_EVENTS = [
 export function useScalpingRiskGuard(appMode?: string) {
   const qc = useQueryClient()
   const { socket } = useSocketContext()
-  const [liveOverride, setLiveOverride] = useState<ScalpingRiskGuardState | null>(null)
-
-  // Clear mode-scoped live override whenever trading mode switches (analyze <-> live)
-  useEffect(() => {
-    setLiveOverride(null)
-  }, [appMode])
-
   const query = useQuery({
     queryKey: [...RISK_GUARD_QUERY_KEY, appMode ?? 'default'],
     queryFn: async () => {
       const resp = await scalpingApi.getRiskGuard()
+      if (
+        resp.status !== 'success' ||
+        resp.data?.mode !== (appMode === 'analyzer' ? 'analyze' : 'live')
+      )
+        throw new Error('Risk state unavailable')
       return resp.data
     },
     staleTime: 3000,
@@ -43,7 +41,6 @@ export function useScalpingRiskGuard(appMode?: string) {
   })
 
   const refreshRiskGuard = useCallback(async () => {
-    setLiveOverride(null)
     await qc.invalidateQueries({ queryKey: RISK_GUARD_QUERY_KEY })
   }, [qc])
 
@@ -57,8 +54,12 @@ export function useScalpingRiskGuard(appMode?: string) {
     const onLockUpdate = (payload: unknown) => {
       const next = payload as ScalpingRiskGuardState | undefined
       if (!next || typeof next.is_locked !== 'boolean') return
-      setLiveOverride(next)
-      qc.setQueryData([...RISK_GUARD_QUERY_KEY, appMode ?? 'default'], next)
+      if (next.mode !== (appMode === 'analyzer' ? 'analyze' : 'live')) return
+      qc.setQueryData<ScalpingRiskGuardState>(
+        [...RISK_GUARD_QUERY_KEY, appMode ?? 'default'],
+        (prev) => (prev ? { ...prev, ...next } : undefined)
+      )
+      void qc.invalidateQueries({ queryKey: RISK_GUARD_QUERY_KEY })
     }
     socket.on('scalping_risk_lock_update', onLockUpdate)
     return () => {
@@ -66,12 +67,19 @@ export function useScalpingRiskGuard(appMode?: string) {
     }
   }, [socket, appMode, qc])
 
-  const riskGuard = liveOverride ?? query.data ?? null
+  const riskGuard = query.data ?? null
 
+  const unavailable =
+    query.isError || !riskGuard || riskGuard.mode !== (appMode === 'analyzer' ? 'analyze' : 'live')
   return {
     riskGuard,
-    isLocked: Boolean(riskGuard?.is_locked),
-    lockReason: riskGuard?.lock_reason ?? null,
+    isLocked: unavailable || Boolean(riskGuard?.is_locked || riskGuard?.entries_paused),
+    lockReason: unavailable
+      ? 'Risk unavailable'
+      : riskGuard?.entries_paused
+        ? 'Entries paused'
+        : (riskGuard?.lock_reason ?? null),
+    unavailable,
     refreshRiskGuard,
     isLoading: query.isLoading,
   }

@@ -354,11 +354,7 @@ export function buildTradeSessions(
     )
     if (hasSameSym) continue
     const spreadPts =
-      r.avgPrice > 0 && r.ltp > 0
-        ? r.netQty > 0
-          ? r.ltp - r.avgPrice
-          : r.avgPrice - r.ltp
-        : null
+      r.avgPrice > 0 && r.ltp > 0 ? (r.netQty > 0 ? r.ltp - r.avgPrice : r.avgPrice - r.ltp) : null
     sessions.push({
       id: `${key}#open`,
       tradeIndex: 1,
@@ -397,9 +393,7 @@ export interface SessionScorecard {
   worstTradePnl: number
 }
 
-export function computeSessionScorecard(
-  sessions: readonly TradeSessionRow[]
-): SessionScorecard {
+export function computeSessionScorecard(sessions: readonly TradeSessionRow[]): SessionScorecard {
   const closed = sessions.filter((s) => !s.isOpen)
   if (closed.length === 0) {
     return {
@@ -434,4 +428,9 @@ export function computeSessionScorecard(
     bestTradePnl,
     worstTradePnl,
   }
+}
+
+export function halfLabel(qty: number, lot: number) {
+  const lots = Math.floor(Math.abs(qty) / lot)
+  return 'Exit ' + Math.floor(lots / 2) + ' of ' + lots + ' lots'
 }

@@ -2,7 +2,7 @@
 """
 Persistence for the /scalping terminal's stop-loss / trailing-SL configuration.
 
-The trailing-SL engine itself runs in the browser (Phase 2). This module only
+The trailing-SL engine runs in the server-side risk monitor. This module
 persists each active leg's SL config so it survives a page reload — keyed by
 (symbol, exchange, product). Mirrors database/flow_db.py:
 - SQLite via NullPool (one connection per op, closed immediately)
@@ -426,7 +426,7 @@ def get_active_sl_states(mode: str | None = None) -> list[dict]:
     except Exception as e:
         logger.exception(f"Error fetching scalping SL states: {e}")
         db_session.rollback()
-        return []
+        raise
 
 
 def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None = None) -> bool:
@@ -444,7 +444,7 @@ def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None =
     except Exception as e:
         logger.exception(f"Error deleting scalping SL state: {e}")
         db_session.rollback()
-        return False
+        raise
 
 
 def track_symbol(symbol: str, exchange: str, product: str, mode: str = "analyze") -> bool:
@@ -489,7 +489,7 @@ def get_tracked_symbols(mode: str | None = None) -> list[dict]:
     except Exception as e:
         logger.exception(f"Error fetching scalping tracked symbols: {e}")
         db_session.rollback()
-        return []
+        raise
 
 
 def clear_tracked_symbols(mode: str | None = None) -> bool:
@@ -604,7 +604,7 @@ def get_active_index_triggers(mode: str | None = None) -> list[dict]:
     except Exception as e:
         logger.exception(f"Error fetching scalping index triggers: {e}")
         db_session.rollback()
-        return []
+        raise
 
 
 def delete_index_trigger(
@@ -632,7 +632,7 @@ def delete_index_trigger(
     except Exception as e:
         logger.exception(f"Error deleting scalping index trigger: {e}")
         db_session.rollback()
-        return False
+        raise
 
 
 def delete_index_triggers_for_leg(
@@ -653,7 +653,7 @@ def delete_index_triggers_for_leg(
     except Exception as e:
         logger.exception(f"Error deleting spot triggers for leg: {e}")
         db_session.rollback()
-        return []
+        raise
 
 
 def clear_index_triggers(mode: str | None = None) -> list[dict]:
@@ -750,7 +750,29 @@ def get_active_index_entries(mode: str | None = None) -> list[dict]:
     except Exception as e:
         logger.exception(f"Error fetching scalping index entries: {e}")
         db_session.rollback()
-        return []
+        raise
+
+
+def claim_index_entry(entry: dict) -> bool:
+    """Consume the exact active revision before placing a buy.
+
+    Cancellation, a competing worker or an edit makes this conditional DELETE
+    affect zero rows. A failed commit must never turn into an order.
+    """
+    fields = ("entry_id", "mode", "symbol", "exchange", "fo_exchange", "expiry",
+              "option_type", "product", "lots", "trigger_price", "trigger_dir",
+              "sl_price", "tp_price")
+    if entry.get("mode") not in ("live", "analyze"):
+        return False
+    try:
+        count = db_session.query(ScalpingIndexEntry).filter_by(
+            is_active=True, **{field: entry[field] for field in fields}
+        ).delete(synchronize_session=False)
+        db_session.commit()
+        return count == 1
+    except Exception:
+        db_session.rollback()
+        raise
 
 
 def delete_index_entry(entry_id: str, mode: str | None = None) -> bool:
@@ -765,7 +787,7 @@ def delete_index_entry(entry_id: str, mode: str | None = None) -> bool:
     except Exception as e:
         logger.exception(f"Error deleting scalping index entry: {e}")
         db_session.rollback()
-        return False
+        raise
 
 
 def clear_index_entries(mode: str | None = None) -> list[dict]:
@@ -782,7 +804,7 @@ def clear_index_entries(mode: str | None = None) -> list[dict]:
     except Exception as e:
         logger.exception(f"Error clearing scalping index entries: {e}")
         db_session.rollback()
-        return []
+        raise
 
 
 _IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -868,51 +890,11 @@ def get_or_create_daily_risk_state(mode: str = "analyze", trade_date: str | None
         if row is not None:
             return _risk_state_to_dict(row)
         logger.exception("Error reloading scalping daily risk state after IntegrityError")
-        return {
-            "trade_date": tdate,
-            "mode": mode,
-            "opening_capital": 0.0,
-            "max_trade_loss_pct": 2.0,
-            "reset_win_pct": 2.0,
-            "streak_limit": 3,
-            "max_daily_loss_pct": 20.0,
-            "first_trade_placed": False,
-            "consecutive_losses": 0,
-            "realized_pnl": 0.0,
-            "unrealized_pnl": 0.0,
-            "daily_pnl": 0.0,
-            "daily_loss_limit": 0.0,
-            "trade_loss_threshold": 0.0,
-            "trade_reset_threshold": 0.0,
-            "is_locked": False,
-            "lock_reason": None,
-            "locked_at": None,
-            "ignored_before_sec": 0.0,
-        }
-    except Exception as e:
-        logger.exception(f"Error loading scalping daily risk state: {e}")
+        raise
+    except Exception:
         db_session.rollback()
-        return {
-            "trade_date": tdate,
-            "mode": mode,
-            "opening_capital": 0.0,
-            "max_trade_loss_pct": 2.0,
-            "reset_win_pct": 2.0,
-            "streak_limit": 3,
-            "max_daily_loss_pct": 20.0,
-            "first_trade_placed": False,
-            "consecutive_losses": 0,
-            "realized_pnl": 0.0,
-            "unrealized_pnl": 0.0,
-            "daily_pnl": 0.0,
-            "daily_loss_limit": 0.0,
-            "trade_loss_threshold": 0.0,
-            "trade_reset_threshold": 0.0,
-            "is_locked": False,
-            "lock_reason": None,
-            "locked_at": None,
-            "ignored_before_sec": 0.0,
-        }
+        logger.exception("Daily risk state unavailable")
+        raise
 
 
 def update_daily_risk_state(

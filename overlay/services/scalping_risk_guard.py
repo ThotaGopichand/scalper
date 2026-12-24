@@ -533,6 +533,11 @@ def sync_and_evaluate_risk(
     try:
         ok_p, pos_resp, _ = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
         if ok_p and isinstance(pos_resp, dict) and isinstance(pos_resp.get("data"), list):
+            from services.scalping_execution import position_quantities
+
+            if pos_resp.get("status") == "error":
+                raise ValueError("Broker rejected position request")
+            quantities = position_quantities(pos_resp["data"])
             positions = pos_resp["data"]
             pos_ok = True
     except Exception as e:
@@ -551,15 +556,7 @@ def sync_and_evaluate_risk(
         try:
             from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-            open_keys = {
-                (
-                    str(p.get("symbol") or "").strip(),
-                    str(p.get("exchange") or "").strip().upper(),
-                    str(p.get("product") or "").strip().upper(),
-                )
-                for p in positions
-                if abs(_to_float(p.get("quantity"), 0.0)) > 0
-            }
+            open_keys = {leg for leg, qty in quantities.items() if qty}
             get_scalping_risk_monitor().reconcile_open_keys(mode, open_keys)
         except Exception:
             pass
@@ -626,7 +623,10 @@ def sync_and_evaluate_risk(
         need_exit_all = True
 
     if newly_locked:
-        _clear_pending_entries_on_lock(mode)
+        try:
+            _clear_pending_entries_on_lock(mode)
+        except Exception:
+            logger.exception("Could not cancel entries on lock, continuing with exits")
 
     if need_exit_all:
         try:

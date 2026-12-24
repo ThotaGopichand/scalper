@@ -328,7 +328,7 @@ describe('PositionDrawer formatting and tabs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'BE' }))
     expect(onBreakevenSL).toHaveBeenCalledWith(openCeRow)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Exit 50%' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Exit 1 of 2 lots' }))
     expect(onCloseHalf).toHaveBeenCalledWith(openCeRow)
 
     fireEvent.click(screen.getByRole('button', { name: 'Trades (2)' }))

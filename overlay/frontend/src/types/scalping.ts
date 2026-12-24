@@ -85,6 +85,11 @@ export interface ScalpingOrderRequest {
 
 export interface ScalpingOrderResponse {
   status: string
+  confirmed?: boolean
+  reduction?: boolean
+  remaining_quantity?: number
+  average_price?: number
+  fill_price?: number
   orderid?: string
   message?: string
 }
@@ -128,6 +133,9 @@ export interface ScalpingIndexTrigger {
 }
 
 export interface ScalpingRiskGuardState {
+  entries_paused?: boolean
+  pending_orders?: number
+  monitor_connected?: boolean
   trade_date: string
   mode: string
   opening_capital: number

@@ -13,6 +13,8 @@
 import type { QuotesData } from '@/api/trading'
 
 export interface TickView {
+  bid?: number
+  ask?: number
   ltp?: number
   change?: number
   change_percent?: number
@@ -33,10 +35,7 @@ export function mergeTick(
 
   const wsFresh = wsData?.ltp != null && wsLastUpdate != null && nowMs - wsLastUpdate < staleMs
   const wsNewerThanMq =
-    wsData?.ltp != null &&
-    wsLastUpdate != null &&
-    mqFetchedAt != null &&
-    wsLastUpdate > mqFetchedAt
+    wsData?.ltp != null && wsLastUpdate != null && mqFetchedAt != null && wsLastUpdate > mqFetchedAt
 
   // Per field: a fresh WS value if present, else WS if strictly newer than MQ
   // (prevents quiet WS strikes from snapping backward to frozen initial MQ),
@@ -51,6 +50,8 @@ export function mergeTick(
 
   return {
     ltp,
+    bid: pick(wsData?.bid, mq?.bid),
+    ask: pick(wsData?.ask, mq?.ask),
     open: pick(wsData?.open, mq?.open),
     high: pick(wsData?.high, mq?.high),
     low: pick(wsData?.low, mq?.low),

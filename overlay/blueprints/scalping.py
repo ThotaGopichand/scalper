@@ -24,6 +24,7 @@ from flask import Blueprint, jsonify, request, session
 
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
+from services import scalping_execution as execution
 from services.expiry_service import get_expiry_dates
 from services.history_service import get_history
 from services.option_chain_service import get_option_chain
@@ -63,30 +64,12 @@ _oi_cache_guard = threading.Lock()
 _oi_cache: dict[tuple[str, str, str, str, int], tuple[float, dict]] = {}
 _oi_inflight_locks: dict[tuple[str, str, str, str, int], threading.Lock] = {}
 
-_EXIT_DEDUPE_SEC = 2.5
-_exit_locks_guard = threading.Lock()
-_exit_leg_locks: dict[tuple[str, str, str, str], threading.Lock] = {}
-_recent_full_exits: dict[tuple[str, str, str, str], float] = {}
 _close_all_lock = threading.Lock()
 
 # Hot-path caches for intraday static symbol metadata (lotsize, freeze_qty)
-# and today's tracked/first-trade SQLite flags so repeat scalps avoid DB commits.
 _SYM_META_TTL_SEC = 300.0
 _sym_meta_guard = threading.Lock()
 _sym_meta_cache: dict[tuple[str, str], tuple[float, int, int]] = {}
-_post_fill_guard = threading.Lock()
-_tracked_today_mem: set[tuple[str, str, str, str, str]] = set()
-_first_trade_today_mem: set[tuple[str, str]] = set()
-
-
-def _get_exit_leg_lock(mode: str, symbol: str, exchange: str, product: str) -> threading.Lock:
-    key = (mode, exchange.upper(), symbol, product.upper())
-    with _exit_locks_guard:
-        lock = _exit_leg_locks.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _exit_leg_locks[key] = lock
-        return lock
 
 # Order constants enforced on the order endpoint.
 VALID_ACTIONS = {"BUY", "SELL"}
@@ -144,7 +127,17 @@ def _underlying_quote(underlying: str, fo_exchange: str):
 
 def _current_mode() -> str:
     """Trading mode for segregating scalping state: 'analyze' (sandbox) or 'live'."""
-    return "analyze" if get_analyze_mode() else "live"
+    flag = get_analyze_mode()
+    if flag is None:
+        raise ValueError("Trading mode unavailable")
+    return "analyze" if flag else "live"
+
+
+@scalping_bp.before_request
+def verify_scalper_mode():
+    expected = request.headers.get("X-Scalper-Mode")
+    if expected and expected != _current_mode():
+        return jsonify({"status": "error", "message": "Trading mode changed. Refresh terminal."}), 409
 
 
 def _notify_risk_monitor():
@@ -1031,7 +1024,6 @@ def order():
     mode = _current_mode()
     from database.scalping_db import get_or_create_daily_risk_state, mark_first_trade_placed, track_symbol
 
-    risk_state = get_or_create_daily_risk_state(mode=mode)
     from services.place_order_service import place_order
 
     order_data = {
@@ -1054,63 +1046,39 @@ def order():
         except (TypeError, ValueError):
             prefetched_quote = None
 
-    if risk_state.get("is_locked"):
-        from services.scalping_risk_guard import is_reducing_order
+    key = mode, exchange, symbol, product
+    auth = dict(api_key=api_key, auth_token=auth_token, broker=broker)
+    with execution.entry_gate, execution.leg_lock(key):
+        if not execution.ready(key, auth):
+            return jsonify({"status": "error", "message": "Previous order still unconfirmed"}), 409
+        try:
+            before, _ = execution.position(key, auth)
+        except Exception:
+            return jsonify({"status": "error", "message": "Cannot verify position"}), 503
+        delta = quantity if action == "BUY" else -quantity
+        reducing = before * delta < 0 and abs(delta) <= abs(before)
+        if not reducing:
+            try:
+                risk = get_or_create_daily_risk_state(mode=mode)
+            except Exception:
+                return jsonify({"status": "error", "message": "Risk state unavailable"}), 503
+            if risk["is_locked"] or execution.paused(mode):
+                return jsonify({"status": "error", "locked": True,
+                                "message": risk.get("lock_reason") or "Entries paused"}), 403
 
-        # Lock per-leg so concurrent exit requests when account is locked cannot both pass is_reducing_order
-        with _get_exit_leg_lock(mode, symbol, exchange, product):
-            allowing_exit = False
-            ok_p, posresp, _ = _fast_exit_positionbook(
-                mode=mode, api_key=api_key, auth_token=auth_token, broker=broker
-            )
-            if ok_p and isinstance(posresp, dict) and isinstance(posresp.get("data"), list):
-                allowing_exit = is_reducing_order(
-                    symbol, exchange, product, action, quantity, posresp["data"]
-                )
-            if not allowing_exit:
-                reason = risk_state.get("lock_reason") or "Daily risk limit reached"
-                return jsonify(
-                    {
-                        "status": "error",
-                        "locked": True,
-                        "message": f"Account locked for today: {reason}",
-                        "risk_guard": risk_state,
-                    }
-                ), 403
-            success, response, status_code = place_order(
-                order_data=order_data,
-                api_key=api_key,
-                auth_token=auth_token,
-                broker=broker,
-                prefetched_quote=prefetched_quote,
-            )
-    else:
-        success, response, status_code = place_order(
-            order_data=order_data,
-            api_key=api_key,
-            auth_token=auth_token,
-            broker=broker,
-            prefetched_quote=prefetched_quote,
+        success, response, status_code = execution.execute(
+            key, before, delta, auth,
+            lambda: place_order(order_data=order_data, **auth, prefetched_quote=prefetched_quote),
+            entry=not reducing,
         )
-
-    # Record this instrument in the scalping list and clear recent-exit dedupe on new fills.
+        if success:
+            response["reduction"] = reducing
+            if reducing and response["remaining_quantity"] == 0:
+                _cleanup_leg_exit_rules(symbol, exchange, product, mode)
+        if success or execution.has_pending(key):
+            track_symbol(symbol, exchange, product, mode=mode)
     if success:
-        with _exit_locks_guard:
-            _recent_full_exits.pop((mode, exchange, symbol, product), None)
-        today_ist = datetime.now(IST).strftime("%Y-%m-%d")
-        t_key = (mode, today_ist, exchange, symbol, product)
-        f_key = (mode, today_ist)
-        with _post_fill_guard:
-            need_track = t_key not in _tracked_today_mem
-            need_first = f_key not in _first_trade_today_mem
-        if need_track:
-            if track_symbol(symbol, exchange, product, mode=mode):
-                with _post_fill_guard:
-                    _tracked_today_mem.add(t_key)
-        if need_first:
-            if mark_first_trade_placed(mode=mode) is not None:
-                with _post_fill_guard:
-                    _first_trade_today_mem.add(f_key)
+        mark_first_trade_placed(mode=mode)
         try:
             from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
@@ -1257,57 +1225,19 @@ def close_leg():
         return jsonify(err), code
 
     mode = _current_mode()
-    leg_key = (mode, exchange, symbol, product)
-    leg_lock = _get_exit_leg_lock(mode, symbol, exchange, product)
-
-    with leg_lock:
-        now_mono = time.monotonic()
-        with _exit_locks_guard:
-            last_full = _recent_full_exits.get(leg_key)
-        if last_full is not None and (now_mono - last_full) < _EXIT_DEDUPE_SEC:
-            return jsonify(
-                {
-                    "status": "success",
-                    "message": "Exit already processed",
-                    "already_closed": True,
-                }
-            ), 200
-
-        ok_pos, pos_resp, _pc = _fast_exit_positionbook(
-            mode=mode, api_key=api_key, auth_token=auth_token, broker=broker
-        )
-        if not ok_pos or not isinstance(pos_resp, dict) or not isinstance(pos_resp.get("data"), list):
-            msg = (
-                pos_resp.get("message")
-                if isinstance(pos_resp, dict)
-                else "positionbook unavailable"
-            )
-            return jsonify(
-                {"status": "error", "message": f"Could not verify live position: {msg}"}
-            ), 502
-
-        live_qty = 0
-        for p in pos_resp["data"]:
-            if (
-                p.get("symbol") == symbol
-                and (p.get("exchange") or "").upper() == exchange
-                and (p.get("product") or "").upper() == product
-            ):
-                try:
-                    live_qty = int(float(p.get("quantity") or 0))
-                except (TypeError, ValueError):
-                    live_qty = 0
-                break
-
+    key = (mode, exchange, symbol, product)
+    auth = dict(api_key=api_key, auth_token=auth_token, broker=broker)
+    with execution.leg_lock(key):
+        if not execution.ready(key, auth):
+            return jsonify(execution.unresolved()[1]), 409
+        try:
+            live_qty, _ = execution.position(key, auth)
+        except Exception:
+            return jsonify({"status": "error", "message": "Could not verify live position"}), 502
         if live_qty == 0:
             _cleanup_leg_exit_rules(symbol, exchange, product, mode)
-            return jsonify(
-                {
-                    "status": "success",
-                    "message": "Position already closed",
-                    "already_closed": True,
-                }
-            ), 200
+            return jsonify({"status": "success", "already_closed": True,
+                            "remaining_quantity": 0, "confirmed": True}), 200
 
         is_reducing = (live_qty > 0 and action == "SELL") or (live_qty < 0 and action == "BUY")
         if not is_reducing:
@@ -1340,13 +1270,9 @@ def close_leg():
             safe_qty = (total_lots // 2) * lotsize
         else:
             safe_qty = min(quantity, abs(live_qty))
-        success, response, status_code = _reducing_exit(
-            symbol, exchange, product, action, safe_qty, auth_token, broker, api_key
-        )
+        success, response, status_code = submit_exit(key, live_qty, safe_qty, auth)
         if success:
-            if safe_qty >= abs(live_qty):
-                with _exit_locks_guard:
-                    _recent_full_exits[leg_key] = time.monotonic()
+            if response["remaining_quantity"] == 0:
                 _cleanup_leg_exit_rules(symbol, exchange, product, mode)
             try:
                 from services.scalping_risk_monitor_service import get_scalping_risk_monitor
@@ -1359,136 +1285,95 @@ def close_leg():
         return jsonify(response), status_code
 
 
-def execute_scalping_close_all(
-    mode: str,
-    api_key: str,
-    auth_token=None,
-    broker=None,
-) -> tuple[bool, dict, int]:
-    """Close all open scalping positions for `mode`, clear SL/Spot triggers, freeze-safe."""
-    from database.scalping_db import clear_index_triggers, delete_sl_state, get_tracked_symbols
+def submit_exit(key, live_qty, quantity, auth):
+    """Called under the leg lock with a fresh position."""
+    _, ex, sym, product = key
+    action = "SELL" if live_qty > 0 else "BUY"
+    if not 0 < quantity <= abs(live_qty):
+        return execution.error("Invalid reducing quantity")
+    return execution.execute(
+        key, live_qty, -quantity if live_qty > 0 else quantity, auth,
+        lambda: _reducing_exit(sym, ex, product, action, quantity, **auth),
+    )
 
+
+def execute_scalping_close_all(mode: str, api_key: str, auth_token=None, broker=None):
+    """F6 closes tracked legs only. Never clear unrelated triggers."""
+    from database.scalping_db import get_tracked_symbols
+
+    auth = dict(api_key=api_key, auth_token=auth_token, broker=broker)
     with _close_all_lock:
-        tracked = get_tracked_symbols(mode=mode)
-        if not tracked:
-            return (
-                True,
-                {"status": "success", "message": "No scalping positions to close", "results": []},
-                200,
-            )
-
-        ok, posresp, _pc = _fast_exit_positionbook(
-            mode=mode, api_key=api_key, auth_token=auth_token, broker=broker
-        )
-        if not ok or not isinstance(posresp, dict):
-            msg = posresp.get("message") if isinstance(posresp, dict) else "positionbook unavailable"
-            return (
-                False,
-                {"status": "error", "message": f"Could not fetch positions to close: {msg}"},
-                502,
-            )
-        positions = posresp.get("data") or []
-        posmap = {}
-        for p in positions:
-            key = (p.get("symbol"), (p.get("exchange") or "").upper(), (p.get("product") or "").upper())
-            try:
-                posmap[key] = int(float(p.get("quantity") or 0))
-            except (TypeError, ValueError):
-                posmap[key] = 0
-
+        try:
+            tracked = get_tracked_symbols(mode=mode)
+        except Exception:
+            return execution.error("Cannot verify tracked positions", 503)
         results = []
-        closed = 0
-        any_failed = False
-        cleared_sl = False
-        for t in tracked:
-            ex = t["exchange"].upper()
-            pr = t["product"].upper()
-            sym = t["symbol"]
-            leg_lock = _get_exit_leg_lock(mode, sym, ex, pr)
-            leg_key = (mode, ex, sym, pr)
-            with leg_lock:
-                netqty = posmap.get((sym, ex, pr), 0)
-                if netqty == 0:
-                    if delete_sl_state(sym, ex, pr, mode=mode):
-                        cleared_sl = True
-                    continue
-                with _exit_locks_guard:
-                    last_full = _recent_full_exits.get(leg_key)
-                if last_full is not None and (time.monotonic() - last_full) < _EXIT_DEDUPE_SEC:
-                    continue
-                exit_action = "SELL" if netqty > 0 else "BUY"
-                ok2, resp2, _c = _reducing_exit(
-                    sym, ex, pr, exit_action, abs(netqty),
-                    auth_token, broker, api_key,
-                )
-                results.append(
-                    {
-                        "symbol": sym,
-                        "status": "success" if ok2 else "error",
-                        "message": resp2.get("message") if isinstance(resp2, dict) else None,
-                    }
-                )
-                if ok2:
-                    closed += 1
-                    with _exit_locks_guard:
-                        _recent_full_exits[leg_key] = time.monotonic()
-                    if delete_sl_state(sym, ex, pr, mode=mode):
-                        cleared_sl = True
-                else:
-                    any_failed = True
+        keys = {(mode, t["exchange"].upper(), t["symbol"], t["product"].upper()) for t in tracked}
+        keys.update(execution.pending_keys(mode))
+        for key in sorted(keys):
+            _, ex, symbol, product = key
+            item = dict(symbol=symbol, exchange=ex, product=product, status="error")
+            results.append(item)
+            try:
+                with execution.leg_lock(key):
+                    if not execution.ready(key, auth):
+                        item["message"] = "Order still unconfirmed"
+                        continue
+                    net, _ = execution.position(key, auth)
+                    if net:
+                        ok, resp, _ = submit_exit(key, net, abs(net), auth)
+                        if not ok or resp.get("remaining_quantity") != 0:
+                            item["message"] = resp.get("message") or "Exit unconfirmed"
+                            continue
+                    _cleanup_leg_exit_rules(symbol, ex, product, mode)
+                    item.update(status="success", already_closed=not net, remaining_quantity=0)
+            except Exception:
+                logger.exception("Could not verify exit for %s", key)
+                item["message"] = "Check broker orders and position"
+        failed = [r for r in results if r["status"] != "success"]
+        count = sum(1 for r in results if r["status"] == "success" and not r["already_closed"])
+        msg = f"Confirmed {count} exit(s)"
+        if failed:
+            msg += ". Check " + ", ".join(f"{r['symbol']} {r['product']}" for r in failed)
+        return not failed, {"status": "error" if failed else "success", "message": msg,
+                            "results": results, "confirmed": not failed}, 502 if failed else 200
 
-        if not any_failed:
-            cleared_triggers = clear_index_triggers(mode=mode)
-            if cleared_triggers:
-                cleared_sl = True
-                try:
-                    from extensions import socketio
 
-                    for tr in cleared_triggers:
-                        socketio.emit(
-                            "scalping_index_trigger_update",
-                            {
-                                "symbol": tr["symbol"],
-                                "exchange": tr["exchange"],
-                                "leg_symbol": tr["leg_symbol"],
-                                "leg_exchange": tr["leg_exchange"],
-                                "leg_product": tr["leg_product"],
-                                "cleared": True,
-                            },
-                        )
-                except Exception:
-                    pass
-        else:
-            from database.scalping_db import delete_index_triggers_for_leg
+@scalping_bp.route("/scalping/api/emergency", methods=["POST"])
+@check_session_validity
+def emergency():
+    """Pause entries, cancel only owned entries, and verify every tracked exit."""
+    from database.scalping_db import clear_index_entries
 
-            for r_item in results:
-                if r_item.get("status") == "success":
-                    for t in tracked:
-                        if t["symbol"] == r_item.get("symbol"):
-                            if delete_index_triggers_for_leg(
-                                t["symbol"], t["exchange"].upper(), t["product"].upper(), mode=mode
-                            ):
-                                cleared_sl = True
-
-        if cleared_sl:
-            _notify_risk_monitor()
-
-        if any_failed:
-            return (
-                False,
-                {
-                    "status": "error",
-                    "message": f"Closed {closed} position(s); one or more exits failed",
-                    "results": results,
-                },
-                502,
-            )
-
-        return (
-            True,
-            {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results},
-            200,
-        )
+    auth_token, broker, api_key, err, code = _resolve_session_auth()
+    if err:
+        return jsonify(err), code
+    mode = _current_mode()
+    data = request.get_json(silent=True) or {}
+    if data.get("mode") != mode:
+        return jsonify({"status": "error", "message": "Trading mode changed"}), 409
+    if data.get("resume") is True:
+        execution.pause(mode, False)
+        return jsonify({"status": "success", "message": "Entry pause lifted"})
+    execution.pause(mode, True)
+    problems = []
+    try:
+        clear_index_entries(mode=mode)
+        _notify_risk_monitor()
+    except Exception:
+        problems.append("Auto-entry cancellation unconfirmed")
+    auth = dict(api_key=api_key, auth_token=auth_token, broker=broker)
+    for key in execution.pending_keys(mode):
+        try:
+            with execution.leg_lock(key):
+                execution.reconcile(key, auth, cancel_entry=True)
+        except Exception:
+            problems.append(f"Check pending orders for {key[2]}")
+    _, result, code = execute_scalping_close_all(mode, **auth)
+    if problems:
+        result.update(status="error", message=". ".join(problems + [result["message"]]))
+        code = 502
+    return jsonify(result), code
 
 
 @scalping_bp.route("/scalping/api/close_all", methods=["POST"])
@@ -1547,9 +1432,6 @@ def reset_tracked():
     from database.scalping_db import clear_tracked_symbols
 
     mode = _current_mode()
-    with _post_fill_guard:
-        for k in [k for k in _tracked_today_mem if k[0] == mode]:
-            _tracked_today_mem.discard(k)
     return jsonify({"status": "success", "cleared": clear_tracked_symbols(mode=mode)})
 
 
@@ -1960,24 +1842,27 @@ def upsert_index_entry_route():
         if tp_val is not None and tp_val >= trigger_price:
             return jsonify({"status": "error", "message": "Put Spot TP must stay below entry level"}), 400
 
-    result = upsert_index_entry(
-        {
-            "entry_id": entry_id,
-            "symbol": symbol,
-            "exchange": exchange,
-            "fo_exchange": fo_exchange,
-            "expiry": expiry,
-            "option_type": option_type,
-            "product": product,
-            "lots": lots,
-            "trigger_price": trigger_price,
-            "trigger_dir": trigger_dir,
-            "sl_price": sl_val,
-            "tp_price": tp_val,
-            "mode": _current_mode(),
-            "is_active": True,
-        }
-    )
+    with execution.entry_gate:
+        if execution.paused(mode) or _current_mode() != mode:
+            return jsonify({"status": "error", "message": "Entries paused or mode changed"}), 409
+        result = upsert_index_entry(
+            {
+                "entry_id": entry_id,
+                "symbol": symbol,
+                "exchange": exchange,
+                "fo_exchange": fo_exchange,
+                "expiry": expiry,
+                "option_type": option_type,
+                "product": product,
+                "lots": lots,
+                "trigger_price": trigger_price,
+                "trigger_dir": trigger_dir,
+                "sl_price": sl_val,
+                "tp_price": tp_val,
+                "mode": mode,
+                "is_active": True,
+            }
+        )
     if result is None:
         return jsonify({"status": "error", "message": "Failed to save spot entry"}), 500
     _notify_risk_monitor()
@@ -1994,7 +1879,12 @@ def delete_index_entry_route():
     entry_id = (data.get("entry_id") or "").strip()[:64]
     if not entry_id:
         return jsonify({"status": "error", "message": "entry_id is required"}), 400
-    deleted = delete_index_entry(entry_id, mode=_current_mode())
+    try:
+        deleted = delete_index_entry(entry_id, mode=_current_mode())
+    except Exception:
+        return jsonify({"status": "error", "message": "Cancellation unconfirmed"}), 503
+    if not deleted:
+        return jsonify({"status": "error", "message": "Entry already claimed or absent. Check orders."}), 409
     _notify_risk_monitor()
     return jsonify({"status": "success", "deleted": deleted})
 
@@ -2009,11 +1899,18 @@ def get_risk_guard_route():
 
     from services.scalping_risk_guard import sync_and_evaluate_risk
 
+    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+
+    mode = _current_mode()
+    execution.refresh_pending(mode, dict(api_key=api_key, auth_token=auth_token, broker=broker))
     state = sync_and_evaluate_risk(
-        mode=_current_mode(),
+        mode=mode,
         api_key=api_key,
         auth_token=auth_token,
         broker=broker,
         auto_exit_on_daily_breach=True,
     )
+    state["monitor_connected"] = get_scalping_risk_monitor().is_running()
+    state["entries_paused"] = execution.paused(mode)
+    state["pending_orders"] = len(execution.pending_keys(mode))
     return jsonify({"status": "success", "data": state})

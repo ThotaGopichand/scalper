@@ -14,7 +14,13 @@ import type {
   SLStatesResponse,
   UnderlyingsResponse,
 } from '@/types/scalping'
+import { useThemeStore } from '@/stores/themeStore'
 import { webClient } from './client'
+const modeHeaders = () => ({
+  headers: {
+    'X-Scalper-Mode': useThemeStore.getState().appMode === 'analyzer' ? 'analyze' : 'live',
+  },
+})
 
 // Scalping terminal API. Endpoints are served by blueprints/scalping.py under
 // the root path (not /api/v1), so we use webClient (session + CSRF aware).
@@ -111,25 +117,50 @@ export const scalpingApi = {
     return response.data
   },
 
+  emergency: async (mode: string, resume = false): Promise<ScalpingOrderResponse> => {
+    const response = await webClient.post(
+      '/scalping/api/emergency',
+      { mode, resume },
+      modeHeaders()
+    )
+    return response.data
+  },
+
   placeOrder: async (req: ScalpingOrderRequest): Promise<ScalpingOrderResponse> => {
-    const response = await webClient.post<ScalpingOrderResponse>('/scalping/api/order', req)
+    const response = await webClient.post<ScalpingOrderResponse>(
+      '/scalping/api/order',
+      req,
+      modeHeaders()
+    )
     return response.data
   },
 
   // Risk-reducing single-leg exit (trailing-SL). Bypasses the entry lot cap and
   // splits oversized exits on the server, so a >20-lot position can always flatten.
   closeLeg: async (req: ScalpingOrderRequest): Promise<ScalpingOrderResponse> => {
-    const response = await webClient.post<ScalpingOrderResponse>('/scalping/api/close_leg', req)
+    const response = await webClient.post<ScalpingOrderResponse>(
+      '/scalping/api/close_leg',
+      req,
+      modeHeaders()
+    )
     return response.data
   },
 
   closeAll: async (): Promise<ScalpingOrderResponse> => {
-    const response = await webClient.post<ScalpingOrderResponse>('/scalping/api/close_all', {})
+    const response = await webClient.post<ScalpingOrderResponse>(
+      '/scalping/api/close_all',
+      {},
+      modeHeaders()
+    )
     return response.data
   },
 
   cancelAll: async (): Promise<ScalpingOrderResponse> => {
-    const response = await webClient.post<ScalpingOrderResponse>('/scalping/api/cancel_all', {})
+    const response = await webClient.post<ScalpingOrderResponse>(
+      '/scalping/api/cancel_all',
+      {},
+      modeHeaders()
+    )
     return response.data
   },
 
@@ -137,24 +168,24 @@ export const scalpingApi = {
     status: string
     data: Array<{ symbol: string; exchange: string; product: string }>
   }> => {
-    const response = await webClient.get('/scalping/api/tracked')
+    const response = await webClient.get('/scalping/api/tracked', modeHeaders())
     return response.data
   },
 
   resetTracked: async (): Promise<{ status: string; cleared?: boolean }> => {
-    const response = await webClient.delete('/scalping/api/tracked')
+    const response = await webClient.delete('/scalping/api/tracked', modeHeaders())
     return response.data
   },
 
   getSLStates: async (): Promise<SLStatesResponse> => {
-    const response = await webClient.get<SLStatesResponse>('/scalping/api/sl')
+    const response = await webClient.get<SLStatesResponse>('/scalping/api/sl', modeHeaders())
     return response.data
   },
 
   saveSL: async (
     sl: Partial<ScalpingSLState> & Pick<ScalpingSLState, 'symbol' | 'exchange' | 'product'>
   ): Promise<{ status: string; data?: ScalpingSLState; message?: string }> => {
-    const response = await webClient.post('/scalping/api/sl', sl)
+    const response = await webClient.post('/scalping/api/sl', sl, modeHeaders())
     return response.data
   },
 
@@ -164,13 +195,17 @@ export const scalpingApi = {
     product: string
   ): Promise<{ status: string; deleted?: boolean }> => {
     const response = await webClient.delete('/scalping/api/sl', {
+      ...modeHeaders(),
       data: { symbol, exchange, product },
     })
     return response.data
   },
 
   getIndexTriggers: async (): Promise<IndexTriggersResponse> => {
-    const response = await webClient.get<IndexTriggersResponse>('/scalping/api/index_trigger')
+    const response = await webClient.get<IndexTriggersResponse>(
+      '/scalping/api/index_trigger',
+      modeHeaders()
+    )
     return response.data
   },
 
@@ -184,7 +219,7 @@ export const scalpingApi = {
       low_stop?: number | null
     }
   ): Promise<{ status: string; data?: ScalpingIndexTrigger; message?: string }> => {
-    const response = await webClient.post('/scalping/api/index_trigger', trigger)
+    const response = await webClient.post('/scalping/api/index_trigger', trigger, modeHeaders())
     return response.data
   },
 
@@ -196,32 +231,40 @@ export const scalpingApi = {
     leg_product: string
   ): Promise<{ status: string; deleted?: boolean }> => {
     const response = await webClient.delete('/scalping/api/index_trigger', {
+      ...modeHeaders(),
       data: { symbol, exchange, leg_symbol, leg_exchange, leg_product },
     })
     return response.data
   },
 
   getIndexEntries: async (): Promise<IndexEntriesResponse> => {
-    const response = await webClient.get<IndexEntriesResponse>('/scalping/api/index_entry')
+    const response = await webClient.get<IndexEntriesResponse>(
+      '/scalping/api/index_entry',
+      modeHeaders()
+    )
     return response.data
   },
 
   saveIndexEntry: async (
     entry: Omit<ScalpingIndexEntry, 'mode' | 'is_active'>
   ): Promise<{ status: string; data?: ScalpingIndexEntry; message?: string }> => {
-    const response = await webClient.post('/scalping/api/index_entry', entry)
+    const response = await webClient.post('/scalping/api/index_entry', entry, modeHeaders())
     return response.data
   },
 
   deleteIndexEntry: async (entry_id: string): Promise<{ status: string; deleted?: boolean }> => {
     const response = await webClient.delete('/scalping/api/index_entry', {
+      ...modeHeaders(),
       data: { entry_id },
     })
     return response.data
   },
 
   getRiskGuard: async (): Promise<RiskGuardResponse> => {
-    const response = await webClient.get<RiskGuardResponse>('/scalping/api/risk_guard')
+    const response = await webClient.get<RiskGuardResponse>(
+      '/scalping/api/risk_guard',
+      modeHeaders()
+    )
     return response.data
   },
 

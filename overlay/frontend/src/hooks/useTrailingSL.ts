@@ -15,14 +15,10 @@
  * port mirror its logic). Long legs (BUY) trail with the stop below price; short
  * legs (SELL) mirror it.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback } from 'react'
 import { scalpingApi } from '@/api/scalping'
-import { useSocketContext } from '@/components/socket/SocketProvider'
 import type { ScalpingAction, ScalpingProduct, ScalpingSLState } from '@/types/scalping'
-import { showToast } from '@/utils/toast'
-import { useOrderEventRefresh } from './useOrderEventRefresh'
-
-const PERSIST_THROTTLE_MS = 2000
+import { useConfirmedRules } from './useConfirmedRules'
 
 export interface SLState {
   symbol: string
@@ -187,144 +183,36 @@ export function evaluateTrail(
 
 // `reloadSignal` (e.g. the app's Analyze/Live mode) re-loads the SL states when
 // it changes, so the displayed SLs match the active trading mode.
-export function useTrailingSL(reloadSignal?: unknown) {
-  const [slMap, setSlMap] = useState<Record<string, SLState>>({})
-  const slMapRef = useRef<Record<string, SLState>>({})
-  const lastPersistRef = useRef<Record<string, number>>({})
-  const lastSetAtRef = useRef<Record<string, number>>({})
-  slMapRef.current = slMap
 
-  const warnedRef = useRef(false)
-  // Load active SL states for display. Fully event-driven — refreshed when the
-  // server-side risk monitor pushes a 'scalping_sl_update' (trail/clear) or on
-  // any order event (e.g. the monitor's auto-exit). No polling interval.
-  const loadStates = useCallback(() => {
-    scalpingApi
-      .getSLStates()
-      .then((resp) => {
-        if (resp.status !== 'success') return
-        const restored: Record<string, SLState> = {}
-        for (const s of resp.data) {
-          restored[slKey(s.symbol, s.exchange, s.product)] = fromBackend(s)
-        }
-        setSlMap(restored)
-      })
-      .catch(() => {
-        if (!warnedRef.current) {
-          warnedRef.current = true
-          showToast.error('Failed to load active stop-losses — verify manually', 'orders')
-        }
-      })
-  }, [])
+async function readStops() {
+  const res = await scalpingApi.getSLStates()
+  if (res.status !== 'success') throw new Error()
+  return Object.fromEntries(
+    res.data.map((s) => [slKey(s.symbol, s.exchange, s.product), fromBackend(s)])
+  )
+}
 
-  // Reload on mount and whenever the reload signal (trading mode) changes.
-  // reloadSignal is a deliberate re-run trigger (not used inside the effect).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadSignal is an intentional refresh trigger
-  useEffect(() => {
-    loadStates()
-  }, [loadStates, reloadSignal])
-
-  useOrderEventRefresh(loadStates, {
-    events: ['order_event', 'analyzer_update', 'close_position_event'],
-    delay: 200,
-  })
-
-  // Patch live server-side SL trailing updates/clears in memory from Socket.IO
-  // so the chart SL line updates immediately without an extra HTTP GET round-trip.
-  const socketCtx = useSocketContext()
-  const socket = socketCtx?.socket
-  useEffect(() => {
-    if (!socket) return
-    const onSlUpdate = (payload: {
-      symbol?: string
-      exchange?: string
-      product?: string
-      cleared?: boolean
-      current_sl?: number | null
-      target?: number | null
-      highest_price?: number | null
-      lowest_price?: number | null
-    }) => {
-      if (!payload?.symbol || !payload?.exchange || !payload?.product) return
-      const key = slKey(payload.symbol, payload.exchange, payload.product)
-      if (payload.cleared) {
-        setSlMap((prev) => {
-          if (!(key in prev)) return prev
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-        return
-      }
-      if (!slMapRef.current[key]) {
-        loadStates()
-        return
-      }
-      setSlMap((prev) => {
-        const cur = prev[key]
-        if (!cur) return prev
-        return {
-          ...prev,
-          [key]: {
-            ...cur,
-            currentSl: payload.current_sl ?? cur.currentSl,
-            target: payload.target ?? cur.target,
-            highestPrice: payload.highest_price ?? cur.highestPrice,
-            lowestPrice: payload.lowest_price ?? cur.lowestPrice,
-          },
-        }
-      })
-    }
-    socket.on('scalping_sl_update', onSlUpdate)
-    return () => {
-      socket.off('scalping_sl_update', onSlUpdate)
-    }
-  }, [socket, loadStates])
-
-  const persist = useCallback((sl: SLState, force = false) => {
-    const key = slKey(sl.symbol, sl.exchange, sl.product)
-    const now = Date.now()
-    if (!force && now - (lastPersistRef.current[key] ?? 0) < PERSIST_THROTTLE_MS) return
-    lastPersistRef.current[key] = now
-    scalpingApi.saveSL(toBackend(sl)).catch(() => {})
-  }, [])
-
-  // Save SL config. The server-side monitor enforces it on the next poll; we
-  // also reflect it locally immediately for a responsive UI.
+export function useTrailingSL(mode?: unknown) {
+  const {
+    records: slMap,
+    write,
+    pending,
+    warning,
+    reload,
+  } = useConfirmedRules<SLState>(mode, readStops, 'Stop')
   const setSL = useCallback(
-    (sl: SLState) => {
-      const key = slKey(sl.symbol, sl.exchange, sl.product)
-      lastSetAtRef.current[key] = Date.now()
-      setSlMap((prev) => ({ ...prev, [key]: sl }))
-      persist(sl, true)
-    },
-    [persist]
+    (sl: SLState) =>
+      write(slKey(sl.symbol, sl.exchange, sl.product), () => scalpingApi.saveSL(toBackend(sl))),
+    [write]
   )
-
-  const clearSL = useCallback((symbol: string, exchange: string, product: string) => {
-    const key = slKey(symbol, exchange, product)
-    setSlMap((prev) => {
-      if (!(key in prev)) return prev
-      const next = { ...prev }
-      delete next[key]
-      return next
-    })
-    delete lastPersistRef.current[key]
-    delete lastSetAtRef.current[key]
-    scalpingApi.deleteSL(symbol, exchange, product).catch(() => {})
-  }, [])
-
-  const pruneClosedSLs = useCallback(
-    (openKeys: Set<string>, graceMs = 4000) => {
-      const now = Date.now()
-      for (const [key, sl] of Object.entries(slMapRef.current)) {
-        if (openKeys.has(key)) continue
-        if (now - (lastSetAtRef.current[key] ?? 0) < graceMs) continue
-        clearSL(sl.symbol, sl.exchange, sl.product)
-      }
-    },
-    [clearSL]
+  const clearSL = useCallback(
+    (symbol: string, exchange: string, product: string) =>
+      write(
+        slKey(symbol, exchange, product),
+        () => scalpingApi.deleteSL(symbol, exchange, product),
+        true
+      ),
+    [write]
   )
-
-  return { slMap, setSL, clearSL, pruneClosedSLs }
+  return { slMap, setSL, clearSL, pending, warning, reload }
 }

@@ -46,6 +46,7 @@ import math
 import threading
 import time
 
+from services import scalping_execution as execution
 from utils import real_threading as _real_threading
 from utils.logging import get_logger
 
@@ -342,6 +343,8 @@ class ScalpingRiskMonitor:
 
         cur_mode = self._mode()
         try:
+            if cur_mode not in ("live", "analyze"):
+                return
             # Only watch SLs/triggers/entries for the CURRENT trading mode so sandbox
             # triggers never drive live orders (and vice-versa).
             rows = get_active_sl_states(mode=cur_mode)
@@ -536,7 +539,7 @@ class ScalpingRiskMonitor:
             if symbol is None or exchange is None or ltp is None:
                 return
             ltp = float(ltp)
-            if ltp <= 0:
+            if not math.isfinite(ltp) or ltp <= 0:
                 return
         except (TypeError, ValueError):
             return
@@ -544,6 +547,8 @@ class ScalpingRiskMonitor:
         # The mode is read before the lock: it may touch the settings database,
         # and nothing that can wait belongs inside the lock (see the module note).
         current_mode = self._mode()
+        if current_mode is None:
+            return
         exits: list[tuple[str, dict, str | None]] = []
         persists: list[tuple[str, dict]] = []
         idx_exits: list[tuple[str, dict, str]] = []
@@ -558,7 +563,7 @@ class ScalpingRiskMonitor:
             for key, state in matches:
                 # Skip SLs whose mode no longer matches (user flipped mode without
                 # a resync) — never act on a sandbox SL while live, or vice-versa.
-                # If mode is unknown (current_mode None), don't skip; the exit
+                # Unknown mode is rejected above; the exit
                 # worker's live-position check is the backstop.
                 if current_mode and state.get("mode") and state.get("mode") != current_mode:
                     continue
@@ -692,7 +697,7 @@ class ScalpingRiskMonitor:
                 return
             self._last_exit_attempt[key] = now
             self._exit_inflight.add(key)
-            snapshot = dict(state)
+            snapshot = state
         worker = threading.Thread(
             target=self._exit_worker,
             args=(key, snapshot, reason, ltp),
@@ -714,7 +719,7 @@ class ScalpingRiskMonitor:
             # tick once the mode matches again.
             sl_mode = state.get("mode")
             cur_mode = self._mode()
-            if sl_mode and cur_mode is not None and sl_mode != cur_mode:
+            if not cur_mode or sl_mode != cur_mode:
                 logger.info(
                     "Scalping auto-exit for %s skipped — mode changed (SL=%s, current=%s)",
                     symbol,
@@ -730,65 +735,27 @@ class ScalpingRiskMonitor:
                 return
             exit_api_key, auth_token, broker = auth
             mode = state.get("mode")
-            eff_mode = mode or cur_mode or "analyze"
-            from blueprints.scalping import (
-                _EXIT_DEDUPE_SEC,
-                _exit_locks_guard,
-                _get_exit_leg_lock,
-                _recent_full_exits,
-                _reducing_exit,
-            )
-
-            leg_lock = _get_exit_leg_lock(eff_mode, symbol, exchange, product)
-            leg_key = (eff_mode, exchange.upper(), symbol, product.upper())
-            with leg_lock:
-                with _exit_locks_guard:
-                    last_full = _recent_full_exits.get(leg_key)
-                if last_full is not None and (time.monotonic() - last_full) < _EXIT_DEDUPE_SEC:
-                    self._clear_state(key, symbol, exchange, product, mode)
-                    self._clear_index_triggers_for_leg(symbol, exchange, product, mode)
+            from blueprints.scalping import submit_exit
+            leg_key = mode, exchange.upper(), symbol, product.upper()
+            kwargs = dict(api_key=exit_api_key, auth_token=auth_token, broker=broker)
+            with execution.leg_lock(leg_key):
+                if not execution.ready(leg_key, kwargs):
                     return
-
-                net_qty = self._live_net_qty(
-                    symbol, exchange, product, exit_api_key, auth_token, broker
-                )
-                if net_qty is None:
-                    logger.warning(
-                        "Scalping auto-exit for %s deferred — positionbook unavailable", symbol
-                    )
-                    return
-                if net_qty == 0:
-                    self._clear_state(key, symbol, exchange, product, mode)
-                    self._clear_index_triggers_for_leg(symbol, exchange, product, mode)
-                    logger.info("Scalping SL for %s already flat — cleared", symbol)
-                    return
-
-                action = "SELL" if net_qty > 0 else "BUY"
-                qty = abs(net_qty)
-                ok, resp, _code = _reducing_exit(
-                    symbol, exchange, product, action, qty, auth_token, broker, exit_api_key
-                )
-                if ok:
-                    with _exit_locks_guard:
-                        _recent_full_exits[leg_key] = time.monotonic()
-                    self._clear_state(key, symbol, exchange, product, mode)
-                    self._clear_index_triggers_for_leg(symbol, exchange, product, mode)
-                    self._trigger_risk_resync(eff_mode, exit_api_key, auth_token, broker)
-                    logger.info(
-                        "Scalping auto-exit (%s) %s %s %d @~%.2f",
-                        reason or "sl",
-                        action,
-                        symbol,
-                        qty,
-                        ltp,
-                    )
-                else:
-                    msg = resp.get("message") if isinstance(resp, dict) else resp
-                    logger.error(
-                        "Scalping auto-exit FAILED for %s — still OPEN, will retry: %s",
-                        symbol,
-                        msg,
-                    )
+                net, _ = execution.position(leg_key, kwargs)
+                with self._lock:
+                    if self._states.get(key) is not state:
+                        return
+                if net:
+                    if (net > 0) != (state["side"] == "BUY"):
+                        logger.error("Stale stop side for %s, check protection", symbol)
+                        return
+                    ok, resp, _ = submit_exit(leg_key, net, abs(net), kwargs)
+                    if not ok or resp.get("remaining_quantity") != 0:
+                        logger.warning("Stop exit unconfirmed for %s", symbol)
+                        return
+                self._clear_state(key, symbol, exchange, product, mode)
+                self._clear_index_triggers_for_leg(symbol, exchange, product, mode)
+                self._trigger_risk_resync(mode, exit_api_key, auth_token, broker)
         except Exception as e:
             logger.exception("Scalping auto-exit error for %s: %s", symbol, e)
         finally:
@@ -942,7 +909,7 @@ class ScalpingRiskMonitor:
     def _daily_risk_kill_worker(self, mode: str, live_pnl: float) -> None:
         try:
             cur_mode = self._mode()
-            if cur_mode is not None and cur_mode != mode:
+            if cur_mode is None or cur_mode != mode:
                 return
             auth = self._resolve_auth()
             if auth is None:
@@ -977,7 +944,7 @@ class ScalpingRiskMonitor:
                 return
             self._last_index_exit_attempt[idxkey] = now
             self._index_exit_inflight.add(idxkey)
-            snapshot = dict(trig)
+            snapshot = trig
         worker = threading.Thread(
             target=self._index_exit_worker,
             args=(idxkey, snapshot, reason, ltp),
@@ -987,15 +954,13 @@ class ScalpingRiskMonitor:
         worker.start()
 
     def _index_exit_worker(self, idxkey: str, trig: dict, reason: str, ltp: float) -> None:
-        symbol = trig["symbol"]
-        exchange = trig["exchange"]
         leg_symbol = trig["leg_symbol"]
         leg_exchange = trig["leg_exchange"]
         leg_product = trig["leg_product"]
         trig_mode = trig.get("mode")
         try:
             cur_mode = self._mode()
-            if trig_mode and cur_mode is not None and trig_mode != cur_mode:
+            if not cur_mode or trig_mode != cur_mode:
                 logger.info(
                     "Scalping index trigger for %s skipped — mode changed (trig=%s, current=%s)",
                     leg_symbol,
@@ -1012,95 +977,29 @@ class ScalpingRiskMonitor:
                 return
             exit_api_key, auth_token, broker = auth
             effective_mode = trig_mode or cur_mode
-            eff_mode = effective_mode or "analyze"
-            from blueprints.scalping import (
-                _EXIT_DEDUPE_SEC,
-                _exit_locks_guard,
-                _get_exit_leg_lock,
-                _recent_full_exits,
-                _reducing_exit,
-            )
-
-            leg_lock = _get_exit_leg_lock(eff_mode, leg_symbol, leg_exchange, leg_product)
-            leg_key = (eff_mode, leg_exchange.upper(), leg_symbol, leg_product.upper())
-            sl_key = _slkey(leg_symbol, leg_exchange, leg_product)
-            with leg_lock:
-                with _exit_locks_guard:
-                    last_full = _recent_full_exits.get(leg_key)
-                if last_full is not None and (time.monotonic() - last_full) < _EXIT_DEDUPE_SEC:
-                    self._clear_state(
-                        sl_key, leg_symbol, leg_exchange, leg_product, mode=effective_mode
-                    )
-                    self._clear_index_trigger(
-                        idxkey, trig, mode=effective_mode, reason=reason, ltp=ltp, closed=0
-                    )
+            from blueprints.scalping import submit_exit
+            leg_key = effective_mode, leg_exchange.upper(), leg_symbol, leg_product.upper()
+            kwargs = dict(api_key=exit_api_key, auth_token=auth_token, broker=broker)
+            with execution.leg_lock(leg_key):
+                if not execution.ready(leg_key, kwargs):
                     return
-
-                netqty = self._live_net_qty(
-                    leg_symbol, leg_exchange, leg_product, exit_api_key, auth_token, broker
-                )
-                if netqty is None:
-                    logger.warning(
-                        "Spot trigger for %s deferred — positionbook unavailable", leg_symbol
-                    )
-                    return
-                if netqty == 0:
-                    self._clear_state(
-                        sl_key, leg_symbol, leg_exchange, leg_product, mode=effective_mode
-                    )
-                    self._clear_index_trigger(
-                        idxkey,
-                        trig,
-                        mode=effective_mode,
-                        reason=reason,
-                        ltp=ltp,
-                        closed=0,
-                    )
-                    logger.info("Spot trigger for %s already flat — cleared", leg_symbol)
-                    return
-
-                exit_action = "SELL" if netqty > 0 else "BUY"
-                ok2, resp2, _ = _reducing_exit(
-                    leg_symbol,
-                    leg_exchange,
-                    leg_product,
-                    exit_action,
-                    abs(netqty),
-                    auth_token,
-                    broker,
-                    exit_api_key,
-                )
-                if ok2:
-                    with _exit_locks_guard:
-                        _recent_full_exits[leg_key] = time.monotonic()
-                    self._clear_state(
-                        sl_key, leg_symbol, leg_exchange, leg_product, mode=effective_mode
-                    )
-                    self._clear_index_trigger(
-                        idxkey,
-                        trig,
-                        mode=effective_mode,
-                        reason=reason,
-                        ltp=ltp,
-                        closed=1,
-                    )
-                    self._trigger_risk_resync(eff_mode, exit_api_key, auth_token, broker)
-                    logger.info(
-                        "Scalping spot trigger (%s) on %s @~%.2f — exited %s %d",
-                        reason,
-                        symbol,
-                        ltp,
-                        leg_symbol,
-                        abs(netqty),
-                    )
-                else:
-                    msg = resp2.get("message") if isinstance(resp2, dict) else resp2
-                    logger.error(
-                        "Scalping spot trigger exit FAILED for %s (%s): %s",
-                        leg_symbol,
-                        symbol,
-                        msg,
-                    )
+                net, _ = execution.position(leg_key, kwargs)
+                with self._lock:
+                    if self._index_triggers.get(idxkey) is not trig:
+                        return
+                if net:
+                    if (net > 0) != (trig["leg_side"] == "BUY"):
+                        logger.error("Stale spot trigger side for %s", leg_symbol)
+                        return
+                    ok, resp, _ = submit_exit(leg_key, net, abs(net), kwargs)
+                    if not ok or resp.get("remaining_quantity") != 0:
+                        logger.warning("Spot exit unconfirmed for %s", leg_symbol)
+                        return
+                self._clear_state(_slkey(leg_symbol, leg_exchange, leg_product),
+                                  leg_symbol, leg_exchange, leg_product, mode=effective_mode)
+                self._clear_index_trigger(idxkey, trig, mode=effective_mode,
+                                          reason=reason if net else None, ltp=ltp, closed=int(bool(net)))
+                self._trigger_risk_resync(effective_mode, exit_api_key, auth_token, broker)
         except Exception as e:
             logger.exception("Scalping index trigger error for %s: %s", leg_symbol, e)
         finally:
@@ -1217,7 +1116,7 @@ class ScalpingRiskMonitor:
         ent_mode = ent.get("mode")
         try:
             cur_mode = self._mode()
-            if ent_mode and cur_mode is not None and ent_mode != cur_mode:
+            if not cur_mode or ent_mode != cur_mode or execution.paused(cur_mode):
                 logger.info(
                     "Spot entry %s skipped — mode changed (entry=%s, current=%s)",
                     entry_id,
@@ -1225,143 +1124,120 @@ class ScalpingRiskMonitor:
                     cur_mode,
                 )
                 return
-            auth = self._resolve_auth()
-            if auth is None:
-                logger.error("Spot entry %s: no auth (not logged in) — clearing", entry_id)
-                self._clear_index_entry(
-                    entry_id, ent, mode=ent_mode or cur_mode, executed=False,
-                    error="Session not logged in",
-                )
-                return
-            entry_api_key, auth_token, broker = auth
-            effective_mode = ent_mode or cur_mode
-
-            from blueprints.scalping import _place_entry_buy, _resolve_atm_option_contract
             from database.scalping_db import (
-                delete_index_triggers_for_leg,
-                delete_sl_state,
-                get_or_create_daily_risk_state,
-                mark_first_trade_placed,
-                track_symbol,
+                claim_index_entry, delete_index_triggers_for_leg, delete_sl_state,
+                get_or_create_daily_risk_state, mark_first_trade_placed, track_symbol,
                 upsert_index_trigger,
             )
-
-            risk_state = get_or_create_daily_risk_state(mode=effective_mode or "analyze")
-            if risk_state.get("is_locked"):
-                reason_msg = risk_state.get("lock_reason") or "Account locked for today"
-                logger.warning("Spot entry %s blocked — %s", entry_id, reason_msg)
-                self._clear_index_entry(
-                    entry_id,
-                    ent,
-                    mode=effective_mode,
-                    executed=False,
-                    error=reason_msg,
-                )
+            from blueprints.scalping import _place_entry_buy, _resolve_atm_option_contract
+            auth = self._resolve_auth()
+            if not auth:
                 return
-
-            contract, err_msg = _resolve_atm_option_contract(
-                symbol, fo_exchange, expiry, option_type, ltp
-            )
+            entry_api_key, auth_token, broker = auth
+            eff_mode = cur_mode
+            kwargs = dict(api_key=entry_api_key, auth_token=auth_token, broker=broker)
+            contract, err = _resolve_atm_option_contract(symbol, fo_exchange, expiry, option_type, ltp)
             if not contract:
-                logger.error("Spot entry %s ATM resolve failed: %s", entry_id, err_msg)
-                self._clear_index_entry(
-                    entry_id, ent, mode=effective_mode, executed=False, error=err_msg
-                )
+                if claim_index_entry(ent):
+                    self._clear_index_entry(entry_id, ent, mode=eff_mode, error=err)
                 return
-
-            eff_mode = effective_mode or "analyze"
-            # Re-verify entry wasn't cancelled/deleted before firing order
-            with self._lock:
-                if entry_id not in self._index_entries:
-                    return
             opt_sym = contract["symbol"]
             qty = lots * contract["lotsize"]
-            pre_qty = self._live_net_qty(
-                opt_sym, fo_exchange, product, entry_api_key, auth_token, broker
-            )
-            ok, resp, _ = _place_entry_buy(
-                opt_sym, fo_exchange, product, qty, auth_token, broker, entry_api_key
-            )
-            if not ok:
-                msg = resp.get("message") if isinstance(resp, dict) else str(resp)
-                logger.error("Spot entry BUY %s failed: %s", opt_sym, msg)
-                self._clear_index_entry(
-                    entry_id, ent, mode=effective_mode, executed=False, error=msg
-                )
-                return
-
-            # Wipe any stale leftover option SL only if the contract was previously flat.
-            if pre_qty == 0:
-                old_sl_key = _slkey(opt_sym, fo_exchange, product)
-                delete_sl_state(opt_sym, fo_exchange, product, mode=eff_mode)
-                with self._lock:
-                    self._states.pop(old_sl_key, None)
-                    self._rule_seen_at.pop(f"sl:{old_sl_key}", None)
-                if not ((sl_price and sl_price > 0) or (tp_price and tp_price > 0)):
-                    delete_index_triggers_for_leg(opt_sym, fo_exchange, product, mode=eff_mode)
-                    ikey = _idxkey(symbol, exchange, opt_sym, fo_exchange, product)
-                    with self._lock:
-                        self._index_triggers.pop(ikey, None)
-                        self._rule_seen_at.pop(f"idx:{ikey}", None)
-
-            activated_trig = None
-            try:
-                track_symbol(opt_sym, fo_exchange, product, mode=eff_mode)
-                mark_first_trade_placed(eff_mode)
-                self._trigger_risk_resync(eff_mode, entry_api_key, auth_token, broker)
-
-                # Promote pre-drawn Option-A SL/TP into live per-leg Index triggers BEFORE
-                # clearing entry so the Spot WS stays continuously subscribed.
-                if (sl_price and sl_price > 0) or (tp_price and tp_price > 0):
-                    # BUY CE profits above spot (high=TP, low=SL); BUY PE profits below (high=SL, low=TP)
-                    if option_type == "CE":
-                        high_t = tp_price if tp_price and tp_price > 0 else None
-                        low_s = sl_price if sl_price and sl_price > 0 else None
-                    else:
-                        high_t = sl_price if sl_price and sl_price > 0 else None
-                        low_s = tp_price if tp_price and tp_price > 0 else None
-
-                    saved = upsert_index_trigger(
-                        {
-                            "symbol": symbol,
-                            "exchange": exchange,
-                            "leg_symbol": opt_sym,
-                            "leg_exchange": fo_exchange,
-                            "leg_product": product,
-                            "leg_side": "BUY",
-                            "mode": eff_mode,
-                            "high_target": high_t,
-                            "low_stop": low_s,
-                            "entry_spot_price": float(ltp),
-                            "is_active": True,
-                        }
+            leg = eff_mode, fo_exchange, opt_sym, product
+            with execution.entry_gate, execution.leg_lock(leg):
+                if self._mode() != eff_mode or execution.paused(eff_mode):
+                    return
+                if not execution.ready(leg, kwargs):
+                    return
+                pre_qty, _ = execution.position(leg, kwargs)
+                risk = get_or_create_daily_risk_state(mode=eff_mode)
+                if risk["is_locked"] or self._mode() != eff_mode:
+                    return
+                if not claim_index_entry(ent):
+                    self.request_sync()
+                    return
+                activated_trig = None
+                ok = False
+                error = "Order unconfirmed. Check the broker order book."
+                try:
+                    ok, resp, _ = execution.execute(
+                        leg, pre_qty, qty, kwargs,
+                        lambda: _place_entry_buy(opt_sym, fo_exchange, product, qty, **kwargs),
+                        entry=True,
                     )
-                    if saved is not None:
-                        ikey = _idxkey(symbol, exchange, opt_sym, fo_exchange, product)
+                    if ok or execution.has_pending(leg) or resp.get("remaining_quantity"):
+                        track_symbol(opt_sym, fo_exchange, product, mode=eff_mode)
+                    if not ok:
+                        error = resp.get("message") or error
+                        return
+                    error = None
+                    # Wipe any stale leftover option SL only if the contract was previously flat.
+                    if pre_qty == 0:
+                        old_sl_key = _slkey(opt_sym, fo_exchange, product)
+                        delete_sl_state(opt_sym, fo_exchange, product, mode=eff_mode)
                         with self._lock:
-                            self._index_triggers[ikey] = dict(saved)
-                            self._rule_seen_at[f"idx:{ikey}"] = time.monotonic()
-                        activated_trig = saved
-                        self._ensure_reconciler()
-            finally:
-                # Always remove triggered entry after _place_entry_buy succeeded so next tick cannot re-fire
-                self._clear_index_entry(
-                    entry_id,
-                    ent,
-                    mode=effective_mode,
-                    executed=True,
-                    trigger_ltp=ltp,
-                    leg_symbol=opt_sym,
-                    activated_trig=activated_trig,
-                )
-            logger.info(
-                "Spot entry triggered %s @~%.2f -> BUY %s %d (%s)",
-                symbol,
-                ltp,
-                opt_sym,
-                qty,
-                product,
-            )
+                            self._states.pop(old_sl_key, None)
+                            self._rule_seen_at.pop(f"sl:{old_sl_key}", None)
+                        if not ((sl_price and sl_price > 0) or (tp_price and tp_price > 0)):
+                            delete_index_triggers_for_leg(opt_sym, fo_exchange, product, mode=eff_mode)
+                            ikey = _idxkey(symbol, exchange, opt_sym, fo_exchange, product)
+                            with self._lock:
+                                self._index_triggers.pop(ikey, None)
+                                self._rule_seen_at.pop(f"idx:{ikey}", None)
+
+                    if resp["remaining_quantity"] <= 0:
+                        if not resp["remaining_quantity"]:
+                            from blueprints.scalping import _cleanup_leg_exit_rules
+                            _cleanup_leg_exit_rules(opt_sym, fo_exchange, product, eff_mode)
+                        return
+                    mark_first_trade_placed(eff_mode)
+                    self._trigger_risk_resync(eff_mode, entry_api_key, auth_token, broker)
+
+                    # Promote pre-drawn Option-A SL/TP into live per-leg Index triggers BEFORE
+                    # clearing entry so the Spot WS stays continuously subscribed.
+                    if resp["remaining_quantity"] > 0 and (sl_price or tp_price):
+                        # BUY CE profits above spot (high=TP, low=SL); BUY PE profits below (high=SL, low=TP)
+                        if option_type == "CE":
+                            high_t = tp_price if tp_price and tp_price > 0 else None
+                            low_s = sl_price if sl_price and sl_price > 0 else None
+                        else:
+                            high_t = sl_price if sl_price and sl_price > 0 else None
+                            low_s = tp_price if tp_price and tp_price > 0 else None
+
+                        rule = (
+                            {
+                                "symbol": symbol,
+                                "exchange": exchange,
+                                "leg_symbol": opt_sym,
+                                "leg_exchange": fo_exchange,
+                                "leg_product": product,
+                                "leg_side": "BUY",
+                                "mode": eff_mode,
+                                "high_target": high_t,
+                                "low_stop": low_s,
+                                "entry_spot_price": float(ltp),
+                                "is_active": True,
+                            }
+                        )
+                        saved = upsert_index_trigger(rule)
+                        if saved is None:
+                            # Retry the protection write only, never the entry.
+                            saved = upsert_index_trigger(rule)
+                        if saved is not None:
+                            ikey = _idxkey(symbol, exchange, opt_sym, fo_exchange, product)
+                            with self._lock:
+                                self._index_triggers[ikey] = dict(saved)
+                                self._rule_seen_at[f"idx:{ikey}"] = time.monotonic()
+                            activated_trig = saved
+                            self._ensure_reconciler()
+                finally:
+                    if ok and (sl_price or tp_price) and not activated_trig and resp.get("remaining_quantity", 0) > 0:
+                        error = f"{opt_sym} filled, spot protection NOT confirmed. Check position."
+                        logger.error(error)
+                    self._clear_index_entry(
+                        entry_id, ent, mode=eff_mode, executed=ok, error=error,
+                        trigger_ltp=ltp, leg_symbol=opt_sym, activated_trig=activated_trig,
+                    )
         except Exception as e:
             logger.exception("Spot entry worker error for %s: %s", entry_id, e)
         finally:
@@ -1380,14 +1256,9 @@ class ScalpingRiskMonitor:
         activated_trig: dict | None = None,
         error: str | None = None,
     ) -> None:
-        from database.scalping_db import delete_index_entry
-
+        # The conditional claim consumed this revision. Never delete a new revision here.
         symbol = ent["symbol"]
         exchange = ent["exchange"]
-        try:
-            delete_index_entry(entry_id, mode=mode)
-        finally:
-            self._remove_session("database.scalping_db")
         symkey = _symkey(symbol, exchange)
         with self._lock:
             self._index_entries.pop(entry_id, None)
@@ -1409,6 +1280,7 @@ class ScalpingRiskMonitor:
                 "scalping_index_entry_update",
                 {
                     "entry_id": entry_id,
+                    "mode": mode,
                     "symbol": symbol,
                     "exchange": exchange,
                     "option_type": ent.get("option_type"),
@@ -1464,27 +1336,19 @@ class ScalpingRiskMonitor:
                 )
                 if not ok or not isinstance(resp, dict) or not isinstance(resp.get("data"), list):
                     continue
-                posmap: dict[tuple[str, str, str], int] = {}
-                for p in resp["data"]:
-                    k = (
-                        p.get("symbol") or "",
-                        (p.get("exchange") or "").upper(),
-                        (p.get("product") or "").upper(),
-                    )
-                    try:
-                        posmap[k] = int(float(p.get("quantity") or 0))
-                    except (TypeError, ValueError):
-                        posmap[k] = 0
+                if resp.get("status") == "error" or not cur_mode or self._mode() != cur_mode:
+                    continue
+                posmap = execution.position_quantities(resp["data"])
 
                 now_mono = time.monotonic()
                 for key, state in states_snap:
                     if now_mono - seen_snap.get(f"sl:{key}", now_mono) < 12.0:
                         continue
                     mode = state.get("mode")
-                    if mode and cur_mode is not None and mode != cur_mode:
+                    if not cur_mode or mode != cur_mode:
                         continue
                     pk = (state["symbol"], state["exchange"].upper(), state["product"].upper())
-                    if posmap.get(pk, 0) == 0:
+                    if posmap.get(pk, 0) == 0 and not execution.has_pending((mode, pk[1], pk[0], pk[2])):
                         self._clear_state(key, state["symbol"], state["exchange"], state["product"], mode)
                         self._clear_index_triggers_for_leg(
                             state["symbol"], state["exchange"], state["product"], mode
@@ -1495,14 +1359,14 @@ class ScalpingRiskMonitor:
                     if now_mono - seen_snap.get(f"idx:{idxkey}", now_mono) < 12.0:
                         continue
                     mode = trig.get("mode")
-                    if mode and cur_mode is not None and mode != cur_mode:
+                    if not cur_mode or mode != cur_mode:
                         continue
                     pk = (
                         trig["leg_symbol"],
                         trig["leg_exchange"].upper(),
                         trig["leg_product"].upper(),
                     )
-                    if posmap.get(pk, 0) == 0:
+                    if posmap.get(pk, 0) == 0 and not execution.has_pending((mode, pk[1], pk[0], pk[2])):
                         self._clear_index_trigger(
                             idxkey, trig, mode=mode, reason=None, ltp=None, closed=0
                         )
@@ -1566,7 +1430,7 @@ class ScalpingRiskMonitor:
             if now_mono - seen_snap.get(f"sl:{key}", now_mono) < grace_sec:
                 continue
             pk = (state["symbol"], state["exchange"].upper(), state["product"].upper())
-            if pk not in open_keys:
+            if pk not in open_keys and not execution.has_pending((mode, pk[1], pk[0], pk[2])):
                 self._clear_state(
                     key, state["symbol"], state["exchange"], state["product"], state.get("mode")
                 )
@@ -1583,36 +1447,10 @@ class ScalpingRiskMonitor:
                 trig["leg_exchange"].upper(),
                 trig["leg_product"].upper(),
             )
-            if pk not in open_keys:
+            if pk not in open_keys and not execution.has_pending((mode, pk[1], pk[0], pk[2])):
                 self._clear_index_trigger(
                     idxkey, trig, mode=trig.get("mode"), reason=None, ltp=None, closed=0
                 )
-
-    def _live_net_qty(self, symbol, exchange, product, api_key, auth_token, broker) -> int | None:
-        from services.positionbook_service import get_positionbook
-
-        try:
-            ok, resp, _code = get_positionbook(
-                api_key=api_key, auth_token=auth_token, broker=broker
-            )
-        except Exception as e:
-            logger.debug("Positionbook fetch error: %s", e)
-            return None
-        if not ok or not isinstance(resp, dict) or not isinstance(resp.get("data"), list):
-            return None
-        ex = (exchange or "").upper()
-        pr = (product or "").upper()
-        for p in resp["data"]:
-            if (
-                p.get("symbol") == symbol
-                and (p.get("exchange") or "").upper() == ex
-                and (p.get("product") or "").upper() == pr
-            ):
-                try:
-                    return int(float(p.get("quantity") or 0))
-                except (TypeError, ValueError):
-                    return 0
-        return 0
 
     def _mode(self) -> str | None:
         """Current trading mode ('analyze'/'live') for segregating SLs.
@@ -1621,14 +1459,15 @@ class ScalpingRiskMonitor:
         invalidated on toggle (set_analyze_mode), so it's both cheap and fresh. A
         local cache would create a window where breach detection (cached mode) and
         exit routing (live get_analyze_mode) disagree right after a toggle — which
-        could clear/act on the wrong mode's SL and drop protection. Returns None if
-        undeterminable; callers then degrade safely (the exit worker's live-position
-        check + the per-exit mode guard still protect).
+        could clear/act on the wrong mode's SL and drop protection. Returns None if undeterminable. Skip dispatch until mode is known.
         """
         try:
             from database.settings_db import get_analyze_mode
 
-            return "analyze" if get_analyze_mode() else "live"
+            flag = get_analyze_mode()
+            if flag is None:
+                return None
+            return "analyze" if flag else "live"
         except Exception:
             return None
         finally:

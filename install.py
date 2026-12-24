@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -201,6 +200,7 @@ def compile_backend(openalgo: Path, py_exe: str) -> None:
         "blueprints/scalping.py",
         "database/scalping_db.py",
         "services/scalping_risk_guard.py",
+        "services/scalping_execution.py",
         "services/scalping_risk_monitor_service.py",
     ]
     print("Compiling Python scalper modules ...")
@@ -234,7 +234,7 @@ def install(openalgo: Path, do_build: bool, py_exe: str) -> None:
 
     current_overlay_rels: set[str] = set()
     for src in sorted(OVERLAY_ROOT.rglob("*")):
-        if not src.is_file():
+        if not src.is_file() or "__pycache__" in src.parts or src.suffix in (".pyc", ".pyo"):
             continue
         rel = src.relative_to(OVERLAY_ROOT).as_posix()
         current_overlay_rels.add(rel)

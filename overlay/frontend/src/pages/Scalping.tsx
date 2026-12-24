@@ -27,6 +27,7 @@ import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
 import { ChartDrawToolbar } from '@/components/scalping/ChartDrawToolbar'
 import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
+import { ExecutionBar, QuoteDetails } from '@/components/scalping/ExecutionBar'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { GamepadConfigDialog } from '@/components/scalping/GamepadConfigDialog'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
@@ -64,7 +65,7 @@ import { useMarketData } from '@/hooks/useMarketData'
 import { useOIProfile } from '@/hooks/useOIProfile'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
-import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
+import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
 import type { ScalpDrawTool } from '@/lib/scalpingDrawings'
 import {
   cycleInstrumentSlot,
@@ -73,9 +74,7 @@ import {
   type GamepadBindings,
   getGamepadActionMeta,
   isActionAllowedWhenMuted,
-  loadControllerArmed,
   loadGamepadBindings,
-  saveControllerArmed,
   saveGamepadBindings,
 } from '@/lib/scalpingGamepad'
 import { priceDecimals } from '@/lib/scalpingPrice'
@@ -112,7 +111,6 @@ const ScalpChart = lazy(() =>
 const DEFAULT_STRIKE_COUNT = 10
 const MAX_LOTS = 20
 const ORDER_COOLDOWN_MS = 120
-const ARMED_STORAGE_KEY = 'scalping.armed'
 const CHART_TF_STORAGE_KEY = 'scalping.chartTf'
 const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
 const OI_PROFILE_STORAGE_KEY = 'oa-scalp-oi-profile'
@@ -158,14 +156,6 @@ interface SLTarget {
   exchange: string
   product: ScalpingProduct
   optionType: OptionType
-}
-
-function loadArmed(): boolean {
-  try {
-    return localStorage.getItem(ARMED_STORAGE_KEY) === '1'
-  } catch {
-    return false
-  }
 }
 
 function loadChartTf(): string {
@@ -248,7 +238,8 @@ export default function Scalping() {
   const [instrument, setInstrument] = useState<SearchInstrument | null>(null)
   const [equityShares, setEquityShares] = useState(1)
 
-  const [armed, setArmed] = useState<boolean>(loadArmed)
+  const [armed, setArmed] = useState(false)
+  const [slip, setSlip] = useState('')
   const [lots, setLots] = useState(1)
   const [product, setProduct] = useState<ScalpingProduct>('NRML')
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null)
@@ -270,11 +261,20 @@ export default function Scalping() {
 
   // Controller state & custom bindings
   const [controllerDialogOpen, setControllerDialogOpen] = useState(false)
-  const [controllerArmed, setControllerArmed] = useState<boolean>(loadControllerArmed)
+  const [controllerArmed, setControllerArmed] = useState(false)
   const [bindings, setBindings] = useState<GamepadBindings>(loadGamepadBindings)
   const [capturingAction, setCapturingAction] = useState<GamepadActionId | null>(null)
 
   // Predefined SL / Target (auto-attached to entries when toggled on)
+  const [focused, setFocused] = useState(false)
+  const [centerWidth, setCenterWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('scalping.centerWidth'))
+      return saved >= 26 && saved <= 60 ? saved : 34
+    } catch {
+      return 34
+    }
+  })
   const [chartTheme, setChartTheme] = useState<ScalpThemeId>(loadScalpThemeId)
   const [showIndexLevels, setShowIndexLevels] = useState<boolean>(loadIndexLevels)
   const [showOiProfile, setShowOiProfile] = useState<boolean>(loadOiProfile)
@@ -287,12 +287,12 @@ export default function Scalping() {
   const [predefTrailStep, setPredefTrailStep] = useState('')
 
   useEffect(() => {
-    try {
-      localStorage.setItem(ARMED_STORAGE_KEY, armed ? '1' : '0')
-    } catch {
-      // ignore storage failures
-    }
-  }, [armed])
+    setArmed(false)
+    setArmedEntryPick(null)
+    setSlip('')
+    setLastLatencyMs(null)
+    setControllerArmed(false)
+  }, [appMode])
 
   useEffect(() => {
     try {
@@ -301,10 +301,6 @@ export default function Scalping() {
       // ignore storage failures
     }
   }, [chartTf])
-
-  useEffect(() => {
-    saveControllerArmed(controllerArmed)
-  }, [controllerArmed])
 
   useEffect(() => {
     try {
@@ -387,7 +383,10 @@ export default function Scalping() {
     queryFn: () => scalpingApi.getStrikes(underlying, exchange, expiry, DEFAULT_STRIKE_COUNT),
     enabled: optionsMode && !!underlying && !!expiry,
   })
-  const chain = useMemo(() => (optionsMode ? (chainResp?.chain ?? []) : []), [optionsMode, chainResp])
+  const chain = useMemo(
+    () => (optionsMode ? (chainResp?.chain ?? []) : []),
+    [optionsMode, chainResp]
+  )
   const foExchange = chainResp?.fo_exchange ?? exchange
   const underlyingSym = optionsMode ? (chainResp?.underlying_symbol ?? '') : ''
   const underlyingExch = optionsMode ? (chainResp?.underlying_exchange ?? '') : ''
@@ -449,7 +448,7 @@ export default function Scalping() {
     [optionsMode, instrument]
   )
 
-  const { data: posResp, dataUpdatedAt: posUpdatedAt } = useQuery({
+  const { data: posResp } = useQuery({
     queryKey: ['scalping', 'positions', appMode],
     queryFn: () => tradingApi.getPositions(apiKey ?? ''),
     enabled: !!apiKey,
@@ -648,10 +647,12 @@ export default function Scalping() {
     enabled: Boolean(showOiProfile && optionsMode),
   })
 
-  const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
+  const stops = useTrailingSL(appMode)
+  const { slMap, setSL, clearSL } = stops
   const {
     riskGuard,
     isLocked: riskLocked,
+    unavailable: riskUnavailable,
     lockReason: riskLockReason,
     refreshRiskGuard,
   } = useScalpingRiskGuard(appMode)
@@ -725,16 +726,16 @@ export default function Scalping() {
     equityShares,
     segment,
   ])
-  const {
-    triggerMap,
-    setIndexTrigger,
-    clearIndexTrigger,
-    clearTriggersForLeg,
-    clearAllIndexTriggers,
-    pruneClosedTriggers,
-  } = useIndexTrigger(appMode)
+  const triggers = useIndexTrigger(appMode)
+  const { triggerMap, setIndexTrigger, clearIndexTrigger } = triggers
   const [indexTriggerOpen, setIndexTriggerOpen] = useState(false)
-  const { entryMap, saveIndexEntry, deleteIndexEntry } = useIndexEntry(appMode)
+  const entries = useIndexEntry(appMode)
+  const { entryMap, saveIndexEntry, deleteIndexEntry } = entries
+  const reloadRules = useCallback(() => {
+    void stops.reload()
+    void triggers.reload()
+    void entries.reload()
+  }, [stops.reload, triggers.reload, entries.reload])
   const [spotEntryOpen, setSpotEntryOpen] = useState(false)
   const [maximizedPane, setMaximizedPane] = useState<'CE' | 'INDEX' | 'PE' | 'SINGLE' | null>(null)
   const [drawTool, setDrawTool] = useState<ScalpDrawTool>(null)
@@ -747,17 +748,6 @@ export default function Scalping() {
   const ceDrawApiRef = useRef<{ undo: () => void; clearAll: () => void } | null>(null)
   const indexDrawApiRef = useRef<{ undo: () => void; clearAll: () => void } | null>(null)
   const peDrawApiRef = useRef<{ undo: () => void; clearAll: () => void } | null>(null)
-
-  useEffect(() => {
-    if (posResp?.status !== 'success') return
-    const openKeys = new Set(
-      positions
-        .filter((p) => Number(p.quantity) !== 0)
-        .map((p) => slKey(p.symbol, p.exchange, (p.product || '').toUpperCase()))
-    )
-    pruneClosedSLs(openKeys)
-    pruneClosedTriggers(openKeys, posUpdatedAt)
-  }, [posResp, posUpdatedAt, positions, pruneClosedSLs, pruneClosedTriggers])
 
   const positionRows = useMemo(
     () => buildPositionRows(positions, trades, slMap, liveLtp, trackedKeys),
@@ -833,7 +823,7 @@ export default function Scalping() {
     : undefined
 
   const handleChartLevelUpdate = useCallback(
-    (
+    async (
       leg: SelectedLeg | null,
       pos: ScalpingPositionRow | undefined,
       existing: SLState | undefined,
@@ -842,7 +832,7 @@ export default function Scalping() {
       if (!leg || !pos || pos.netQty === 0) return
       const ltp = liveLtpRef.current(leg.symbol, leg.exchange)
       const next = buildUpdatedSLFromDrag({ leg, pos, existing, patch, ltp })
-      setSL(next)
+      if (!(await setSL(next))) return
       const dec = priceDecimals(leg.exchange)
       if (patch.sl !== undefined) {
         showToast.success(`SL set to ${patch.sl.toFixed(dec)}`, 'orders')
@@ -854,13 +844,13 @@ export default function Scalping() {
   )
 
   const handleChartLevelClear = useCallback(
-    (existing: SLState | undefined, which: 'sl' | 'target') => {
+    async (existing: SLState | undefined, which: 'sl' | 'target') => {
       if (!existing) return
       const result = clearLevelFromSL(existing, which)
       if (result.action === 'delete') {
-        clearSL(existing.symbol, existing.exchange, existing.product)
+        if (!(await clearSL(existing.symbol, existing.exchange, existing.product))) return
       } else {
-        setSL(result.next)
+        if (!(await setSL(result.next))) return
       }
       showToast.info(which === 'sl' ? 'Stop-loss cleared' : 'Target cleared', 'orders')
     },
@@ -897,7 +887,7 @@ export default function Scalping() {
   }, [underlyingSym, underlyingExch, openPositionRows, triggerMap])
 
   const handleIndexTriggerDragUpdate = useCallback(
-    (key: string, patch: { high?: number; low?: number }) => {
+    async (key: string, patch: { high?: number; low?: number }) => {
       if (!underlyingSym || !underlyingExch) return
       const pos = openPositionRows.find(
         (p) => legTriggerId(p.symbol, p.exchange, p.product) === key
@@ -922,17 +912,20 @@ export default function Scalping() {
       const existing = triggerMap[tKey]
       const nextHigh = patch.high !== undefined ? patch.high : (existing?.highTarget ?? null)
       const nextLow = patch.low !== undefined ? patch.low : (existing?.lowStop ?? null)
-      setIndexTrigger({
-        symbol: underlyingSym,
-        exchange: underlyingExch,
-        legSymbol,
-        legExchange,
-        legProduct,
-        legSide: pos ? (pos.netQty < 0 ? 'SELL' : 'BUY') : (existing?.legSide ?? 'BUY'),
-        highTarget: nextHigh,
-        lowStop: nextLow,
-        entrySpotPrice: existing?.entrySpotPrice,
-      })
+      if (
+        !(await setIndexTrigger({
+          symbol: underlyingSym,
+          exchange: underlyingExch,
+          legSymbol,
+          legExchange,
+          legProduct,
+          legSide: pos ? (pos.netQty < 0 ? 'SELL' : 'BUY') : (existing?.legSide ?? 'BUY'),
+          highTarget: nextHigh,
+          lowStop: nextLow,
+          entrySpotPrice: existing?.entrySpotPrice,
+        }))
+      )
+        return
       const dec = priceDecimals(underlyingExch)
       const label = shortLegLabel(legSymbol)
       if (patch.high !== undefined) {
@@ -945,7 +938,7 @@ export default function Scalping() {
   )
 
   const handleIndexTriggerClear = useCallback(
-    (key: string, which: 'high' | 'low') => {
+    async (key: string, which: 'high' | 'low') => {
       if (!underlyingSym || !underlyingExch) return
       const trig = Object.values(triggerMap).find(
         (t) =>
@@ -957,19 +950,25 @@ export default function Scalping() {
       const nextHigh = which === 'high' ? null : trig.highTarget
       const nextLow = which === 'low' ? null : trig.lowStop
       if (nextHigh == null && nextLow == null) {
-        clearIndexTrigger(
-          trig.symbol,
-          trig.exchange,
-          trig.legSymbol,
-          trig.legExchange,
-          trig.legProduct
+        if (
+          !(await clearIndexTrigger(
+            trig.symbol,
+            trig.exchange,
+            trig.legSymbol,
+            trig.legExchange,
+            trig.legProduct
+          ))
         )
+          return
       } else {
-        setIndexTrigger({
-          ...trig,
-          highTarget: nextHigh,
-          lowStop: nextLow,
-        })
+        if (
+          !(await setIndexTrigger({
+            ...trig,
+            highTarget: nextHigh,
+            lowStop: nextLow,
+          }))
+        )
+          return
       }
       showToast.info(`${shortLegLabel(trig.legSymbol)} spot level cleared`, 'orders')
     },
@@ -1000,7 +999,7 @@ export default function Scalping() {
   )
 
   const handleSpotEntryDragUpdate = useCallback(
-    (
+    async (
       entryId: string,
       patch: {
         triggerPrice?: number
@@ -1018,7 +1017,7 @@ export default function Scalping() {
         slPrice: patch.slPrice !== undefined ? patch.slPrice : existing.slPrice,
         tpPrice: patch.tpPrice !== undefined ? patch.tpPrice : existing.tpPrice,
       }
-      saveIndexEntry(next)
+      if (!(await saveIndexEntry(next))) return
       const dec = priceDecimals(existing.exchange)
       if (patch.triggerPrice !== undefined) {
         showToast.success(
@@ -1035,31 +1034,31 @@ export default function Scalping() {
   )
 
   const handleSpotEntryClear = useCallback(
-    (entryId: string, which: 'entry' | 'sl' | 'tp') => {
+    async (entryId: string, which: 'entry' | 'sl' | 'tp') => {
       const existing = entryMap[entryId]
       if (!existing) return
       if (which === 'entry') {
-        deleteIndexEntry(entryId)
+        if (!(await deleteIndexEntry(entryId))) return
         showToast.info(`Buy ATM ${existing.optionType} auto-entry cancelled`, 'orders')
         return
       }
-      saveIndexEntry({
-        ...existing,
-        slPrice: which === 'sl' ? null : existing.slPrice,
-        tpPrice: which === 'tp' ? null : existing.tpPrice,
-      })
+      if (
+        !(await saveIndexEntry({
+          ...existing,
+          slPrice: which === 'sl' ? null : existing.slPrice,
+          tpPrice: which === 'tp' ? null : existing.tpPrice,
+        }))
+      )
+        return
       showToast.info(which === 'sl' ? 'Pre-SL cleared' : 'Pre-TP cleared', 'orders')
     },
     [entryMap, deleteIndexEntry, saveIndexEntry]
   )
 
   const handlePickEntryPrice = useCallback(
-    (price: number) => {
+    async (price: number) => {
       if (riskLocked) {
-        showToast.error(
-          `Trading locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
-          'orders'
-        )
+        showToast.error(`Entry blocked: ${riskLockReason || 'Daily risk limit reached'}`, 'orders')
         setArmedEntryPick(null)
         return
       }
@@ -1086,20 +1085,23 @@ export default function Scalping() {
               ) * 20
             ) / 20
           : null
-      saveIndexEntry({
-        entryId: newEntryId(),
-        symbol: underlyingSym,
-        exchange: underlyingExch,
-        foExchange,
-        expiry,
-        optionType: opt,
-        product,
-        lots,
-        triggerPrice: rounded,
-        triggerDir: dir,
-        slPrice: sl,
-        tpPrice: tp,
-      })
+      if (
+        !(await saveIndexEntry({
+          entryId: newEntryId(),
+          symbol: underlyingSym,
+          exchange: underlyingExch,
+          foExchange,
+          expiry,
+          optionType: opt,
+          product,
+          lots,
+          triggerPrice: rounded,
+          triggerDir: dir,
+          slPrice: sl,
+          tpPrice: tp,
+        }))
+      )
+        return
       setArmedEntryPick(null)
       const dec = priceDecimals(underlyingExch)
       showToast.success(
@@ -1130,20 +1132,25 @@ export default function Scalping() {
   const lastFireRef = useRef(0)
 
   const attachPredefinedSL = useCallback(
-    (leg: SelectedLeg, action: ScalpingAction, quantity: number, prod: ScalpingProduct) => {
-      const ltp =
-        liveLtpRef.current(leg.symbol, leg.exchange) ??
-        marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
-      if (!ltp || ltp <= 0) return
+    async (
+      leg: SelectedLeg,
+      action: ScalpingAction,
+      prod: ScalpingProduct,
+      net: number,
+      ltp: number,
+      cfg: typeof predefConfig
+    ) => {
+      if (!net || net > 0 !== (action === 'BUY') || (!cfg.slOn && !cfg.tgtOn)) return
       const next = buildPredefinedSLState({
         leg,
         action,
-        quantity,
+        quantity: Math.abs(net),
         product: prod,
         ltp,
-        cfg: predefRef.current,
+        cfg,
       })
-      if (next) setSL(next)
+      if (!next || !(await setSL(next)))
+        showToast.error('Fill confirmed. Check protection immediately.', 'orders')
     },
     [setSL]
   )
@@ -1168,10 +1175,7 @@ export default function Scalping() {
     async (leg: SelectedLeg | null, action: ScalpingAction): Promise<boolean> => {
       if (riskLocked) {
         triggerScalpCue('error')
-        showToast.error(
-          `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
-          'orders'
-        )
+        showToast.error(`Entry blocked: ${riskLockReason || 'Daily risk limit reached'}`, 'orders')
         return false
       }
       const s = stateRef.current
@@ -1208,6 +1212,7 @@ export default function Scalping() {
       const legLtp =
         liveLtpRef.current(leg.symbol, leg.exchange) ??
         marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
+      const preset = predefRef.current
       try {
         const res = await scalpingApi.placeOrder({
           symbol: leg.symbol,
@@ -1222,7 +1227,24 @@ export default function Scalping() {
         if (res.status === 'success') {
           triggerScalpCue('entry')
           if (leg.optionType) lastEntrySideRef.current = leg.optionType
-          attachPredefinedSL(leg, action, quantity, s.product)
+          const fill = Number(res.fill_price)
+          setSlip(
+            fill > 0 && legLtp
+              ? ((fill - legLtp) * (action === 'BUY' ? 1 : -1)).toFixed(
+                  priceDecimals(leg.exchange)
+                ) + ' pts'
+              : ''
+          )
+          if (!res.reduction && res.confirmed && useThemeStore.getState().appMode === appMode)
+            await attachPredefinedSL(
+              leg,
+              action,
+              s.product,
+              res.remaining_quantity ?? 0,
+              fill || Number(res.average_price),
+              preset
+            )
+          refreshBooks()
           void refreshRiskGuard()
           return true
         }
@@ -1234,18 +1256,18 @@ export default function Scalping() {
       } catch (e) {
         triggerScalpCue('error')
         const err = e as { response?: { status?: number } }
-        if (err.response?.status === 403) {
+        if (!err.response || [403, 409, 502, 503].includes(err.response.status ?? 0)) {
+          refreshBooks()
           void refreshRiskGuard()
         }
-        const handledGlobally = s.appMode === 'analyzer' && !!err.response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        showToast.error(apiErrorMessage(e), 'orders')
         return false
       } finally {
         orderPendingRef.current.delete(orderPendingKey)
         setPendingOrderKeys(new Set(orderPendingRef.current))
       }
     },
-    [attachPredefinedSL, refreshRiskGuard, riskLocked, riskLockReason]
+    [attachPredefinedSL, refreshRiskGuard, riskLocked, riskLockReason, appMode, refreshBooks]
   )
 
   const doCloseAll = useCallback(async () => {
@@ -1256,10 +1278,8 @@ export default function Scalping() {
       const res = await scalpingApi.closeAll()
       if (res.status === 'success') {
         triggerScalpCue('exit')
-        for (const sl of Object.values(slMap)) {
-          clearSL(sl.symbol, sl.exchange, sl.product)
-        }
-        clearAllIndexTriggers()
+        reloadRules()
+        showToast.info(res.message ?? 'Exits checked', 'orders')
       } else {
         triggerScalpCue('error')
         if (appMode === 'live') {
@@ -1268,24 +1288,23 @@ export default function Scalping() {
       }
     } catch (e) {
       triggerScalpCue('error')
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      showToast.error(apiErrorMessage(e), 'orders')
     } finally {
       closingAllRef.current = false
       setClosingAll(false)
     }
     refreshBooks()
-  }, [refreshBooks, appMode, slMap, clearSL, clearAllIndexTriggers])
+  }, [refreshBooks, appMode, reloadRules])
 
   const doCancelAll = useCallback(async () => {
+    if (!window.confirm('Cancel ALL open broker orders, including other strategies?')) return
     try {
       const res = await scalpingApi.cancelAll()
       if (res.status !== 'success' && appMode === 'live') {
         showToast.error(res.message ?? 'Cancel all failed', 'orders')
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      showToast.error(apiErrorMessage(e), 'orders')
     }
     refreshBooks()
   }, [refreshBooks, appMode])
@@ -1313,14 +1332,14 @@ export default function Scalping() {
           return false
         }
         triggerScalpCue('exit')
-        clearSL(row.symbol, row.exchange, row.product)
-        clearTriggersForLeg(row.symbol, row.exchange, row.product)
+        reloadRules()
+        if (res.remaining_quantity)
+          showToast.warning('Partial exit. Remaining quantity ' + res.remaining_quantity, 'orders')
         refreshBooks()
-        return true
+        return res.confirmed === true && res.remaining_quantity === 0
       } catch (e) {
         triggerScalpCue('error')
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        showToast.error(apiErrorMessage(e), 'orders')
         refreshBooks()
         return false
       } finally {
@@ -1328,7 +1347,7 @@ export default function Scalping() {
         setClosingKeys(new Set(closingKeysRef.current))
       }
     },
-    [refreshBooks, appMode, clearSL, clearTriggersForLeg]
+    [refreshBooks, appMode, reloadRules]
   )
 
   const doCloseHalf = useCallback(
@@ -1359,8 +1378,7 @@ export default function Scalping() {
         return true
       } catch (e) {
         triggerScalpCue('error')
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        showToast.error(apiErrorMessage(e), 'orders')
         refreshBooks()
         return false
       } finally {
@@ -1394,7 +1412,7 @@ export default function Scalping() {
   )
 
   const doBreakevenSL = useCallback(
-    (row: ScalpingPositionRow) => {
+    async (row: ScalpingPositionRow) => {
       if (row.netQty === 0 || row.avgPrice <= 0) return
       const side: ScalpingAction = row.netQty > 0 ? 'BUY' : 'SELL'
       const dec = priceDecimals(row.exchange)
@@ -1403,28 +1421,31 @@ export default function Scalping() {
       const bePrice = Math.max(tickStep, Math.round(row.avgPrice * scale) / scale)
       const existing = findLegSL(slMap, row.symbol, row.exchange, row.product)
       const live = row.ltp > 0 ? row.ltp : bePrice
-      setSL({
-        symbol: row.symbol,
-        exchange: row.exchange,
-        product: (row.product || 'NRML') as ScalpingProduct,
-        side,
-        entry: row.avgPrice,
-        quantity: Math.abs(row.netQty),
-        initialSl: bePrice,
-        trailingEnabled: existing?.trailingEnabled ?? false,
-        trailingStep: existing?.trailingStep ?? 0,
-        highestPrice:
-          side === 'BUY'
-            ? Math.max(row.avgPrice, live)
-            : (existing?.highestPrice ?? row.avgPrice),
-        lowestPrice:
-          side === 'SELL'
-            ? Math.min(row.avgPrice, live)
-            : (existing?.lowestPrice ?? row.avgPrice),
-        currentSl: bePrice,
-        target: existing?.target ?? 0,
-        active: true,
-      })
+      if (
+        !(await setSL({
+          symbol: row.symbol,
+          exchange: row.exchange,
+          product: (row.product || 'NRML') as ScalpingProduct,
+          side,
+          entry: row.avgPrice,
+          quantity: Math.abs(row.netQty),
+          initialSl: bePrice,
+          trailingEnabled: existing?.trailingEnabled ?? false,
+          trailingStep: existing?.trailingStep ?? 0,
+          highestPrice:
+            side === 'BUY'
+              ? Math.max(row.avgPrice, live)
+              : (existing?.highestPrice ?? row.avgPrice),
+          lowestPrice:
+            side === 'SELL'
+              ? Math.min(row.avgPrice, live)
+              : (existing?.lowestPrice ?? row.avgPrice),
+          currentSl: bePrice,
+          target: existing?.target ?? 0,
+          active: true,
+        }))
+      )
+        return
       triggerScalpCue('be')
       showToast.success(`SL moved to breakeven (${bePrice.toFixed(dec)})`, 'orders')
     },
@@ -1593,6 +1614,19 @@ export default function Scalping() {
           return
         }
       }
+      if (
+        e.defaultPrevented ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.shiftKey ||
+        (e.target instanceof Element &&
+          e.target.closest(
+            'input,textarea,select,[contenteditable=true],[role=combobox],[role=slider]'
+          )) ||
+        document.querySelector('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]')
+      )
+        return
       if (e.key === 'F6') {
         e.preventDefault()
         doCloseAll()
@@ -1603,18 +1637,6 @@ export default function Scalping() {
         doCancelAll()
         return
       }
-      const t = e.target as HTMLElement | null
-      if (
-        t &&
-        (t.tagName === 'INPUT' ||
-          t.tagName === 'TEXTAREA' ||
-          t.isContentEditable ||
-          t.getAttribute('role') === 'combobox')
-      ) {
-        return
-      }
-      if (e.ctrlKey || e.metaKey || e.altKey) return
-
       const lower = e.key.toLowerCase()
       if (lower === 'p') {
         e.preventDefault()
@@ -1758,6 +1780,8 @@ export default function Scalping() {
         showToast.warning('Controller MUTED — press Start (#9) to arm', 'orders')
         return
       }
+      if (document.querySelector('[role=dialog],[role=alertdialog],[role=menu],[role=listbox]'))
+        return
       switch (action) {
         case 'buy_ce':
           void submitOrder(isSingle ? singleLeg : ceLeg, 'BUY')
@@ -1854,7 +1878,14 @@ export default function Scalping() {
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-[#10141A] text-[#DFE2EB] select-none">
       {/* Slim Single-Line Top Strip */}
-      <header className="shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+      <header
+        hidden={focused}
+        className={
+          focused
+            ? 'hidden'
+            : 'shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2'
+        }
+      >
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/dashboard"
@@ -1874,7 +1905,7 @@ export default function Scalping() {
               }
             />
             <span className="font-mono text-[11px] font-semibold text-[#86948A]">
-              {isFallbackMode ? 'REST' : isAuthenticated ? 'LIVE' : 'OFF'}
+              {isFallbackMode ? 'REST' : isAuthenticated ? 'Feed · WS' : 'Feed off'}
             </span>
           </div>
 
@@ -2200,12 +2231,6 @@ export default function Scalping() {
             <span className="hidden lg:inline">Rules</span>
           </button>
 
-          {lastLatencyMs != null && (
-            <span className="hidden font-mono text-[11px] text-[#86948A] xl:inline">
-              {lastLatencyMs}ms
-            </span>
-          )}
-
           <span
             className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
               appMode === 'analyzer' ? 'bg-[#2A1700] text-[#FFB95F]' : 'bg-[#93000A] text-[#FFDAD6]'
@@ -2221,7 +2246,7 @@ export default function Scalping() {
                 armed ? 'text-[#EF4444]' : 'text-[#86948A]'
               }`}
             >
-              {armed ? 'ARMED' : 'SAFE'}
+              {armed ? 'ARMED' : 'Manual off'}
             </span>
           </label>
         </div>
@@ -2286,15 +2311,20 @@ export default function Scalping() {
                     {singleLeg && (
                       <button
                         type="button"
-                        onClick={() => openLegSL(singleLeg, singlePos?.product as ScalpingProduct | undefined)}
+                        onClick={() =>
+                          openLegSL(singleLeg, singlePos?.product as ScalpingProduct | undefined)
+                        }
                         className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                          singleEffectiveSL ?? singleSL
+                          (singleEffectiveSL ?? singleSL)
                             ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
                             : 'border-[#2D3137] bg-[#10141A] text-[#DFE2EB] hover:bg-[#262A31]'
                         }`}
                       >
-                        {singleEffectiveSL ?? singleSL
-                          ? formatSLBadge(singleEffectiveSL ?? singleSL, priceDecimals(singleLeg.exchange))
+                        {(singleEffectiveSL ?? singleSL)
+                          ? formatSLBadge(
+                              singleEffectiveSL ?? singleSL,
+                              priceDecimals(singleLeg.exchange)
+                            )
                           : 'Set SL'}
                       </button>
                     )}
@@ -2374,7 +2404,14 @@ export default function Scalping() {
               </div>
             </section>
           ) : (
-            <div className="grid h-full grid-cols-1 gap-1.5 md:grid-cols-3">
+            <div
+              className="grid h-full grid-cols-1 gap-1.5 md:grid-cols-[var(--scalp-panes)]"
+              style={
+                {
+                  '--scalp-panes': 'minmax(0,1fr) ' + centerWidth + '% minmax(0,1fr)',
+                } as React.CSSProperties
+              }
+            >
               {/* LEFT PANE: CALL (CE) */}
               <section
                 aria-label="Call option chart"
@@ -2461,9 +2498,11 @@ export default function Scalping() {
                       {ceLeg && (
                         <button
                           type="button"
-                          onClick={() => openLegSL(ceLeg, cePos?.product as ScalpingProduct | undefined)}
+                          onClick={() =>
+                            openLegSL(ceLeg, cePos?.product as ScalpingProduct | undefined)
+                          }
                           className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            ceEffectiveSL ?? ceSL
+                            (ceEffectiveSL ?? ceSL)
                               ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
                               : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
                           }`}
@@ -2697,7 +2736,7 @@ export default function Scalping() {
                       onOpenEntryDialog={() => {
                         if (riskLocked) {
                           showToast.error(
-                            `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
+                            `Entry blocked: ${riskLockReason || 'Daily risk limit reached'}`,
                             'orders'
                           )
                           return
@@ -2711,7 +2750,9 @@ export default function Scalping() {
                       showIndexLevels={showIndexLevels}
                       onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
                       showOiProfile={showOiProfile}
-                      onToggleOiProfile={optionsMode ? () => setShowOiProfile((v) => !v) : undefined}
+                      onToggleOiProfile={
+                        optionsMode ? () => setShowOiProfile((v) => !v) : undefined
+                      }
                     />
                   )}
                   {armedEntryPick && maximizedPane !== 'INDEX' && (
@@ -2851,9 +2892,11 @@ export default function Scalping() {
                       {peLeg && (
                         <button
                           type="button"
-                          onClick={() => openLegSL(peLeg, pePos?.product as ScalpingProduct | undefined)}
+                          onClick={() =>
+                            openLegSL(peLeg, pePos?.product as ScalpingProduct | undefined)
+                          }
                           className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            peEffectiveSL ?? peSL
+                            (peEffectiveSL ?? peSL)
                               ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
                               : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
                           }`}
@@ -2933,8 +2976,83 @@ export default function Scalping() {
         </Suspense>
       </main>
 
+      <ExecutionBar
+        key={appMode}
+        rows={openPositionRows}
+        risk={riskGuard}
+        unavailable={riskUnavailable}
+        mode={appMode === 'analyzer' ? 'analyze' : 'live'}
+        entries={Object.values(entryMap)}
+        busy={closingAll || closingKeys.size > 0}
+        lotSize={lotSizeForRow}
+        onHalf={doCloseHalf}
+        onBE={doBreakevenSL}
+        onExit={doCloseRow}
+        onCancel={deleteIndexEntry}
+        onRefresh={() => {
+          reloadRules()
+          refreshBooks()
+          void refreshRiskGuard()
+        }}
+        armed={armed}
+        onDisarm={() => {
+          setArmed(false)
+          setArmedEntryPick(null)
+        }}
+        warning={[stops.warning, triggers.warning, entries.warning].filter(Boolean).join(' · ')}
+        pending={[
+          ...Object.values(stops.pending),
+          ...Object.values(triggers.pending),
+          ...Object.values(entries.pending),
+        ]}
+        lastTick={
+          isFallbackMode
+            ? mqFetchedAtRef.current
+            : marketData.get(
+                singleLeg
+                  ? singleLeg.exchange + ':' + singleLeg.symbol
+                  : underlyingExch + ':' + underlyingSym
+              )?.lastUpdate
+        }
+        feed={isFallbackMode ? 'REST' : isAuthenticated ? 'WS' : 'Offline'}
+        orderMs={lastLatencyMs}
+        slip={slip}
+        trades={scopedTrades}
+      />
       {/* Compact Bottom Execution Toolbar */}
       <footer className="shrink-0 border-t border-[#2D3137] bg-[#181C22] px-3 py-1.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="rounded border border-slate-600 px-2 py-1 text-xs"
+            aria-pressed={focused}
+            onClick={() => setFocused((v) => !v)}
+          >
+            {focused ? 'Show controls' : 'Focus'}
+          </button>
+          {!focused && optionsMode && (
+            <label className="hidden items-center gap-1 text-xs md:flex">
+              Spot {centerWidth}%
+              <input
+                className="w-16"
+                type="range"
+                min={26}
+                max={60}
+                step={2}
+                value={centerWidth}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  setCenterWidth(n)
+                  try {
+                    localStorage.setItem('scalping.centerWidth', String(n))
+                  } catch {
+                    /* storage disabled */
+                  }
+                }}
+              />
+            </label>
+          )}
+        </div>
         {/* Left: Lots Stepper + MTM */}
         <div className="flex items-center gap-3">
           {segment === 'EQUITY' ? (
@@ -3062,6 +3180,7 @@ export default function Scalping() {
               <Button
                 type="button"
                 disabled={
+                  !armed ||
                   !ceLeg ||
                   riskLocked ||
                   pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
@@ -3071,6 +3190,7 @@ export default function Scalping() {
               >
                 ↑ Buy Call ({ceStrike || '—'} CE)
               </Button>
+              <QuoteDetails tick={ceTick} quantity={ceLotsQty} cfg={predefConfig} />
               <CostEstimate
                 symbol={ceLeg?.symbol}
                 exchange={ceLeg?.exchange}
@@ -3085,15 +3205,17 @@ export default function Scalping() {
               <Button
                 type="button"
                 disabled={
+                  !armed ||
                   !peLeg ||
                   riskLocked ||
                   pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
                 }
                 onClick={() => submitOrder(peLeg, 'BUY')}
-                className="h-8 rounded border border-[#EF4444] bg-[#93000A] px-5 text-xs font-bold text-[#FFDAD6] hover:bg-[#EF4444] hover:text-white disabled:opacity-60"
+                className="h-8 rounded border border-[#418af4] bg-[#17479b] px-5 text-xs font-bold text-[#e6f2ff] hover:bg-[#418af4] hover:text-white disabled:opacity-60"
               >
                 → Buy Put ({peStrike || '—'} PE)
               </Button>
+              <QuoteDetails tick={peTick} quantity={peLotsQty} cfg={predefConfig} />
               <CostEstimate
                 symbol={peLeg?.symbol}
                 exchange={peLeg?.exchange}
@@ -3109,7 +3231,7 @@ export default function Scalping() {
         {/* Right: Keyboard Hint, Sound Toggle, Positions Drawer & Exit All */}
         <div className="flex items-center gap-2">
           <span className="hidden font-mono text-[10px] text-[#86948A] xl:inline">
-            {!isSingle ? '↑/↓ CE · →/← PE · ' : ''}P Pos · C Cap · F7 Cxl
+            {!isSingle ? '↑/↓ CE · →/← PE · ' : ''}P Pos · C Cap · F7 Cancel broker orders
           </span>
           <Button
             type="button"
@@ -3143,7 +3265,7 @@ export default function Scalping() {
             title="Square off all open scalping positions (F6 / Gamepad Y)"
             className="h-8 border border-[#EF4444]/60 bg-[#410002] px-4 text-xs font-bold text-[#FFB4AB] hover:bg-[#EF4444] hover:text-white disabled:opacity-50"
           >
-            {closingAll ? 'Exiting...' : 'Exit All · F6'}
+            {closingAll ? 'Exiting...' : 'Exit scalper · F6'}
           </Button>
         </div>
       </footer>

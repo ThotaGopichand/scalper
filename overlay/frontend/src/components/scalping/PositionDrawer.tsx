@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   buildTradeSessions,
+  halfLabel,
   computeSessionScorecard,
   sortOrdersByTimeDesc,
 } from '@/lib/scalpingBooks'
@@ -360,7 +361,7 @@ export function PositionDrawer({
               onClick={onCancelAll}
               className="h-7 border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB] hover:bg-[#262A31]"
             >
-              Cancel All · F7
+              Cancel broker orders · F7
             </Button>
             {openRows.length > 0 && (
               <Button
@@ -370,7 +371,7 @@ export function PositionDrawer({
                 onClick={onCloseAll}
                 className="h-7 bg-[#93000A] px-2 text-xs text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-50"
               >
-                {closingAll ? 'Exiting...' : 'Exit All'}
+                {closingAll ? 'Exiting...' : 'Exit scalper'}
               </Button>
             )}
             <button
@@ -579,7 +580,7 @@ export function PositionDrawer({
                                 onClick={() => onCloseHalf?.(r)}
                                 className="h-6 border-[#FFB95F]/40 bg-[#2A1700]/60 px-2 font-mono text-[11px] font-semibold text-[#FFB95F] hover:bg-[#3B2100] disabled:opacity-50"
                               >
-                                Exit 50%
+                                {halfLabel(r.netQty, lotSize)}
                               </Button>
                             )}
                             <Button
@@ -708,7 +709,9 @@ export function PositionDrawer({
           {/* TRADES TAB (Per Round-Trip Trade | Contract Summary | Raw Fills Toggle) */}
           {tab === 'trades' && (
             <>
-              {(tradeSessions.length > 0 || tradeSummaryRows.length > 0 || sortedFills.length > 0) && (
+              {(tradeSessions.length > 0 ||
+                tradeSummaryRows.length > 0 ||
+                sortedFills.length > 0) && (
                 <div className="flex items-center justify-between pb-1">
                   <div className="inline-flex rounded border border-[#2D3137] bg-[#10141A] p-0.5">
                     <button
@@ -1179,9 +1182,7 @@ export function PositionDrawer({
                                   1{leg.isEquity ? 'sh' : 'L'}={formatInr(aff.costPerUnit, 0)} ·{' '}
                                 </span>
                                 <span
-                                  className={
-                                    aff.fitsSelected ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
-                                  }
+                                  className={aff.fitsSelected ? 'text-[#4EDEA3]' : 'text-[#EF4444]'}
                                 >
                                   {leg.selectedUnits}
                                   {leg.isEquity ? 'sh' : 'L'}{' '}
@@ -1258,9 +1259,7 @@ export function PositionDrawer({
                     </div>
                   </div>
                   <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
-                    <div className="font-mono text-[9px] uppercase text-[#86948A]">
-                      Net Profit
-                    </div>
+                    <div className="font-mono text-[9px] uppercase text-[#86948A]">Net Profit</div>
                     <div
                       className={`font-mono text-xs font-bold tabular-nums ${
                         netProfitAfterCharges >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'

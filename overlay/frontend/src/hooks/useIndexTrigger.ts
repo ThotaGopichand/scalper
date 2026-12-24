@@ -5,13 +5,10 @@
  * on the index chart. Reaching either level exits ONLY that position leg and
  * cancels its option SL/TP (OCO); closing that leg cancels its index triggers.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback } from 'react'
 import { scalpingApi } from '@/api/scalping'
-import { useSocketContext } from '@/components/socket/SocketProvider'
 import type { ScalpingAction, ScalpingIndexTrigger, ScalpingProduct } from '@/types/scalping'
-import { showToast } from '@/utils/toast'
-import { useOrderEventRefresh } from './useOrderEventRefresh'
-import { slKey } from './useTrailingSL'
+import { useConfirmedRules } from './useConfirmedRules'
 
 export interface IndexTriggerState {
   symbol: string // spot/index chart symbol (e.g. NIFTY)
@@ -54,178 +51,25 @@ function fromBackend(row: ScalpingIndexTrigger): IndexTriggerState {
   }
 }
 
-export function useIndexTrigger(reloadSignal?: unknown) {
-  const [triggerMap, setTriggerMap] = useState<Record<string, IndexTriggerState>>({})
-  const triggerMapRef = useRef<Record<string, IndexTriggerState>>({})
-  const lastSetAtRef = useRef<Record<string, number>>({})
-  triggerMapRef.current = triggerMap
-  const { socket } = useSocketContext()
-
-  const loadTriggers = useCallback(() => {
-    scalpingApi
-      .getIndexTriggers()
-      .then((resp) => {
-        if (resp.status !== 'success') return
-        const next: Record<string, IndexTriggerState> = {}
-        const now = Date.now()
-        for (const r of resp.data) {
-          if (!r.leg_symbol) continue
-          const item = fromBackend(r)
-          if (item.highTarget != null || item.lowStop != null) {
-            const k = indexTriggerKey(
-              item.symbol,
-              item.exchange,
-              item.legSymbol,
-              item.legExchange,
-              item.legProduct
-            )
-            next[k] = item
-            if (!(k in lastSetAtRef.current)) {
-              lastSetAtRef.current[k] = now
-            }
-          }
-        }
-        setTriggerMap(next)
-      })
-      .catch(() => {
-        /* transient load error — next event refreshes */
-      })
-  }, [])
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadSignal triggers mode reload intentionally
-  useEffect(() => {
-    loadTriggers()
-  }, [loadTriggers, reloadSignal])
-
-  useOrderEventRefresh(loadTriggers, {
-    events: [
-      'scalping_index_trigger_update',
-      'order_event',
-      'analyzer_update',
-      'close_position_event',
-    ],
-    delay: 200,
-  })
-
-  useEffect(() => {
-    if (!socket) return
-    const onTriggerUpdate = (payload: {
-      symbol?: string
-      exchange?: string
-      leg_symbol?: string
-      leg_exchange?: string
-      leg_product?: string
-      cleared?: boolean
-      activated?: boolean
-      trigger?: ScalpingIndexTrigger | null
-      reason?: string | null
-      trigger_ltp?: number | null
-    }) => {
-      if (payload?.activated && payload.trigger && payload.trigger.leg_symbol) {
-        const item = fromBackend(payload.trigger)
-        if (item.highTarget != null || item.lowStop != null) {
-          const key = indexTriggerKey(
-            item.symbol,
-            item.exchange,
-            item.legSymbol,
-            item.legExchange,
-            item.legProduct
-          )
-          lastSetAtRef.current[key] = Date.now()
-          setTriggerMap((prev) => ({ ...prev, [key]: item }))
-        }
-        return
-      }
-      if (!payload?.cleared || !payload.symbol || !payload.exchange) return
-      if (payload.leg_symbol && payload.leg_exchange && payload.leg_product) {
-        const key = indexTriggerKey(
-          payload.symbol,
-          payload.exchange,
-          payload.leg_symbol,
-          payload.leg_exchange,
-          payload.leg_product
-        )
-        setTriggerMap((prev) => {
-          if (!(key in prev)) return prev
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-        delete lastSetAtRef.current[key]
-      } else {
-        loadTriggers()
-      }
-      if (payload.reason) {
-        const at = payload.trigger_ltp != null ? ` @ ${payload.trigger_ltp.toFixed(2)}` : ''
-        const targetName = payload.leg_symbol || 'position'
-        showToast.info(`${payload.symbol} hit trigger${at} — exited ${targetName}`, 'orders')
-      }
-    }
-    socket.on('scalping_index_trigger_update', onTriggerUpdate)
-    return () => {
-      socket.off('scalping_index_trigger_update', onTriggerUpdate)
-    }
-  }, [socket, loadTriggers])
-
-  const setIndexTrigger = useCallback(
-    (state: IndexTriggerState) => {
-      const key = indexTriggerKey(
-        state.symbol,
-        state.exchange,
-        state.legSymbol,
-        state.legExchange,
-        state.legProduct
-      )
-      const hasAny =
-        (state.highTarget != null && state.highTarget > 0) ||
-        (state.lowStop != null && state.lowStop > 0)
-      if (!hasAny) {
-        setTriggerMap((prev) => {
-          if (!(key in prev)) return prev
-          const next = { ...prev }
-          delete next[key]
-          return next
-        })
-        delete lastSetAtRef.current[key]
-        scalpingApi
-          .deleteIndexTrigger(
-            state.symbol,
-            state.exchange,
-            state.legSymbol,
-            state.legExchange,
-            state.legProduct
-          )
-          .catch(() => {})
-        return
-      }
-
-      lastSetAtRef.current[key] = Date.now()
-      setTriggerMap((prev) => ({ ...prev, [key]: state }))
-      scalpingApi
-        .saveIndexTrigger({
-          symbol: state.symbol,
-          exchange: state.exchange,
-          leg_symbol: state.legSymbol,
-          leg_exchange: state.legExchange,
-          leg_product: state.legProduct,
-          leg_side: state.legSide,
-          high_target: state.highTarget,
-          low_stop: state.lowStop,
-        })
-        .then((resp) => {
-          if (resp.status !== 'success') {
-            showToast.error(resp.message ?? 'Failed to save spot trigger', 'orders')
-            loadTriggers()
-          }
-        })
-        .catch(() => {
-          showToast.error('Failed to save spot trigger', 'orders')
-          loadTriggers()
-        })
-    },
-    [loadTriggers]
+async function readTriggers() {
+  const res = await scalpingApi.getIndexTriggers()
+  if (res.status !== 'success') throw new Error()
+  return Object.fromEntries(
+    res.data.map((t) => [
+      indexTriggerKey(t.symbol, t.exchange, t.leg_symbol, t.leg_exchange, t.leg_product),
+      fromBackend(t),
+    ])
   )
+}
 
+export function useIndexTrigger(mode?: unknown) {
+  const {
+    records: triggerMap,
+    write,
+    warning,
+    pending,
+    reload,
+  } = useConfirmedRules<IndexTriggerState>(mode, readTriggers, 'Spot trigger')
   const clearIndexTrigger = useCallback(
     (
       symbol: string,
@@ -233,89 +77,34 @@ export function useIndexTrigger(reloadSignal?: unknown) {
       legSymbol: string,
       legExchange: string,
       legProduct: string
-    ) => {
-      const key = indexTriggerKey(symbol, exchange, legSymbol, legExchange, legProduct)
-      setTriggerMap((prev) => {
-        if (!(key in prev)) return prev
-        const next = { ...prev }
-        delete next[key]
-        return next
-      })
-      delete lastSetAtRef.current[key]
-      scalpingApi
-        .deleteIndexTrigger(symbol, exchange, legSymbol, legExchange, legProduct)
-        .catch(() => {})
-    },
-    []
+    ) =>
+      write(
+        indexTriggerKey(symbol, exchange, legSymbol, legExchange, legProduct),
+        () => scalpingApi.deleteIndexTrigger(symbol, exchange, legSymbol, legExchange, legProduct),
+        true
+      ),
+    [write]
   )
-
-  const clearTriggersForLeg = useCallback(
-    (legSymbol: string, legExchange: string, legProduct: string) => {
-      const legK = slKey(legSymbol, legExchange, legProduct.toUpperCase())
-      for (const trig of Object.values(triggerMapRef.current)) {
-        if (slKey(trig.legSymbol, trig.legExchange, trig.legProduct) === legK) {
-          clearIndexTrigger(
-            trig.symbol,
-            trig.exchange,
-            trig.legSymbol,
-            trig.legExchange,
-            trig.legProduct
-          )
-        }
-      }
+  const setIndexTrigger = useCallback(
+    (s: IndexTriggerState) => {
+      if (!s.highTarget && !s.lowStop)
+        return clearIndexTrigger(s.symbol, s.exchange, s.legSymbol, s.legExchange, s.legProduct)
+      return write(
+        indexTriggerKey(s.symbol, s.exchange, s.legSymbol, s.legExchange, s.legProduct),
+        () =>
+          scalpingApi.saveIndexTrigger({
+            symbol: s.symbol,
+            exchange: s.exchange,
+            leg_symbol: s.legSymbol,
+            leg_exchange: s.legExchange,
+            leg_product: s.legProduct,
+            leg_side: s.legSide,
+            high_target: s.highTarget,
+            low_stop: s.lowStop,
+          })
+      )
     },
-    [clearIndexTrigger]
+    [write, clearIndexTrigger]
   )
-
-  const clearAllIndexTriggers = useCallback(() => {
-    const entries = Object.values(triggerMapRef.current)
-    if (!entries.length) return
-    setTriggerMap({})
-    lastSetAtRef.current = {}
-    for (const trig of entries) {
-      scalpingApi
-        .deleteIndexTrigger(
-          trig.symbol,
-          trig.exchange,
-          trig.legSymbol,
-          trig.legExchange,
-          trig.legProduct
-        )
-        .catch(() => {})
-    }
-  }, [])
-
-  const pruneClosedTriggers = useCallback(
-    (openKeys: Set<string>, posUpdatedAt = 0, graceMs = 15000) => {
-      const now = Date.now()
-      for (const [key, trig] of Object.entries(triggerMapRef.current)) {
-        const legK = slKey(
-          trig.legSymbol,
-          trig.legExchange,
-          (trig.legProduct || '').toUpperCase()
-        )
-        if (openKeys.has(legK)) continue
-        const setAt = lastSetAtRef.current[key] ?? 0
-        if (posUpdatedAt > 0 && setAt > 0 && posUpdatedAt < setAt) continue
-        if (now - setAt < graceMs) continue
-        clearIndexTrigger(
-          trig.symbol,
-          trig.exchange,
-          trig.legSymbol,
-          trig.legExchange,
-          trig.legProduct
-        )
-      }
-    },
-    [clearIndexTrigger]
-  )
-
-  return {
-    triggerMap,
-    setIndexTrigger,
-    clearIndexTrigger,
-    clearTriggersForLeg,
-    clearAllIndexTriggers,
-    pruneClosedTriggers,
-  }
+  return { triggerMap, setIndexTrigger, clearIndexTrigger, warning, pending, reload }
 }

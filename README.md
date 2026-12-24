@@ -19,6 +19,16 @@ A dedicated, ultra-fast F&O Options & Spot Discretionary Scalping Terminal built
 
 ---
 
+## Before trading
+
+Run one OpenAlgo application worker. Test in **Sandbox** before using live orders. The screenshots below the introduction show the earlier layout.
+
+- The execution bar distinguishes the order mode from the price feed. It shows quote age, remaining daily loss allowance, open legs, saved stops and targets, and pending changes. Expand **Auto / Fills** for server entries and a chronological review of fills. Spread and stop estimates exclude slippage, charges and gaps.
+- Manual orders start disarmed after a reload or mode change. Existing server entries can still fire. Cancel them individually and check for server confirmation.
+- **F6** attempts to close tracked positions in this mode. **F7** requests broker-wide order cancellation after confirmation. **Pause & exit** pauses new scalper entries, clears pending spot entries, attempts to cancel known in-flight scalper entry orders, then verifies tracked exits. It does not cancel unrelated broker orders. **Resume entries** leaves manual orders disarmed.
+- A saved stop requires a working server monitor and feed. It is not an exchange-native order. A matching broker status and position quantity are required to confirm a fill. Delayed responses, partial fills or stale books can leave a position without its requested protection. Check the broker order book, open quantity and stop immediately after any warning.
+- Order receipts, per-leg locks and the emergency pause are local to one process. They reset on restart. An unknown order ID blocks further scalper orders for that leg. Verify and resolve outstanding orders directly with the broker before restarting or retrying. Do not use multiple workers or switch modes while an order is in flight.
+
 ## Quick Install & Run
 
 This repository contains **only** the Scalper package (`overlay/`), screenshots (`docs/`), feature documentation ([SCALPER_FEATURES.md](./SCALPER_FEATURES.md)), and an automatic installer (`install.py`) that wires everything safely into OpenAlgo (creating a full `.scalper_backup/` so you can uninstall cleanly at any time).
@@ -83,3 +93,18 @@ See **[SCALPER_FEATURES.md](./SCALPER_FEATURES.md)** for complete details across
 
 - [OpenAlgo](https://github.com/marketcalls/openalgo) (Python `>=3.12`, with `openalgo-charts >= 2.7.5` in `frontend/package.json`)
 - Node.js + `npm` (required when building the updated React frontend with `--build`)
+
+## Regression checks
+
+Run the backend tests from this repository with Flask, SQLAlchemy, pytz and pytest available. They use temporary SQLite databases and simulated broker responses.
+
+```bash
+python3 -m pytest -q tests
+```
+
+After installing this overlay into a test checkout of OpenAlgo with frontend dependencies installed, run these commands from its `frontend` directory.
+
+```bash
+npm run test:run -- --maxWorkers=1 --testTimeout=45000 src/components/scalping/ src/hooks/useTrailingSL.test.ts src/hooks/useConfirmedRules.test.tsx src/lib/scalping
+npm run build
+```

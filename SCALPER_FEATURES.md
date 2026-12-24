@@ -9,7 +9,7 @@ Built on [OpenAlgo](https://github.com/marketcalls/openalgo) (Python Flask + Soc
 | Area | Capabilities |
 | --- | --- |
 | **Surfaces** | Desktop 3-Pane Split Terminal (`/scalping`) + Mobile Installable PWA (`/m`) |
-| **Order Execution** | 1-Click BUY/SELL, `SAFE` / `ARMED` guard, Freeze-Qty auto-slicing, Keyboard Arrows, `F6`/`F7` panic exit, Gamepad/Controller |
+| **Order Execution** | 1-Click BUY/SELL, manual arming, Freeze-Qty auto-slicing, Keyboard Arrows, scoped exit and broker cancellation, Gamepad/Controller |
 | **Server-Side Spot Auto-Entry** | Place draggable **Buy ATM CE / PE** trigger + Pre-SL + Pre-TP lines on the Index chart; executes even with laptop/phone closed and promotes Pre-SL/TP into live Index exits |
 | **Server-Side Exit & Risk Guard** | Per-leg Spot SL/TP (`ScalpingIndexTrigger`), Option SL/TP & Trailing SL (`ScalpingSLState`), live `±pts` labels while dragging, server-enforced daily lock (`3` consecutive `>= 2%` losses with `+2%` reset, `-20%` daily max-loss auto-exit + lock) |
 | **Charting & Drawing Studio** | Synchronized `openalgo-charts`, 6 selectable palettes, Live OI Bars + OI Support & Resistance overlay (15s refresh), NIFTY `00`/`50` scale grid & daily `±50`/`±100` markers, edge-to-edge Fullscreen (auto-landscape on mobile), Rectangles, plain-number Vertical Points Scale, Horizontal Lines, Eraser, Undo, `localStorage` persistence |
@@ -27,14 +27,14 @@ Built on [OpenAlgo](https://github.com/marketcalls/openalgo) (Python Flask + Soc
 - **Full-Width Edge-to-Edge Workspace**: Dedicated shell route (`FullWidthLayout`) giving maximum chart height.
 
 ### Execution & Safety Controls
-- **SAFE / ARMED Toggle**: Safety lock (`SAFE`) prevents accidental clicks; `ARMED` enables zero-confirmation 1-click Buy/Sell, arrow keys, and controller entry buttons.
+- **Manual arming** starts off after a refresh or mode change. Arming enables one-click entries. Server auto-entries are tracked separately.
 - **Freeze-Quantity Safe Slicing**: Large multi-lot option orders automatically slice at exchange freeze quantity limits without rejecting.
 - **Snapshot Cost Estimator (`CostEstimate`)**: Displays estimated capital (`LTP × Qty`) without re-rendering every market-data tick; updates when switching strikes/sides/underlyings or clicking the estimate badge to force a fresh quote snapshot.
 - **Keyboard Shortcuts**:
   - `ArrowUp` / `ArrowDown`: Buy / Sell Call (`CE`) (or Buy / Sell single leg in `FUTURES`/`EQUITY`).
   - `ArrowRight` / `ArrowLeft`: Buy / Sell Put (`PE`).
-  - `F6`: Emergency Close All open scalping positions.
-  - `F7`: Cancel All pending orders.
+  - `F6` closes tracked scalper positions in the current mode. Pending spot entries remain active.
+  - `F7` asks for confirmation before cancelling broker orders across strategies.
   - `Escape`: Cancel armed entry placement -> clear active drawing tool -> exit fullscreen pane.
 - **Gamepad / Console Controller Support (`useGamepadScalper`)**:
   - Works with standard DualSense/Xbox/USB gamepads (`navigator.getGamepads()`).
@@ -123,9 +123,9 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 
 ## 6. Positions, Orders, Execution Safety & Session Scorecard (`PositionDrawer` & `scalpingFeedback.ts`)
 
-- **Double-Click Execution Lock (`orderPendingRef` + `closingKeysRef` + backend `close_leg` clamping)**: In-flight per-leg order lock prevents accidental duplicate Buy CE / Buy PE orders during server spikes while allowing simultaneous CE + PE clicks; Square Off, Exit 50%, and Exit All lock in-flight and clamp exits strictly to live net position quantity.
+- **Execution checks** serialize sizing and submission per leg. Each exit uses a fresh quantity and verifies child fills and the resulting position. Unconfirmed orders block retries on that leg.
 - **Tactile Audio & Haptics (`scalpingFeedback.ts`)**: Synthesized Web Audio tones + mobile vibration cues for entries, exits, breakeven moves, and risk blocks, toggleable from Desktop footer mute button and Mobile Settings dialog.
-- **Positions Tab**: Shows open legs cleanly with live MTM, side/quantity, SL/Target badges, one-tap **BE** (moves stop-loss straight to entry price once in profit), **Exit 50%** (scales out half of whole lots when `lots >= 2` while keeping SL/TP active on remaining lots), **Edit SL/Set SL**, and **Square Off**, plus header **Exit All** & **Cancel All**.
+- **Positions Tab**: Shows open legs cleanly with live MTM, side/quantity, SL/Target badges, one-tap **BE** (moves stop-loss straight to entry price once in profit), **Exit N of M lots** (scales out half of whole lots when `lots >= 2` while keeping SL/TP active on remaining lots), **Edit SL/Set SL**, and **Square Off**, plus header **Exit scalper positions** and **Cancel broker orders**.
 - **Orders Tab**: Sorted chronologically newest-first (`scalpingBooks.ts`) with filter pills (`All`, `Done`, `Cxl/Rej`), option leg badges (CE/PE icons), and order-status icons.
 - **Trades Tab & Session Scorecard**: Displays an automatic **Session Scorecard** strip (`Trades W/L`, `Win %`, `Best`, `Net P&L`) above **Per-Trade** round-trip reconstruction (`buildTradeSessions`, splitting multiple trades on the same strike into individual cards `#1`, `#2`, `#3` with Buy/Sell Avg, `pts`, `P&L`, and time span), plus **Summary** (daily contract aggregate) and **Fills** (sorted raw executions) toggles.
 
@@ -138,6 +138,7 @@ Six dark scalper palettes persisted in `localStorage` (`scalping.chartTheme`), k
 | --- | --- | --- |
 | `/scalping/api/underlyings`, `/all_underlyings`, `/expiry`, `/strikes`, `/search`, `/futures`, `/history` | `GET` | Fast symbol discovery, option chain ATM & strikes, and candle history |
 | `/scalping/api/order`, `/close_leg`, `/close_all`, `/cancel_all` | `POST` | Low-latency execution & freeze-sliced exits |
+| `/scalping/api/emergency` | `POST` | Pause entries and verify tracked exits, or explicitly resume entries for this mode |
 | `/scalping/api/tracked` | `GET`, `DELETE` | Mode-scoped (`analyze` / `live`) scalping watchlist |
 | `/scalping/api/sl` | `GET`, `POST`, `DELETE` | Per-leg Option SL / Target / Trailing SL rules |
 | `/scalping/api/index_trigger` | `GET`, `POST`, `DELETE` | Per-leg Spot Index SL / TP exit rules |
