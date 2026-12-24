@@ -211,8 +211,8 @@ export function ChartDrawToolbar({
               compact ? 'h-6 px-1.5 text-[10px]' : 'gap-1 px-2 py-1 text-[11px]'
             } ${
               armedEntryOption === 'CE'
-                ? 'bg-[#10B981] text-[#002113] ring-1 ring-[#4EDEA3]'
-                : 'border border-[#10B981]/50 bg-[#003824]/70 text-[#4EDEA3] hover:bg-[#003824]'
+                ? 'bg-[#10B981] text-[#002113]'
+                : 'bg-[#003824] text-[#4EDEA3] hover:bg-[#004D32]'
             }`}
           >
             {!compact && <Crosshair className="h-3 w-3" />}
@@ -234,8 +234,8 @@ export function ChartDrawToolbar({
               compact ? 'h-6 px-1.5 text-[10px]' : 'gap-1 px-2 py-1 text-[11px]'
             } ${
               armedEntryOption === 'PE'
-                ? 'bg-[#EF4444] text-white ring-1 ring-[#FFB4AB]'
-                : 'border border-[#EF4444]/50 bg-[#410002]/70 text-[#FFB4AB] hover:bg-[#93000A]'
+                ? 'bg-[#2563EB] text-white'
+                : 'bg-[#17479B] text-[#E6F2FF] hover:bg-[#1D56B8]'
             }`}
           >
             {!compact && <Crosshair className="h-3 w-3" />}
@@ -253,7 +253,7 @@ export function ChartDrawToolbar({
             type="button"
             title="Configure pending Spot Auto-Entry lines"
             onClick={onOpenEntryDialog}
-            className={`rounded border border-[#2D3137] bg-[#1C2026] font-mono font-semibold text-[#38BDF8] hover:bg-[#262A31] ${
+            className={`rounded bg-[#222730] font-mono font-semibold text-[#38BDF8] hover:bg-[#2E3440] ${
               compact ? 'h-6 px-1.5 text-[10px]' : 'px-2 py-1 text-[10px]'
             }`}
           >
@@ -265,7 +265,7 @@ export function ChartDrawToolbar({
               type="button"
               title="Set Spot SL/TP for open positions"
               onClick={onOpenSpotTriggers}
-              className={`rounded border border-[#4EDEA3]/50 bg-[#003824]/70 font-mono font-semibold text-[#4EDEA3] hover:bg-[#003824] ${
+              className={`rounded bg-[#003824] font-mono font-semibold text-[#4EDEA3] hover:bg-[#004D32] ${
                 compact ? 'h-6 px-1.5 text-[10px]' : 'px-2 py-1 text-[10px]'
               }`}
             >
@@ -279,12 +279,12 @@ export function ChartDrawToolbar({
               aria-pressed={Boolean(showIndexLevels)}
               title="Toggle 00/50 vertical scale levels & daily +/-50/+/-100 point lines"
               onClick={onToggleIndexLevels}
-              className={`rounded border font-mono font-semibold transition-colors ${
+              className={`rounded font-mono font-semibold transition-colors ${
                 compact ? 'h-6 px-1.5 text-[10px]' : 'px-2 py-1 text-[10px]'
               } ${
                 showIndexLevels
-                  ? 'border-[#94A3B8]/60 bg-[#1E293B] text-[#E2E8F0]'
-                  : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
+                  ? 'bg-[#2C3A4E] text-[#E2E8F0]'
+                  : 'bg-[#222730] text-[#86948A] hover:text-[#DFE2EB]'
               }`}
             >
               50s
@@ -296,12 +296,12 @@ export function ChartDrawToolbar({
               aria-pressed={Boolean(showOiProfile)}
               title="Toggle live Call/Put OI bars + OI Support & Resistance (15s refresh)"
               onClick={onToggleOiProfile}
-              className={`rounded border font-mono font-semibold transition-colors ${
+              className={`rounded font-mono font-semibold transition-colors ${
                 compact ? 'h-6 px-1.5 text-[10px]' : 'px-2 py-1 text-[10px]'
               } ${
                 showOiProfile
-                  ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
-                  : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
+                  ? 'bg-[#0C2D48] text-[#7DD3FC]'
+                  : 'bg-[#222730] text-[#86948A] hover:text-[#DFE2EB]'
               }`}
             >
               OI

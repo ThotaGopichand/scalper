@@ -435,3 +435,8 @@ export function computeSessionScorecard(
     worstTradePnl,
   }
 }
+
+export function halfLabel(qty: number, lot: number): string {
+  const lots = Math.floor(Math.abs(qty) / lot)
+  return `Exit ${Math.floor(lots / 2)} of ${lots} lots`
+}

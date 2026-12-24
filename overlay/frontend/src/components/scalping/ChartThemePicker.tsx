@@ -85,7 +85,7 @@ export function ChartThemePicker({
           type="button"
           title={`Chart theme: ${current.name}`}
           aria-label="Chart color theme"
-          className="inline-flex h-7 items-center gap-1.5 rounded border border-[#2D3137] bg-[#10141A] px-2 font-mono text-[11px] font-semibold text-[#DFE2EB] transition-colors hover:border-[#4EDEA3]/50 hover:bg-[#1C2026]"
+          className="inline-flex h-7 items-center gap-1.5 rounded bg-[#222730] px-2 font-mono text-[11px] font-semibold text-[#DFE2EB] transition-colors hover:bg-[#2E3440]"
         >
           <span
             className="inline-flex h-3.5 w-4 items-center justify-center gap-0.5 rounded-[2px] border border-white/15"

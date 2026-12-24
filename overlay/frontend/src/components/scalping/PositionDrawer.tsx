@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import {
   buildTradeSessions,
   computeSessionScorecard,
+  halfLabel,
   sortOrdersByTimeDesc,
 } from '@/lib/scalpingBooks'
 import {
@@ -356,9 +357,8 @@ export function PositionDrawer({
             <Button
               type="button"
               size="sm"
-              variant="outline"
               onClick={onCancelAll}
-              className="h-7 border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB] hover:bg-[#262A31]"
+              className="h-7 bg-[#222730] px-2 text-xs text-[#DFE2EB] hover:bg-[#2E3440]"
             >
               Cancel All · F7
             </Button>
@@ -377,7 +377,7 @@ export function PositionDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close drawer"
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#DFE2EB] hover:bg-[#262A31]"
+              className="inline-flex h-7 w-7 items-center justify-center rounded bg-[#222730] text-[#DFE2EB] hover:bg-[#2E3440]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -563,9 +563,8 @@ export function PositionDrawer({
                             <Button
                               type="button"
                               size="sm"
-                              variant="outline"
                               onClick={() => onEditSL(r)}
-                              className="h-6 border-[#2D3137] bg-[#10141A] px-2 text-[11px] text-[#DFE2EB] hover:bg-[#262A31]"
+                              className="h-6 bg-[#222730] px-2 text-[11px] text-[#DFE2EB] hover:bg-[#2E3440]"
                             >
                               {r.sl != null || r.target != null ? 'Edit SL/TP' : 'Set SL/TP'}
                             </Button>
@@ -573,13 +572,12 @@ export function PositionDrawer({
                               <Button
                                 type="button"
                                 size="sm"
-                                variant="outline"
                                 disabled={rowClosing}
                                 title="Exit half of open lots"
                                 onClick={() => onCloseHalf?.(r)}
-                                className="h-6 border-[#FFB95F]/40 bg-[#2A1700]/60 px-2 font-mono text-[11px] font-semibold text-[#FFB95F] hover:bg-[#3B2100] disabled:opacity-50"
+                                className="h-6 bg-[#3A2200] px-2 font-mono text-[11px] font-semibold text-[#FFB95F] hover:bg-[#4D2E00] disabled:opacity-50"
                               >
-                                Exit 50%
+                                {halfLabel(r.netQty, lotSize)}
                               </Button>
                             )}
                             <Button

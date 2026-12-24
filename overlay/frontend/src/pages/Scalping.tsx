@@ -28,6 +28,7 @@ import { type QuotesData, tradingApi } from '@/api/trading'
 import { ChartDrawToolbar } from '@/components/scalping/ChartDrawToolbar'
 import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
+import { QuoteDetails } from '@/components/scalping/QuoteDetails'
 import { GamepadConfigDialog } from '@/components/scalping/GamepadConfigDialog'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import {
@@ -275,6 +276,15 @@ export default function Scalping() {
   const [capturingAction, setCapturingAction] = useState<GamepadActionId | null>(null)
 
   // Predefined SL / Target (auto-attached to entries when toggled on)
+  const [focused, setFocused] = useState(false)
+  const [centerWidth, setCenterWidth] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('scalping.centerWidth'))
+      return saved >= 26 && saved <= 60 ? saved : 34
+    } catch {
+      return 34
+    }
+  })
   const [chartTheme, setChartTheme] = useState<ScalpThemeId>(loadScalpThemeId)
   const [showIndexLevels, setShowIndexLevels] = useState<boolean>(loadIndexLevels)
   const [showOiProfile, setShowOiProfile] = useState<boolean>(loadOiProfile)
@@ -1278,6 +1288,7 @@ export default function Scalping() {
   }, [refreshBooks, appMode, slMap, clearSL, clearAllIndexTriggers])
 
   const doCancelAll = useCallback(async () => {
+    if (!window.confirm('Cancel ALL open broker orders, including other strategies?')) return
     try {
       const res = await scalpingApi.cancelAll()
       if (res.status !== 'success' && appMode === 'live') {
@@ -1854,12 +1865,19 @@ export default function Scalping() {
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-[#10141A] text-[#DFE2EB] select-none">
       {/* Slim Single-Line Top Strip */}
-      <header className="shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+      <header
+        hidden={focused}
+        className={
+          focused
+            ? 'hidden'
+            : 'shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2'
+        }
+      >
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to="/dashboard"
             title="Back to Dashboard"
-            className="inline-flex h-7 items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#86948A] hover:text-[#DFE2EB]"
+            className="inline-flex h-7 items-center gap-1 rounded bg-[#222730] px-2 text-xs text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
           </Link>
@@ -2036,7 +2054,7 @@ export default function Scalping() {
             </Select>
           )}
 
-          <div className="inline-flex items-center rounded border border-[#2D3137] bg-[#10141A] p-0.5">
+          <div className="inline-flex items-center rounded bg-[#10141A] p-0.5">
             {CHART_TIMEFRAMES.map((tf) => (
               <button
                 type="button"
@@ -2058,7 +2076,7 @@ export default function Scalping() {
               type="button"
               onClick={() => setAlignNonce((n) => n + 1)}
               title="Align all 3 charts to the latest 60 candles"
-              className="h-7 rounded border border-[#2D3137] bg-[#10141A] px-2 font-mono text-[11px] font-semibold text-[#86948A] transition-colors hover:border-[#4EDEA3]/50 hover:text-[#4EDEA3]"
+              className="h-7 rounded bg-[#222730] px-2 font-mono text-[11px] font-semibold text-[#86948A] transition-colors hover:bg-[#2E3440] hover:text-[#4EDEA3]"
             >
               Align
             </button>
@@ -2093,10 +2111,10 @@ export default function Scalping() {
             <PopoverTrigger asChild>
               <button
                 type="button"
-                className={`inline-flex h-7 items-center gap-1 rounded border px-2 text-xs font-medium ${
+                className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium ${
                   predefActive
-                    ? 'border-[#4EDEA3]/60 bg-[#3C4A42]/50 text-[#4EDEA3]'
-                    : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                    ? 'bg-[#3C4A42] text-[#4EDEA3]'
+                    : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
                 }`}
               >
                 <SlidersHorizontal className="h-3 w-3" />
@@ -2176,12 +2194,12 @@ export default function Scalping() {
           <button
             type="button"
             onClick={() => setControllerDialogOpen(true)}
-            className={`inline-flex h-7 items-center gap-1.5 rounded border px-2 font-mono text-[11px] font-semibold ${
+            className={`inline-flex h-7 items-center gap-1.5 rounded px-2 font-mono text-[11px] font-semibold ${
               gamepad.connected
                 ? controllerArmed
-                  ? 'border-[#10B981]/60 bg-[#003824] text-[#4EDEA3]'
-                  : 'border-[#F59E0B]/60 bg-[#2A1700] text-[#FFB95F]'
-                : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                  ? 'bg-[#003824] text-[#4EDEA3]'
+                  : 'bg-[#2A1700] text-[#FFB95F]'
+                : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
             }`}
             title="Configure Gamepad / Joystick bindings"
           >
@@ -2194,7 +2212,7 @@ export default function Scalping() {
             onClick={() => setGuideOpen(true)}
             title="View Keyboard Shortcuts, Controller Bindings & Risk Guard Rules (?)"
             aria-label="Shortcuts and Risk Guard rules"
-            className="inline-flex h-7 items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] px-2 font-mono text-[11px] font-semibold text-[#86948A] transition-colors hover:border-[#4EDEA3]/50 hover:text-[#DFE2EB]"
+            className="inline-flex h-7 items-center gap-1 rounded bg-[#222730] px-2 font-mono text-[11px] font-semibold text-[#86948A] transition-colors hover:bg-[#2E3440] hover:text-[#DFE2EB]"
           >
             <HelpCircle className="h-3.5 w-3.5 text-[#4EDEA3]" />
             <span className="hidden lg:inline">Rules</span>
@@ -2214,7 +2232,7 @@ export default function Scalping() {
             {appMode === 'analyzer' ? 'Sandbox' : 'Live'}
           </span>
 
-          <label className="flex cursor-pointer items-center gap-1.5 rounded border border-[#2D3137] bg-[#10141A] px-2 py-0.5">
+          <label className="flex cursor-pointer items-center gap-1.5 rounded bg-[#222730] px-2 py-0.5">
             <Switch checked={armed} onCheckedChange={setArmed} />
             <span
               className={`font-mono text-[11px] font-bold ${
@@ -2286,15 +2304,20 @@ export default function Scalping() {
                     {singleLeg && (
                       <button
                         type="button"
-                        onClick={() => openLegSL(singleLeg, singlePos?.product as ScalpingProduct | undefined)}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                          singleEffectiveSL ?? singleSL
-                            ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
-                            : 'border-[#2D3137] bg-[#10141A] text-[#DFE2EB] hover:bg-[#262A31]'
+                        onClick={() =>
+                          openLegSL(singleLeg, singlePos?.product as ScalpingProduct | undefined)
+                        }
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                          (singleEffectiveSL ?? singleSL)
+                            ? 'bg-[#93000A]/70 text-[#FFB4AB]'
+                            : 'bg-[#222730] text-[#DFE2EB] hover:bg-[#2E3440]'
                         }`}
                       >
-                        {singleEffectiveSL ?? singleSL
-                          ? formatSLBadge(singleEffectiveSL ?? singleSL, priceDecimals(singleLeg.exchange))
+                        {(singleEffectiveSL ?? singleSL)
+                          ? formatSLBadge(
+                              singleEffectiveSL ?? singleSL,
+                              priceDecimals(singleLeg.exchange)
+                            )
                           : 'Set SL'}
                       </button>
                     )}
@@ -2306,7 +2329,7 @@ export default function Scalping() {
                         setArmedEntryPick(null)
                         setMaximizedPane('SINGLE')
                       }}
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
                     >
                       <Maximize2 className="h-3 w-3" />
                     </button>
@@ -2374,7 +2397,14 @@ export default function Scalping() {
               </div>
             </section>
           ) : (
-            <div className="grid h-full grid-cols-1 gap-1.5 md:grid-cols-3">
+            <div
+              className="grid h-full grid-cols-1 gap-1.5 md:grid-cols-[var(--scalp-panes)]"
+              style={
+                {
+                  '--scalp-panes': `minmax(0,1fr) ${centerWidth}% minmax(0,1fr)`,
+                } as React.CSSProperties
+              }
+            >
               {/* LEFT PANE: CALL (CE) */}
               <section
                 aria-label="Call option chart"
@@ -2397,7 +2427,7 @@ export default function Scalping() {
                         onClick={() => stepStrike('CE', -1)}
                         disabled={chain.length === 0}
                         aria-label="Previous Call strike"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31] disabled:opacity-40"
+                        className="inline-flex h-6 w-5 items-center justify-center rounded bg-[#222730] font-mono text-xs text-[#DFE2EB] hover:bg-[#2E3440] disabled:opacity-40"
                       >
                         −
                       </button>
@@ -2426,7 +2456,7 @@ export default function Scalping() {
                         onClick={() => stepStrike('CE', 1)}
                         disabled={chain.length === 0}
                         aria-label="Next Call strike"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31] disabled:opacity-40"
+                        className="inline-flex h-6 w-5 items-center justify-center rounded bg-[#222730] font-mono text-xs text-[#DFE2EB] hover:bg-[#2E3440] disabled:opacity-40"
                       >
                         +
                       </button>
@@ -2435,7 +2465,7 @@ export default function Scalping() {
                         onClick={() => snapToAtm('CE')}
                         disabled={chainResp?.atm_strike == null}
                         title="Snap Call to ATM"
-                        className="h-6 rounded border border-[#2D3137] bg-[#10141A] px-1.5 font-mono text-[10px] font-semibold text-[#86948A] hover:text-[#4EDEA3]"
+                        className="h-6 rounded bg-[#222730] px-1.5 font-mono text-[10px] font-semibold text-[#86948A] hover:bg-[#2E3440] hover:text-[#4EDEA3]"
                       >
                         ATM
                       </button>
@@ -2461,11 +2491,13 @@ export default function Scalping() {
                       {ceLeg && (
                         <button
                           type="button"
-                          onClick={() => openLegSL(ceLeg, cePos?.product as ScalpingProduct | undefined)}
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            ceEffectiveSL ?? ceSL
-                              ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
-                              : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                          onClick={() =>
+                            openLegSL(ceLeg, cePos?.product as ScalpingProduct | undefined)
+                          }
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                            (ceEffectiveSL ?? ceSL)
+                              ? 'bg-[#93000A]/70 text-[#FFB4AB]'
+                              : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
                           }`}
                         >
                           {formatSLBadge(ceEffectiveSL ?? ceSL)}
@@ -2482,7 +2514,7 @@ export default function Scalping() {
                           setArmedEntryPick(null)
                           setMaximizedPane('CE')
                         }}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
+                        className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
                       >
                         <Maximize2 className="h-3 w-3" />
                       </button>
@@ -2555,7 +2587,7 @@ export default function Scalping() {
                         type="button"
                         onClick={() => selectInstrumentSlot(-1)}
                         title="Previous Instrument Slot (D-Pad Left)"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
+                        className="inline-flex h-6 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                       </button>
@@ -2566,7 +2598,7 @@ export default function Scalping() {
                         type="button"
                         onClick={() => selectInstrumentSlot(1)}
                         title="Next Instrument Slot (D-Pad Right)"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
+                        className="inline-flex h-6 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
                       >
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
@@ -2581,10 +2613,10 @@ export default function Scalping() {
                         onClick={() => setSpotEntryOpen(true)}
                         disabled={!underlyingSym || !expiry || riskLocked}
                         title="Set server-side Spot Auto-Entry line (Buy ATM CE / PE)"
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                           activeSpotEntries.length > 0
-                            ? 'border-[#38BDF8]/60 bg-[#0C4A6E]/70 text-[#7DD3FC] hover:bg-[#0C4A6E]'
-                            : 'border-[#2D3137] bg-[#10141A] text-[#38BDF8] hover:bg-[#262A31]'
+                            ? 'bg-[#0C4A6E] text-[#7DD3FC] hover:bg-[#0E5A86]'
+                            : 'bg-[#222730] text-[#38BDF8] hover:bg-[#2E3440]'
                         }`}
                       >
                         {activeSpotEntries.length > 0
@@ -2600,10 +2632,10 @@ export default function Scalping() {
                             ? 'Open a position to set Spot SL/TP'
                             : 'Choose open positions to set individual Spot SL/TP on index chart'
                         }
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                           activeSpotTriggerItems.length > 0
-                            ? 'border-[#4EDEA3]/50 bg-[#003824]/70 text-[#4EDEA3] hover:bg-[#003824]'
-                            : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                            ? 'bg-[#003824] text-[#4EDEA3] hover:bg-[#004D32]'
+                            : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
                         }`}
                       >
                         {activeSpotTriggerItems.length > 0
@@ -2615,10 +2647,10 @@ export default function Scalping() {
                         aria-pressed={showIndexLevels}
                         onClick={() => setShowIndexLevels((v) => !v)}
                         title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
-                        className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
                           showIndexLevels
-                            ? 'border-[#94A3B8]/60 bg-[#1E293B] text-[#E2E8F0]'
-                            : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                            ? 'bg-[#2C3A4E] text-[#E2E8F0]'
+                            : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
                         }`}
                       >
                         50s
@@ -2629,10 +2661,10 @@ export default function Scalping() {
                           aria-pressed={showOiProfile}
                           onClick={() => setShowOiProfile((v) => !v)}
                           title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
                             showOiProfile
-                              ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
-                              : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                              ? 'bg-[#0C2D48] text-[#7DD3FC]'
+                              : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
                           }`}
                         >
                           OI
@@ -2658,7 +2690,7 @@ export default function Scalping() {
                           setDrawTool(null)
                           setMaximizedPane('INDEX')
                         }}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
+                        className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
                       >
                         <Maximize2 className="h-3 w-3" />
                       </button>
@@ -2779,7 +2811,7 @@ export default function Scalping() {
                 {maximizedPane !== 'PE' && (
                   <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[#2D3137] bg-[#181C22] px-2 py-1">
                     <div className="flex min-w-0 items-center gap-1">
-                      <span className="rounded bg-[#410002] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFB4AB]">
+                      <span className="rounded bg-[#17479B] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#E6F2FF]">
                         PE
                       </span>
                       <button
@@ -2787,7 +2819,7 @@ export default function Scalping() {
                         onClick={() => stepStrike('PE', -1)}
                         disabled={chain.length === 0}
                         aria-label="Previous Put strike"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31] disabled:opacity-40"
+                        className="inline-flex h-6 w-5 items-center justify-center rounded bg-[#222730] font-mono text-xs text-[#DFE2EB] hover:bg-[#2E3440] disabled:opacity-40"
                       >
                         −
                       </button>
@@ -2816,7 +2848,7 @@ export default function Scalping() {
                         onClick={() => stepStrike('PE', 1)}
                         disabled={chain.length === 0}
                         aria-label="Next Put strike"
-                        className="inline-flex h-6 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31] disabled:opacity-40"
+                        className="inline-flex h-6 w-5 items-center justify-center rounded bg-[#222730] font-mono text-xs text-[#DFE2EB] hover:bg-[#2E3440] disabled:opacity-40"
                       >
                         +
                       </button>
@@ -2825,7 +2857,7 @@ export default function Scalping() {
                         onClick={() => snapToAtm('PE')}
                         disabled={chainResp?.atm_strike == null}
                         title="Snap Put to ATM"
-                        className="h-6 rounded border border-[#2D3137] bg-[#10141A] px-1.5 font-mono text-[10px] font-semibold text-[#86948A] hover:text-[#FFB4AB]"
+                        className="h-6 rounded bg-[#222730] px-1.5 font-mono text-[10px] font-semibold text-[#86948A] hover:bg-[#2E3440] hover:text-[#93C5FD]"
                       >
                         ATM
                       </button>
@@ -2851,17 +2883,19 @@ export default function Scalping() {
                       {peLeg && (
                         <button
                           type="button"
-                          onClick={() => openLegSL(peLeg, pePos?.product as ScalpingProduct | undefined)}
-                          className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
-                            peEffectiveSL ?? peSL
-                              ? 'border-[#FFB4AB]/50 bg-[#93000A]/50 text-[#FFB4AB]'
-                              : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
+                          onClick={() =>
+                            openLegSL(peLeg, pePos?.product as ScalpingProduct | undefined)
+                          }
+                          className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                            (peEffectiveSL ?? peSL)
+                              ? 'bg-[#93000A]/70 text-[#FFB4AB]'
+                              : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
                           }`}
                         >
                           {formatSLBadge(peEffectiveSL ?? peSL)}
                         </button>
                       )}
-                      <span className="font-mono text-xs font-bold text-[#FFB4AB] tabular-nums">
+                      <span className="font-mono text-xs font-bold text-[#93C5FD] tabular-nums">
                         {peTick?.ltp != null ? peTick.ltp.toFixed(peDec) : '—'}
                       </span>
                       <button
@@ -2872,7 +2906,7 @@ export default function Scalping() {
                           setArmedEntryPick(null)
                           setMaximizedPane('PE')
                         }}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]"
+                        className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
                       >
                         <Maximize2 className="h-3 w-3" />
                       </button>
@@ -2935,10 +2969,45 @@ export default function Scalping() {
 
       {/* Compact Bottom Execution Toolbar */}
       <footer className="shrink-0 border-t border-[#2D3137] bg-[#181C22] px-3 py-1.5 flex flex-wrap items-center justify-between gap-3">
-        {/* Left: Lots Stepper + MTM */}
-        <div className="flex items-center gap-3">
+        {/* Left: Focus + Spot Width + Lots Stepper + MTM */}
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            aria-pressed={focused}
+            onClick={() => setFocused((v) => !v)}
+            title={focused ? 'Show top toolbar' : 'Focus mode: hide top toolbar for taller charts'}
+            className={`h-7 rounded px-2 font-mono text-[11px] font-semibold transition-colors ${
+              focused
+                ? 'bg-[#3C4A42] text-[#4EDEA3]'
+                : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
+            }`}
+          >
+            {focused ? 'Show' : 'Focus'}
+          </button>
+          {!focused && optionsMode && (
+            <label className="hidden items-center gap-1 font-mono text-[10px] text-[#86948A] lg:flex">
+              Spot {centerWidth}%
+              <input
+                className="w-14 accent-[#4EDEA3]"
+                type="range"
+                min={26}
+                max={60}
+                step={2}
+                value={centerWidth}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  setCenterWidth(n)
+                  try {
+                    localStorage.setItem('scalping.centerWidth', String(n))
+                  } catch {
+                    /* storage disabled */
+                  }
+                }}
+              />
+            </label>
+          )}
           {segment === 'EQUITY' ? (
-            <div className="flex items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] px-2 py-1">
+            <div className="flex items-center gap-1 rounded bg-[#10141A] px-2 py-1">
               <span className="font-mono text-[10px] text-[#86948A]">QTY</span>
               <button
                 type="button"
@@ -2963,7 +3032,7 @@ export default function Scalping() {
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-1.5 rounded border border-[#2D3137] bg-[#10141A] px-2 py-1">
+            <div className="flex items-center gap-1.5 rounded bg-[#10141A] px-2 py-1">
               <span className="font-mono text-[10px] font-semibold text-[#86948A]">LOTS</span>
               <button
                 type="button"
@@ -3071,14 +3140,17 @@ export default function Scalping() {
               >
                 ↑ Buy Call ({ceStrike || '—'} CE)
               </Button>
-              <CostEstimate
-                symbol={ceLeg?.symbol}
-                exchange={ceLeg?.exchange}
-                qty={ceLotsQty}
-                switchKey={`${underlying}:${ceStrike}:${expiry}`}
-                showQty
-                decimals={2}
-              />
+              <div className="flex items-center gap-2">
+                <CostEstimate
+                  symbol={ceLeg?.symbol}
+                  exchange={ceLeg?.exchange}
+                  qty={ceLotsQty}
+                  switchKey={`${underlying}:${ceStrike}:${expiry}`}
+                  showQty
+                  decimals={2}
+                />
+                <QuoteDetails tick={ceTick} quantity={ceLotsQty} cfg={predefConfig} />
+              </div>
             </div>
 
             <div className="flex flex-col items-center gap-0.5">
@@ -3090,18 +3162,21 @@ export default function Scalping() {
                   pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
                 }
                 onClick={() => submitOrder(peLeg, 'BUY')}
-                className="h-8 rounded border border-[#EF4444] bg-[#93000A] px-5 text-xs font-bold text-[#FFDAD6] hover:bg-[#EF4444] hover:text-white disabled:opacity-60"
+                className="h-8 rounded bg-[#17479B] px-5 text-xs font-bold text-[#E6F2FF] hover:bg-[#2563EB] hover:text-white disabled:opacity-60"
               >
                 → Buy Put ({peStrike || '—'} PE)
               </Button>
-              <CostEstimate
-                symbol={peLeg?.symbol}
-                exchange={peLeg?.exchange}
-                qty={peLotsQty}
-                switchKey={`${underlying}:${peStrike}:${expiry}`}
-                showQty
-                decimals={2}
-              />
+              <div className="flex items-center gap-2">
+                <CostEstimate
+                  symbol={peLeg?.symbol}
+                  exchange={peLeg?.exchange}
+                  qty={peLotsQty}
+                  switchKey={`${underlying}:${peStrike}:${expiry}`}
+                  showQty
+                  decimals={2}
+                />
+                <QuoteDetails tick={peTick} quantity={peLotsQty} cfg={predefConfig} />
+              </div>
             </div>
           </div>
         )}
@@ -3113,12 +3188,11 @@ export default function Scalping() {
           </span>
           <Button
             type="button"
-            variant="outline"
             size="sm"
             onClick={toggleSound}
             title={soundEnabled ? 'Mute sound & haptics' : 'Enable sound & haptics'}
             aria-label={soundEnabled ? 'Mute sound & haptics' : 'Enable sound & haptics'}
-            className="h-8 w-8 border-[#2D3137] bg-[#1C2026] p-0 text-[#DFE2EB] hover:bg-[#262A31]"
+            className="h-8 w-8 bg-[#222730] p-0 text-[#DFE2EB] hover:bg-[#2E3440]"
           >
             {soundEnabled ? (
               <Volume2 className="h-3.5 w-3.5 text-[#4EDEA3]" />
@@ -3128,9 +3202,8 @@ export default function Scalping() {
           </Button>
           <Button
             type="button"
-            variant="outline"
             onClick={() => setDrawerOpen((v) => !v)}
-            className="h-8 gap-1.5 border-[#2D3137] bg-[#262A31] px-3 text-xs font-semibold text-[#DFE2EB] hover:bg-[#353940]"
+            className="h-8 gap-1.5 bg-[#262A31] px-3 text-xs font-semibold text-[#DFE2EB] hover:bg-[#353940]"
           >
             <ListChecks className="h-3.5 w-3.5 text-[#4EDEA3]" />
             Positions ({openPositionsCount})
@@ -3141,7 +3214,7 @@ export default function Scalping() {
             disabled={closingAll}
             onClick={doCloseAll}
             title="Square off all open scalping positions (F6 / Gamepad Y)"
-            className="h-8 border border-[#EF4444]/60 bg-[#410002] px-4 text-xs font-bold text-[#FFB4AB] hover:bg-[#EF4444] hover:text-white disabled:opacity-50"
+            className="h-8 bg-[#410002] px-4 text-xs font-bold text-[#FFB4AB] hover:bg-[#93000A] hover:text-white disabled:opacity-50"
           >
             {closingAll ? 'Exiting...' : 'Exit All · F6'}
           </Button>

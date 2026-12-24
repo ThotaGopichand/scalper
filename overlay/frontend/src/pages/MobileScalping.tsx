@@ -1249,6 +1249,7 @@ export default function MobileScalping() {
   }, [refreshBooks, appMode, slMap, clearSL, clearAllIndexTriggers])
 
   const doCancelAll = useCallback(async () => {
+    if (!window.confirm('Cancel ALL open broker orders, including other strategies?')) return
     try {
       const res = await scalpingApi.cancelAll()
       if (res.status !== 'success' && appMode === 'live') {
@@ -1479,17 +1480,17 @@ export default function MobileScalping() {
               onClick={() => setGuideOpen(true)}
               title="Risk Guard Rules"
               aria-label="Risk Guard rules"
-              className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#2D3137] bg-[#1C2026] text-[#4EDEA3] hover:bg-[#262A31]"
+              className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#222730] text-[#4EDEA3] hover:bg-[#2E3440]"
             >
               <HelpCircle className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={() => setArmed((v) => !v)}
-              className={`rounded border px-1.5 py-1 font-mono text-[10px] font-bold transition-colors ${
+              className={`rounded px-2 py-1 font-mono text-[10px] font-bold transition-colors ${
                 armed
-                  ? 'border-[#EF4444] bg-[#93000A] text-[#FFDAD6]'
-                  : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
+                  ? 'bg-[#93000A] text-[#FFDAD6]'
+                  : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
               }`}
             >
               {armed ? 'ARMED' : 'SAFE'}
@@ -1499,10 +1500,10 @@ export default function MobileScalping() {
               type="button"
               onClick={handleCycleLayout}
               title="Toggle 2-Chart / 1-Chart layout"
-              className={`rounded-full border px-2 py-1 text-[10px] font-semibold transition-colors ${
+              className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
                 splitMode
-                  ? 'border-[#4EDEA3] bg-[#3C4A42] text-[#4EDEA3]'
-                  : 'border-[#2D3137] bg-[#1C2026] text-[#DFE2EB]'
+                  ? 'bg-[#3C4A42] text-[#4EDEA3]'
+                  : 'bg-[#222730] text-[#DFE2EB] hover:bg-[#2E3440]'
               }`}
             >
               {splitMode ? '2-Chart' : '1-Chart'}
@@ -1511,10 +1512,10 @@ export default function MobileScalping() {
             <button
               type="button"
               onClick={() => setChainOpen((v) => !v)}
-              className={`rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${
+              className={`rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
                 chainOpen
-                  ? 'border-[#FFB95F] bg-[#472A00] text-[#FFB95F]'
-                  : 'border-[#2D3137] bg-[#262A31] text-[#FFB95F] hover:bg-[#353940]'
+                  ? 'bg-[#472A00] text-[#FFB95F]'
+                  : 'bg-[#262A31] text-[#FFB95F] hover:bg-[#353940]'
               }`}
             >
               Chain
@@ -1525,10 +1526,10 @@ export default function MobileScalping() {
               aria-pressed={zenMode}
               onClick={() => setZenMode((v) => !v)}
               title={zenMode ? 'Exit Max Chart Mode' : 'Max Chart Mode (hide toolbars)'}
-              className={`inline-flex h-6 w-6 items-center justify-center rounded border transition-colors ${
+              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
                 zenMode
-                  ? 'border-[#4EDEA3] bg-[#3C4A42] text-[#4EDEA3]'
-                  : 'border-[#2D3137] bg-[#1C2026] text-[#86948A] hover:text-[#DFE2EB]'
+                  ? 'bg-[#3C4A42] text-[#4EDEA3]'
+                  : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
               }`}
             >
               {zenMode ? (
@@ -1543,7 +1544,7 @@ export default function MobileScalping() {
         {/* Row 2: Active Chart Switcher + Vol/Theme/Align/TF (collapsed in Zen Mode) */}
         {!zenMode && (
           <div className="flex items-center justify-between gap-1.5">
-            <div className="grid flex-1 grid-cols-3 gap-0.5 rounded border border-[#2D3137] bg-[#0A0E14] p-0.5">
+            <div className="grid flex-1 grid-cols-3 gap-0.5 rounded bg-[#0A0E14] p-0.5">
               <button
                 type="button"
                 onClick={() => handleSelectSide('INDEX')}
@@ -1571,7 +1572,7 @@ export default function MobileScalping() {
                 onClick={() => handleSelectSide('PE')}
                 className={`rounded-sm px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors ${
                   activeSide === 'PE'
-                    ? 'bg-[#262A31] font-semibold text-[#FFB4AB]'
+                    ? 'bg-[#262A31] font-semibold text-[#93C5FD]'
                     : 'text-[#86948A] hover:text-[#DFE2EB]'
                 }`}
               >
@@ -1585,10 +1586,10 @@ export default function MobileScalping() {
                 aria-pressed={showVolume}
                 onClick={() => setShowVolume((v) => !v)}
                 title={showVolume ? 'Hide volume bars to enlarge candles' : 'Show volume bars'}
-                className={`inline-flex h-7 items-center gap-1 rounded border px-1.5 font-mono text-[10px] font-semibold transition-colors ${
+                className={`inline-flex h-7 items-center gap-1 rounded px-2 font-mono text-[10px] font-semibold transition-colors ${
                   showVolume
-                    ? 'border-[#4EDEA3]/50 bg-[#3C4A42]/40 text-[#4EDEA3]'
-                    : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
+                    ? 'bg-[#3C4A42] text-[#4EDEA3]'
+                    : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
                 }`}
               >
                 <BarChart2 className="h-3 w-3" />
@@ -1599,7 +1600,7 @@ export default function MobileScalping() {
                   type="button"
                   onClick={() => setAlignNonce((n) => n + 1)}
                   title="Align charts to latest candles"
-                  className="h-7 shrink-0 rounded border border-[#2D3137] bg-[#1C2026] px-1.5 font-mono text-[10px] font-semibold text-[#86948A] hover:border-[#4EDEA3]/50 hover:text-[#4EDEA3]"
+                  className="h-7 shrink-0 rounded bg-[#222730] px-2 font-mono text-[10px] font-semibold text-[#86948A] hover:bg-[#2E3440] hover:text-[#4EDEA3]"
                 >
                   Align
                 </button>
@@ -1737,7 +1738,7 @@ export default function MobileScalping() {
                 }
               >
                 {maximizedPane !== 'INDEX' && (
-                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex max-w-[calc(100%-0.75rem)] flex-wrap items-center gap-1.5 rounded border border-[#2D3137]/80 bg-[#10141A]/80 px-2 py-0.5 backdrop-blur-sm">
+                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex max-w-[calc(100%-0.75rem)] flex-wrap items-center gap-1.5 rounded bg-[#10141A]/85 px-2 py-0.5 backdrop-blur-sm">
                     <span className="font-mono text-[11px] font-semibold text-[#DFE2EB]">
                       {underlying}
                       <span className="text-[#86948A]"> · {chartTf}</span>
@@ -1760,10 +1761,10 @@ export default function MobileScalping() {
                       onClick={() => setSpotEntryOpen(true)}
                       disabled={!underlyingSym || !expiry || riskLocked}
                       title="Set Spot Auto-Entry (Buy ATM CE / PE)"
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
+                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
                         activeSpotEntries.length > 0
-                          ? 'border-[#38BDF8]/60 bg-[#0C4A6E]/80 text-[#7DD3FC]'
-                          : 'border-[#2D3137] bg-[#181C22] text-[#38BDF8]'
+                          ? 'bg-[#0C4A6E] text-[#7DD3FC]'
+                          : 'bg-[#222730] text-[#38BDF8] hover:bg-[#2E3440]'
                       }`}
                     >
                       {activeSpotEntries.length > 0
@@ -1779,10 +1780,10 @@ export default function MobileScalping() {
                           ? 'Open a position to set Spot SL/TP'
                           : 'Select open positions to drop Spot SL/TP lines onto index chart'
                       }
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
+                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
                         activeSpotTriggerItems.length > 0
-                          ? 'border-[#4EDEA3]/50 bg-[#003824]/80 text-[#4EDEA3]'
-                          : 'border-[#2D3137] bg-[#181C22] text-[#86948A] hover:text-[#DFE2EB]'
+                          ? 'bg-[#003824] text-[#4EDEA3]'
+                          : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
                       }`}
                     >
                       {activeSpotTriggerItems.length > 0
@@ -1794,10 +1795,10 @@ export default function MobileScalping() {
                       aria-pressed={showIndexLevels}
                       onClick={() => setShowIndexLevels((v) => !v)}
                       title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
+                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
                         showIndexLevels
-                          ? 'border-[#94A3B8]/60 bg-[#1E293B] text-[#E2E8F0]'
-                          : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
+                          ? 'bg-[#2C3A4E] text-[#E2E8F0]'
+                          : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
                       }`}
                     >
                       50s
@@ -1807,10 +1808,10 @@ export default function MobileScalping() {
                       aria-pressed={showOiProfile}
                       onClick={() => setShowOiProfile((v) => !v)}
                       title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
+                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
                         showOiProfile
-                          ? 'border-[#38BDF8]/60 bg-[#0C2D48] text-[#7DD3FC]'
-                          : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
+                          ? 'bg-[#0C2D48] text-[#7DD3FC]'
+                          : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
                       }`}
                     >
                       OI
@@ -1820,7 +1821,7 @@ export default function MobileScalping() {
                         type="button"
                         onClick={() => handleSelectSide('CE')}
                         title="Switch to Option chart"
-                        className="rounded border border-[#2D3137] bg-[#181C22] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#4EDEA3]"
+                        className="rounded bg-[#222730] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#4EDEA3] hover:bg-[#2E3440]"
                       >
                         CE/PE
                       </button>
@@ -1830,7 +1831,7 @@ export default function MobileScalping() {
                       onClick={() => enterFullscreenPane('INDEX')}
                       title="Fullscreen horizontal chart with drawing tools & Auto-Entry"
                       aria-label="Fullscreen Index chart"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#181C22] text-[#86948A] hover:text-[#DFE2EB]"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
                     >
                       <Maximize2 className="h-3 w-3" />
                     </button>
@@ -1956,13 +1957,13 @@ export default function MobileScalping() {
               >
                 {/* Floating Top-Left Option HUD */}
                 {maximizedPane !== 'OPTION' && (
-                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex flex-wrap items-center gap-1 rounded border border-[#2D3137]/85 bg-[#10141A]/82 px-1.5 py-0.5 backdrop-blur-sm">
+                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex flex-wrap items-center gap-1 rounded bg-[#10141A]/85 px-1.5 py-0.5 backdrop-blur-sm">
                     <button
                       type="button"
                       onClick={() => stepActiveStrike(-1)}
                       disabled={chain.length === 0}
                       aria-label="Step strike down"
-                      className="h-5 w-5 rounded bg-[#1C2026] font-mono text-xs text-[#DFE2EB] disabled:opacity-40"
+                      className="h-5 w-5 rounded bg-[#222730] font-mono text-xs text-[#DFE2EB] hover:bg-[#2E3440] disabled:opacity-40"
                     >
                       −
                     </button>
@@ -1971,7 +1972,7 @@ export default function MobileScalping() {
                       onClick={() => setActiveSide(activeOptSide === 'CE' ? 'PE' : 'CE')}
                       title="Tap to flip CE / PE"
                       className={`rounded px-1 font-mono text-[11px] font-bold tabular-nums hover:bg-[#262A31] ${
-                        activeOptSide === 'CE' ? 'text-[#4EDEA3]' : 'text-[#FFB4AB]'
+                        activeOptSide === 'CE' ? 'text-[#4EDEA3]' : 'text-[#93C5FD]'
                       }`}
                     >
                       {activeOptLeg?.strike ?? '—'} {activeOptSide}
@@ -1981,7 +1982,7 @@ export default function MobileScalping() {
                       onClick={() => stepActiveStrike(1)}
                       disabled={chain.length === 0}
                       aria-label="Step strike up"
-                      className="h-5 w-5 rounded bg-[#1C2026] font-mono text-xs text-[#DFE2EB] disabled:opacity-40"
+                      className="h-5 w-5 rounded bg-[#222730] font-mono text-xs text-[#DFE2EB] hover:bg-[#2E3440] disabled:opacity-40"
                     >
                       +
                     </button>
@@ -1990,7 +1991,7 @@ export default function MobileScalping() {
                       onClick={snapActiveToAtm}
                       disabled={chainResp?.atm_strike == null}
                       title="Snap to ATM"
-                      className="rounded border border-[#2D3137] bg-[#181C22] px-1 py-0.5 font-mono text-[9px] font-semibold text-[#86948A] hover:text-[#DFE2EB] disabled:opacity-40"
+                      className="rounded bg-[#222730] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB] disabled:opacity-40"
                     >
                       ATM
                     </button>
@@ -1998,10 +1999,10 @@ export default function MobileScalping() {
                       <button
                         type="button"
                         onClick={() => openLegSL(activeOptLeg, activeOptPos?.product as ScalpingProduct | undefined)}
-                        className={`rounded border px-1 py-0.5 font-mono text-[9px] ${
+                        className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
                           activeOptEffectiveSL
-                            ? 'border-[#FFB4AB]/50 bg-[#93000A]/70 text-[#FFB4AB]'
-                            : 'border-[#2D3137] bg-[#181C22] text-[#86948A]'
+                            ? 'bg-[#93000A] text-[#FFB4AB]'
+                            : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
                         }`}
                       >
                         {formatSLBadge(activeOptEffectiveSL)}
@@ -2030,7 +2031,7 @@ export default function MobileScalping() {
                       onClick={() => enterFullscreenPane('OPTION')}
                       title="Fullscreen horizontal chart with drawing tools"
                       aria-label="Fullscreen Option chart"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded border border-[#2D3137] bg-[#181C22] text-[#86948A] hover:text-[#DFE2EB]"
+                      className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
                     >
                       <Maximize2 className="h-3 w-3" />
                     </button>
@@ -2100,7 +2101,7 @@ export default function MobileScalping() {
         >
           {zenMode && !isLandscape ? (
             <div className="flex items-center gap-1">
-              <div className="flex shrink-0 items-center gap-0.5 rounded border border-[#2D3137] bg-[#1C2026] px-1 py-0.5">
+              <div className="flex shrink-0 items-center gap-0.5 rounded bg-[#10141A] px-1 py-0.5">
                 <button
                   type="button"
                   onClick={() => setLots((n) => Math.max(1, n - 1))}
@@ -2141,14 +2142,14 @@ export default function MobileScalping() {
                   pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
                 }
                 onClick={() => void submitOrder(peLeg, 'BUY')}
-                className="flex-1 truncate rounded border border-[#EF4444] bg-[#93000A] px-1.5 py-1.5 text-xs font-bold text-[#FFDAD6] active:scale-95 disabled:opacity-50"
+                className="flex-1 truncate rounded bg-[#17479B] px-1.5 py-1.5 text-xs font-bold text-[#E6F2FF] active:scale-95 disabled:opacity-50"
               >
                 → {peStrike || '—'} PE
               </button>
               <button
                 type="button"
                 onClick={() => setDrawerOpen((v) => !v)}
-                className="shrink-0 rounded border border-[#2D3137] bg-[#262A31] px-2 py-1.5 font-mono text-[11px] font-semibold text-[#DFE2EB]"
+                className="shrink-0 rounded bg-[#262A31] px-2 py-1.5 font-mono text-[11px] font-semibold text-[#DFE2EB]"
               >
                 {openPositionsCount}
               </button>
@@ -2157,7 +2158,7 @@ export default function MobileScalping() {
                 disabled={closingAll}
                 onClick={doCloseAll}
                 title="Exit All"
-                className="shrink-0 rounded border border-[#EF4444]/60 bg-[#410002] px-2 py-1.5 text-[11px] font-bold text-[#FFB4AB] disabled:opacity-50"
+                className="shrink-0 rounded bg-[#410002] px-2 py-1.5 text-[11px] font-bold text-[#FFB4AB] hover:bg-[#93000A] disabled:opacity-50"
               >
                 {closingAll ? '...' : 'Exit'}
               </button>
@@ -2166,7 +2167,7 @@ export default function MobileScalping() {
             <>
               {/* Row 1 (or Top of Landscape Rail): Lots Stepper + Pos + Exit All */}
               <div className="flex items-center justify-between gap-1.5 landscape:flex-col landscape:items-stretch">
-                <div className="flex items-center justify-between gap-1 rounded border border-[#2D3137] bg-[#1C2026] px-1.5 py-0.5">
+                <div className="flex items-center justify-between gap-1 rounded bg-[#10141A] px-1.5 py-0.5">
                   <button
                     type="button"
                     onClick={() => setLots((n) => Math.max(1, n - 1))}
@@ -2192,7 +2193,7 @@ export default function MobileScalping() {
                   <button
                     type="button"
                     onClick={() => setDrawerOpen((v) => !v)}
-                    className="rounded border border-[#2D3137] bg-[#262A31] px-2 py-1 text-[11px] font-semibold text-[#DFE2EB] hover:bg-[#353940]"
+                    className="rounded bg-[#262A31] px-2.5 py-1 text-[11px] font-semibold text-[#DFE2EB] hover:bg-[#353940]"
                   >
                     Pos ({openPositionsCount})
                   </button>
@@ -2201,7 +2202,7 @@ export default function MobileScalping() {
                     type="button"
                     disabled={closingAll}
                     onClick={doCloseAll}
-                    className="rounded border border-[#2D3137] bg-[#262A31] px-2 py-1 text-[11px] font-semibold text-[#FFB4AB] hover:bg-[#93000A] hover:text-[#FFDAD6] disabled:opacity-50"
+                    className="rounded bg-[#410002] px-2.5 py-1 text-[11px] font-semibold text-[#FFB4AB] hover:bg-[#93000A] hover:text-[#FFDAD6] disabled:opacity-50"
                   >
                     {closingAll ? 'Exiting...' : 'Exit'}
                   </button>
@@ -2242,7 +2243,7 @@ export default function MobileScalping() {
                       pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
                     }
                     onClick={() => void submitOrder(peLeg, 'BUY')}
-                    className="w-full rounded border border-[#EF4444] bg-[#93000A] py-2 text-xs font-bold text-[#FFDAD6] transition-transform hover:bg-[#EF4444] hover:text-white active:scale-95 disabled:opacity-50 sm:text-sm"
+                    className="w-full rounded bg-[#17479B] py-2 text-xs font-bold text-[#E6F2FF] transition-transform hover:bg-[#2563EB] hover:text-white active:scale-95 disabled:opacity-50 sm:text-sm"
                   >
                     → Buy {peStrike || '—'} PE
                   </button>
