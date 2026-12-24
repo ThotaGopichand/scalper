@@ -50,6 +50,7 @@ IST = pytz.timezone("Asia/Kolkata")
 IST_OFFSET_SECONDS = 19800
 CHART_INTERVAL_TRADING_DAYS = {"1m": 1, "5m": 3, "15m": 9}
 _HISTORY_LIVE_TTL_SEC = 10.0
+_HISTORY_STALE_TTL_SEC = 2.0
 _HISTORY_PAST_TTL_SEC = 60.0
 _HISTORY_CACHE_MAX = 128
 _history_cache_guard = threading.Lock()
@@ -188,9 +189,16 @@ def underlyings():
     return jsonify({"status": "success", "data": data})
 
 
+def _is_live_trading_session(now_ist: datetime) -> bool:
+    """True on Mon-Fri at or after 09:16 IST (once intraday bars should exist)."""
+    if now_ist.weekday() >= 5:
+        return False
+    return now_ist.hour > 9 or (now_ist.hour == 9 and now_ist.minute >= 16)
+
+
 def _build_chart_candles(rows: list, keep_days: int) -> tuple[str | None, list[dict]]:
-    """Filter, bucket by IST date, and deduplicate valid OHLCV bars."""
-    parsed_rows: list[tuple[int, dict]] = []
+    """Filter valid positive OHLCV bars first, then bucket by IST date and deduplicate."""
+    parsed_rows: list[tuple[int, float, float, float, float, float]] = []
     max_ts = 0
     for r in rows:
         ts = r.get("timestamp")
@@ -198,52 +206,16 @@ def _build_chart_candles(rows: list, keep_days: int) -> tuple[str | None, list[d
             continue
         try:
             ts_int = int(float(ts))
-        except (TypeError, ValueError):
-            continue
-        if ts_int > 1_000_000_000_000:
-            ts_int //= 1000
-        if ts_int <= 0:
-            continue
-        if ts_int > max_ts:
-            max_ts = ts_int
-        parsed_rows.append((ts_int, r))
-
-    if not parsed_rows:
-        return None, []
-
-    # Some broker data adapters (e.g. Dhan on UTC hosts) add +19800 to intraday
-    # history timestamps, placing bars +5h30m into the future relative to UTC
-    # live ticks and causing the frontend to discard every live tick as stale.
-    now_utc = int(time.time())
-    double_ist_shift = IST_OFFSET_SECONDS if max_ts > now_utc + 3600 else 0
-
-    by_date: dict[str, list] = {}
-    for ts_raw, r in parsed_rows:
-        ts = ts_raw - double_ist_shift if ts_raw - double_ist_shift > 0 else ts_raw
-        ist_dt = datetime.fromtimestamp(ts, tz=pytz.utc).astimezone(IST)
-        by_date.setdefault(ist_dt.strftime("%Y-%m-%d"), []).append((ts, r))
-
-    if not by_date:
-        return None, []
-
-    selected_dates = sorted(by_date.keys())[-keep_days:]
-    latest_date = selected_dates[-1]
-    day_rows: list = []
-    for dkey in selected_dates:
-        day_rows.extend(by_date[dkey])
-    day_rows.sort(key=lambda x: x[0])
-
-    # Keep the latest bar per bar_time and discard non-finite / non-positive OHLC.
-    dedup: dict[int, dict] = {}
-    for ts, r in day_rows:
-        bar_time = ((ts + IST_OFFSET_SECONDS) // 60) * 60
-        try:
             o = float(r.get("open", 0))
             h = float(r.get("high", 0))
             low_p = float(r.get("low", 0))
             c = float(r.get("close", 0))
             v_raw = float(r.get("volume", 0) or 0)
         except (TypeError, ValueError):
+            continue
+        if ts_int > 1_000_000_000_000:
+            ts_int //= 1000
+        if ts_int <= 0:
             continue
         if not (
             math.isfinite(o)
@@ -256,13 +228,47 @@ def _build_chart_candles(rows: list, keep_days: int) -> tuple[str | None, list[d
             and c > 0
         ):
             continue
+        if ts_int > max_ts:
+            max_ts = ts_int
+        vol = v_raw if (math.isfinite(v_raw) and v_raw > 0) else 0.0
+        parsed_rows.append((ts_int, o, h, low_p, c, vol))
+
+    if not parsed_rows:
+        return None, []
+
+    # Some broker data adapters (e.g. Dhan on UTC hosts) add +19800 to intraday
+    # history timestamps, placing bars +5h30m into the future relative to UTC
+    # live ticks and causing the frontend to discard every live tick as stale.
+    now_utc = int(time.time())
+    double_ist_shift = IST_OFFSET_SECONDS if max_ts > now_utc + 3600 else 0
+
+    by_date: dict[str, list[tuple[int, float, float, float, float, float]]] = {}
+    for ts_raw, o, h, low_p, c, vol in parsed_rows:
+        ts = ts_raw - double_ist_shift if ts_raw - double_ist_shift > 0 else ts_raw
+        ist_dt = datetime.fromtimestamp(ts, tz=pytz.utc).astimezone(IST)
+        by_date.setdefault(ist_dt.strftime("%Y-%m-%d"), []).append((ts, o, h, low_p, c, vol))
+
+    if not by_date:
+        return None, []
+
+    selected_dates = sorted(by_date.keys())[-keep_days:]
+    latest_date = selected_dates[-1]
+    day_rows: list[tuple[int, float, float, float, float, float]] = []
+    for dkey in selected_dates:
+        day_rows.extend(by_date[dkey])
+    day_rows.sort(key=lambda x: x[0])
+
+    # Keep the latest bar per bar_time.
+    dedup: dict[int, dict] = {}
+    for ts, o, h, low_p, c, vol in day_rows:
+        bar_time = ((ts + IST_OFFSET_SECONDS) // 60) * 60
         dedup[bar_time] = {
             "time": bar_time,
             "open": o,
             "high": h,
             "low": low_p,
             "close": c,
-            "volume": v_raw if (math.isfinite(v_raw) and v_raw > 0) else 0.0,
+            "volume": vol,
         }
 
     candles = [dedup[t] for t in sorted(dedup.keys())]
@@ -295,8 +301,10 @@ def chart_history():
     if interval not in CHART_INTERVAL_TRADING_DAYS:
         interval = "1m"
 
-    today_ist = datetime.now(IST).date()
+    now_ist = datetime.now(IST)
+    today_ist = now_ist.date()
     today_str = today_ist.strftime("%Y-%m-%d")
+    live_session = _is_live_trading_session(now_ist)
     date_param = (request.args.get("date", "") or "").strip()
     if re.match(r"^\d{4}-\d{2}-\d{2}$", date_param):
         start_date = date_param
@@ -347,6 +355,33 @@ def chart_history():
 
         rows = response.get("data", []) if isinstance(response, dict) else []
         latest_date, candles = _build_chart_candles(rows, keep_days)
+
+        # Some brokers (e.g. Kotak multi-day endpoint) intermittently omit today's
+        # session rows from a multi-day range even when single-day today succeeds.
+        # Fall back to a direct today-only fetch when recent history is stale.
+        if (
+            not date_param
+            and live_session
+            and (not candles or not latest_date or latest_date < today_str)
+        ):
+            try:
+                extra_ok, extra_resp, _ = get_history(
+                    symbol=symbol,
+                    exchange=exchange,
+                    interval=interval,
+                    start_date=today_str,
+                    end_date=today_str,
+                    api_key=api_key,
+                )
+                if extra_ok and isinstance(extra_resp, dict):
+                    extra_rows = extra_resp.get("data", []) or []
+                    extra_date, extra_candles = _build_chart_candles(extra_rows, 1)
+                    if extra_date == today_str and extra_candles:
+                        rows = list(rows) + list(extra_rows)
+                        latest_date, candles = _build_chart_candles(rows, keep_days)
+            except Exception as exc:
+                logger.debug(f"scalping today-fallback skipped for {symbol}.{exchange}: {exc}")
+
         payload = {
             "status": "success",
             "symbol": symbol,
@@ -355,6 +390,12 @@ def chart_history():
             "date": latest_date,
             "candles": candles,
         }
+        # Avoid caching stale yesterday-only payloads for the full 10s TTL during live market hours.
+        effective_ttl = (
+            _HISTORY_STALE_TTL_SEC
+            if (not date_param and live_session and latest_date != today_str)
+            else ttl
+        )
         if candles:
             with _history_cache_guard:
                 if len(_history_cache) >= _HISTORY_CACHE_MAX:
@@ -363,7 +404,7 @@ def chart_history():
                         _history_cache.pop(k, None)
                     while len(_history_cache) >= _HISTORY_CACHE_MAX:
                         _history_cache.pop(next(iter(_history_cache)), None)
-                _history_cache[cache_key] = (time.monotonic() + ttl, payload)
+                _history_cache[cache_key] = (time.monotonic() + effective_ttl, payload)
 
         return jsonify(payload), 200
 

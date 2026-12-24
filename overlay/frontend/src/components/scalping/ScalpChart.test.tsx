@@ -141,21 +141,28 @@ describe('ScalpChart', () => {
   })
 
   it('builds the forming candle from live ticks in the same UTC base', async () => {
-    const { rerender } = render(
-      <ScalpChart symbol="NIFTY28OCT2525000CE" exchange="NFO" interval="1m" />
-    )
-    await waitFor(() => expect(candles().setData.mock.lastCall?.[0]).toHaveLength(2))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // 09:17:05 IST opens the next bucket, 09:17:40 extends it.
+      const opens = T0 - IST + 125
+      vi.setSystemTime(new Date(opens * 1000))
+      const { rerender } = render(
+        <ScalpChart symbol="NIFTY28OCT2525000CE" exchange="NFO" interval="1m" />
+      )
+      await waitFor(() => expect(candles().setData.mock.lastCall?.[0]).toHaveLength(2))
 
-    // 09:17:05 IST opens the next bucket, 09:17:40 extends it.
-    const opens = T0 - IST + 125
-    pushTick('NIFTY28OCT2525000CE', 'NFO', 105, opens)
-    rerender(<ScalpChart symbol="NIFTY28OCT2525000CE" exchange="NFO" interval="1m" />)
-    pushTick('NIFTY28OCT2525000CE', 'NFO', 107, opens + 35)
-    rerender(<ScalpChart symbol="NIFTY28OCT2525000CE" exchange="NFO" interval="1m" />)
+      pushTick('NIFTY28OCT2525000CE', 'NFO', 105, opens)
+      rerender(<ScalpChart symbol="NIFTY28OCT2525000CE" exchange="NFO" interval="1m" />)
+      vi.setSystemTime(new Date((opens + 35) * 1000))
+      pushTick('NIFTY28OCT2525000CE', 'NFO', 107, opens + 35)
+      rerender(<ScalpChart symbol="NIFTY28OCT2525000CE" exchange="NFO" interval="1m" />)
 
-    expect(candles().update).toHaveBeenLastCalledWith(
-      expect.objectContaining({ time: T0 + 120 - IST, open: 105, high: 107, close: 107 })
-    )
+      expect(candles().update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ time: T0 + 120 - IST, open: 105, high: 107, close: 107 })
+      )
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('draws no volume and reads none for an index', async () => {
@@ -209,5 +216,102 @@ describe('ScalpChart', () => {
     expect(container.textContent).not.toMatch(/\bO \d/)
     expect(container.textContent).not.toMatch(/\bC \d/)
     expect(container.textContent).not.toMatch(/\bV \d/)
+  })
+
+  it('never pins a stale prior trading date in reconcile and backfills today bars cleanly', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      // Thursday 2026-12-24 14:42:00 IST = 09:12:00 UTC
+      vi.setSystemTime(new Date('2026-12-24T09:12:00Z'))
+      const dec23Close = Math.floor(new Date('2026-12-23T09:59:00Z').getTime() / 1000) + IST
+      const dec24Bars = [0, 60, 120, 180].map((off, idx) => ({
+        time: Math.floor(new Date('2026-12-24T03:45:00Z').getTime() / 1000) + IST + off,
+        open: 130 + idx,
+        high: 132 + idx,
+        low: 129 + idx,
+        close: 131 + idx,
+        volume: 100,
+      }))
+
+      harness.getHistory
+        .mockResolvedValueOnce({
+          status: 'success',
+          date: '2026-12-23',
+          candles: [{ time: dec23Close, open: 269, high: 270, low: 268, close: 270, volume: 500 }],
+        })
+        .mockResolvedValueOnce({
+          status: 'success',
+          date: '2026-12-24',
+          candles: dec24Bars,
+        })
+
+      render(<ScalpChart symbol="NIFTY29DEC2625300CE" exchange="NFO" interval="1m" />)
+      await waitFor(() => expect(candles().setData).toHaveBeenCalledTimes(1))
+      expect(candles().setData.mock.lastCall?.[0]).toHaveLength(1)
+
+      // Advance past the fast stale-day retry window (~10-11.5s)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(12_000)
+      })
+
+      // Second call must NOT pass date=2026-12-23, and must backfill all 24 Dec bars
+      expect(harness.getHistory).toHaveBeenCalledTimes(2)
+      expect(harness.getHistory.mock.calls[1][3]).toBeUndefined()
+      await waitFor(() => expect(candles().setData.mock.lastCall?.[0]).toHaveLength(5))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reconciles missed gap bars immediately on mobile tab resume after >=10s hidden', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const origHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+    try {
+      vi.setSystemTime(new Date('2026-12-24T09:12:00Z'))
+      const t0 = Math.floor(new Date('2026-12-24T09:10:00Z').getTime() / 1000) + IST
+      const t1 = t0 + 60
+      const t2 = t0 + 120
+
+      harness.getHistory
+        .mockResolvedValueOnce({
+          status: 'success',
+          date: '2026-12-24',
+          candles: [{ time: t0, open: 25280, high: 25285, low: 25279, close: 25282, volume: 0 }],
+        })
+        .mockResolvedValueOnce({
+          status: 'success',
+          date: '2026-12-24',
+          candles: [
+            { time: t0, open: 25280, high: 25285, low: 25279, close: 25282, volume: 0 },
+            { time: t1, open: 25282, high: 25288, low: 25281, close: 25286, volume: 0 },
+            { time: t2, open: 25286, high: 25290, low: 25284, close: 25289, volume: 0 },
+          ],
+        })
+
+      render(<ScalpChart symbol="NIFTY" exchange="NSE_INDEX" interval="1m" />)
+      await waitFor(() => expect(candles().setData.mock.lastCall?.[0]).toHaveLength(1))
+
+      // Simulate mobile backgrounding for 15s and waking back up at 09:13:00Z
+      let hiddenVal = true
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => hiddenVal })
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      vi.setSystemTime(new Date('2026-12-24T09:13:00Z'))
+      hiddenVal = false
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(600)
+      })
+      expect(harness.getHistory).toHaveBeenCalledTimes(2)
+      await waitFor(() => expect(candles().setData.mock.lastCall?.[0]).toHaveLength(3))
+    } finally {
+      if (origHidden) Object.defineProperty(document, 'hidden', origHidden)
+      else Reflect.deleteProperty(document, 'hidden')
+      vi.useRealTimers()
+    }
   })
 })

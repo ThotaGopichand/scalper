@@ -75,6 +75,68 @@ const COMPACT_VISIBLE_BARS = 36
 const COMPACT_RIGHT_PAD = 2
 const DESKTOP_RIGHT_PAD = 3
 
+/** Return YYYY-MM-DD in IST for a UTC epoch second (defaults to now). */
+export function istDateStr(epochUtcSec = Math.floor(Date.now() / 1000)): string {
+  return new Date((epochUtcSec + IST_OFFSET) * 1000).toISOString().slice(0, 10)
+}
+
+/** True on Mon-Fri at or after 09:16 IST (once intraday candles should exist). */
+export function isWeekdayAfterOpenIst(nowUtcMs = Date.now()): boolean {
+  const ist = new Date(nowUtcMs + IST_OFFSET * 1000)
+  const day = ist.getUTCDay()
+  if (day === 0 || day === 6) return false
+  return ist.getUTCHours() * 60 + ist.getUTCMinutes() >= 9 * 60 + 16
+}
+
+function fitChartViewportToLiveEdge(
+  chart: Chart,
+  arr: Candle[],
+  linkGroup: LinkGroup | null | undefined,
+  visibleBars?: number,
+  compact?: boolean
+) {
+  const targetBars = visibleBars ?? (compact ? COMPACT_VISIBLE_BARS : undefined)
+  const rightPad = compact ? COMPACT_RIGHT_PAD : DESKTOP_RIGHT_PAD
+  let syncedFromPeer = false
+  if (linkGroup && chart.dataLayer?.length > 0) {
+    const peer = linkGroup.members().find((m) => m !== chart && (m.dataLayer?.length ?? 0) > 0)
+    const peerRange = peer?.getVisibleLogicalRange()
+    if (peer && peerRange) {
+      const fromTime = peer.dataLayer.indexToTimeFloat(peerRange.from)
+      const toTime = peer.dataLayer.indexToTimeFloat(peerRange.to)
+      const fromIdx = chart.dataLayer.timeToIndexFloat(fromTime)
+      const toIdx = chart.dataLayer.timeToIndexFloat(toTime)
+      const nearLiveEdge = toIdx >= arr.length - 1 - Math.max(targetBars ?? 50, 50)
+      if (
+        Number.isFinite(fromIdx) &&
+        Number.isFinite(toIdx) &&
+        toIdx > fromIdx &&
+        fromIdx < arr.length - 2 &&
+        toIdx > 1 &&
+        nearLiveEdge
+      ) {
+        try {
+          chart.setVisibleLogicalRange({ from: fromIdx, to: toIdx })
+          syncedFromPeer = true
+        } catch {
+          /* fall through to default window */
+        }
+      }
+    }
+  }
+  if (!syncedFromPeer) {
+    chart.fitContent()
+    if (targetBars && arr.length > targetBars) {
+      const to = arr.length - 1 + rightPad
+      try {
+        chart.setVisibleLogicalRange({ from: to - targetBars, to })
+      } catch {
+        /* keep fitContent range if width is not measured yet */
+      }
+    }
+  }
+}
+
 interface Candle {
   time: number
   open: number
@@ -575,45 +637,7 @@ export function ScalpChart({
     }
 
     const applyInitialViewport = (arr: Candle[]) => {
-      const targetBars = visibleBars ?? (compact ? COMPACT_VISIBLE_BARS : undefined)
-      const rightPad = compact ? COMPACT_RIGHT_PAD : DESKTOP_RIGHT_PAD
-      let syncedFromPeer = false
-      const lg = linkGroupRef.current
-      if (lg && chart.dataLayer?.length > 0) {
-        const peer = lg.members().find((m) => m !== chart && (m.dataLayer?.length ?? 0) > 0)
-        if (peer) {
-          const peerRange = peer.getVisibleLogicalRange()
-          const fromTime = peer.dataLayer.indexToTimeFloat(peerRange.from)
-          const toTime = peer.dataLayer.indexToTimeFloat(peerRange.to)
-          const fromIdx = chart.dataLayer.timeToIndexFloat(fromTime)
-          const toIdx = chart.dataLayer.timeToIndexFloat(toTime)
-          if (
-            Number.isFinite(fromIdx) &&
-            Number.isFinite(toIdx) &&
-            toIdx > fromIdx &&
-            fromIdx < arr.length - 2 &&
-            toIdx > 1
-          ) {
-            try {
-              chart.setVisibleLogicalRange({ from: fromIdx, to: toIdx })
-              syncedFromPeer = true
-            } catch {
-              /* fall through to default window */
-            }
-          }
-        }
-      }
-      if (!syncedFromPeer) {
-        chart.fitContent()
-        if (targetBars && arr.length > targetBars) {
-          const to = arr.length - 1 + rightPad
-          try {
-            chart.setVisibleLogicalRange({ from: to - targetBars, to })
-          } catch {
-            /* keep fitContent range if width is not measured yet */
-          }
-        }
-      }
+      fitChartViewportToLiveEdge(chart, arr, linkGroupRef.current, visibleBars, compact)
     }
 
     // OHLC legend overlay: hovered bar, or the last bar when not hovering.
@@ -1153,64 +1177,37 @@ export function ScalpChart({
           /* range no longer valid */
         }
       } else {
-        const targetBars = visibleBars ?? (compact ? COMPACT_VISIBLE_BARS : undefined)
-        const rightPad = compact ? COMPACT_RIGHT_PAD : DESKTOP_RIGHT_PAD
-        let syncedFromPeer = false
-        const lg = linkGroupRef.current
-        if (lg && currentChart.dataLayer?.length > 0) {
-          const peer = lg
-            .members()
-            .find((m) => m !== currentChart && (m.dataLayer?.length ?? 0) > 0)
-          if (peer) {
-            const peerRange = peer.getVisibleLogicalRange()
-            const fromTime = peer.dataLayer.indexToTimeFloat(peerRange.from)
-            const toTime = peer.dataLayer.indexToTimeFloat(peerRange.to)
-            const fromIdx = currentChart.dataLayer.timeToIndexFloat(fromTime)
-            const toIdx = currentChart.dataLayer.timeToIndexFloat(toTime)
-            if (
-              Number.isFinite(fromIdx) &&
-              Number.isFinite(toIdx) &&
-              toIdx > fromIdx &&
-              fromIdx < arr.length - 2 &&
-              toIdx > 1
-            ) {
-              try {
-                currentChart.setVisibleLogicalRange({ from: fromIdx, to: toIdx })
-                syncedFromPeer = true
-              } catch {
-                /* fall through to default window */
-              }
-            }
-          }
-        }
-        if (!syncedFromPeer) {
-          currentChart.fitContent()
-          if (targetBars && arr.length > targetBars) {
-            const to = arr.length - 1 + rightPad
-            try {
-              currentChart.setVisibleLogicalRange({ from: to - targetBars, to })
-            } catch {
-              /* keep fitContent range if width is not measured yet */
-            }
-          }
-        }
+        fitChartViewportToLiveEdge(currentChart, arr, linkGroupRef.current, visibleBars, compact)
       }
       renderLegendRef.current()
     }
 
     let consecutiveErrors = 0
+    let staleDayRetries = 0
+    let hiddenAtMs: number | null =
+      typeof document !== 'undefined' && document.hidden ? Date.now() : null
+
+    const isHistoryStaleForToday = () => {
+      const todayIst = istDateStr()
+      const d = tradingDateRef.current
+      if (!hasHistory) return true
+      if (!d || d >= todayIst) return false
+      const cur = currentBucketRef.current
+      const liveHasToday = cur != null && istDateStr(cur - IST_OFFSET) >= todayIst
+      return liveHasToday || isWeekdayAfterOpenIst()
+    }
 
     const reconcile = async (): Promise<boolean> => {
       if (disposed || inflight) return false
       if (typeof document !== 'undefined' && document.hidden) return false
       inflight = true
       try {
-        const d = await scalpingApi.getHistory(
-          symbol,
-          exchange,
-          interval,
-          hasHistory ? tradingDateRef.current || undefined : undefined
-        )
+        const todayIst = istDateStr()
+        // Never pin `date=` to a prior session; if initial load got yesterday
+        // (e.g. stale broker node), omit `date` so we recover today's bars.
+        const requestDate =
+          hasHistory && tradingDateRef.current === todayIst ? tradingDateRef.current : undefined
+        const d = await scalpingApi.getHistory(symbol, exchange, interval, requestDate)
         if (disposed || d.status !== 'success') {
           consecutiveErrors += 1
           return true
@@ -1218,7 +1215,14 @@ export function ScalpChart({
         consecutiveErrors = 0
         const fetched = (d.candles || []).filter(isValidOhlc).map(normalizeCandle)
         if (!fetched.length) return false
+        const prevDate = tradingDateRef.current
         if (d.date) tradingDateRef.current = d.date
+        const dateAdvanced = Boolean(d.date && prevDate && d.date > prevDate)
+        if (d.date && d.date >= todayIst) {
+          staleDayRetries = 0
+        } else if (isHistoryStaleForToday()) {
+          staleDayRetries += 1
+        }
 
         if (!hasHistory) {
           const curBucket = currentBucketRef.current
@@ -1236,16 +1240,26 @@ export function ScalpChart({
           hasHistory = true
           readyRef.current = true
           setStatus('')
+          chartRef.current?.setAutoScale?.(true)
           applyModel(false)
           return false
         }
 
         const cur = currentBucketRef.current
-        const completed = cur == null ? fetched : fetched.filter((k) => k.time < cur)
+        const sec = intervalSecRef.current
+        const wallNowBucket =
+          Math.floor((Math.floor(Date.now() / 1000) + IST_OFFSET) / sec) * sec
         const wasSparse = candlesRef.current.size <= 1
         let changed = false
-        for (const k of completed) {
+        let addedBars = 0
+        for (const k of fetched) {
           const prev = candlesRef.current.get(k.time)
+          const isCompletedOrGap =
+            cur == null ||
+            k.time < cur ||
+            (k.time === cur && cur < wallNowBucket) ||
+            (!prev && k.time > cur)
+          if (!isCompletedOrGap) continue
           if (
             !prev ||
             prev.open !== k.open ||
@@ -1254,11 +1268,20 @@ export function ScalpChart({
             prev.close !== k.close ||
             prev.volume !== k.volume
           ) {
+            if (!prev) addedBars += 1
             candlesRef.current.set(k.time, { ...k })
             changed = true
           }
         }
-        if (changed) applyModel(!wasSparse)
+        const maxFetched = fetched[fetched.length - 1].time
+        if (currentBucketRef.current == null || maxFetched > currentBucketRef.current) {
+          currentBucketRef.current = maxFetched
+        }
+        if (changed) {
+          const snapToLive = wasSparse || dateAdvanced || addedBars >= 3
+          if (snapToLive) chartRef.current?.setAutoScale?.(true)
+          applyModel(!snapToLive)
+        }
         return false
       } catch {
         consecutiveErrors += 1
@@ -1269,14 +1292,62 @@ export function ScalpChart({
     }
 
     const schedule = (isErrorRetry = false) => {
-      const delay = isErrorRetry
-        ? Math.min(45_000, 2_500 * 2 ** Math.min(Math.max(0, consecutiveErrors - 1), 4)) +
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      let delay: number
+      if (isErrorRetry) {
+        delay =
+          Math.min(45_000, 2_500 * 2 ** Math.min(Math.max(0, consecutiveErrors - 1), 4)) +
           Math.random() * 1_000
-        : 45_000 + Math.random() * 15_000
+      } else if (isHistoryStaleForToday()) {
+        const cur = currentBucketRef.current
+        const liveHasToday = cur != null && istDateStr(cur - IST_OFFSET) >= istDateStr()
+        const base = liveHasToday ? 5_000 : 10_000
+        delay =
+          Math.min(45_000, base * 2 ** Math.min(staleDayRetries, liveHasToday ? 2 : 3)) +
+          Math.random() * 1_500
+      } else {
+        delay = 45_000 + Math.random() * 15_000
+      }
       timer = setTimeout(async () => {
         const hadErr = await reconcile()
         if (!disposed) schedule(hadErr)
       }, delay)
+    }
+
+    const triggerResumeSync = () => {
+      if (disposed || document.hidden || !readyRef.current) return
+      const hiddenDuration = hiddenAtMs != null ? Date.now() - hiddenAtMs : 0
+      hiddenAtMs = null
+      if (hiddenDuration < 10_000 && !isHistoryStaleForToday()) return
+      staleDayRetries = 0
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      timer = setTimeout(async () => {
+        const hadErr = await reconcile()
+        if (!disposed) schedule(hadErr)
+      }, 150 + Math.random() * 350)
+    }
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        hiddenAtMs = Date.now()
+        return
+      }
+      triggerResumeSync()
+    }
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) triggerResumeSync()
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pageshow', onPageShow)
     }
 
     scalpingApi
@@ -1323,6 +1394,12 @@ export function ScalpChart({
       disposed = true
       readyRef.current = false
       if (timer) clearTimeout(timer)
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('pageshow', onPageShow)
+      }
     }
   }, [symbol, exchange, interval, enabled])
 
