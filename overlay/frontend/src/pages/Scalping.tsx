@@ -110,7 +110,6 @@ const ARMED_STORAGE_KEY = 'scalping.armed'
 const CHART_TF_STORAGE_KEY = 'scalping.chartTf'
 const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
 const OI_PROFILE_STORAGE_KEY = 'oa-scalp-oi-profile'
-const VOL_CANDLES_STORAGE_KEY = 'oa-scalp-vol-candles'
 const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
 
 type ScalpingExchange = 'NSE' | 'BSE' | 'NFO' | 'BFO' | 'MCX' | 'CDS'
@@ -171,15 +170,6 @@ function loadChartTf(): string {
     // ignore storage failures
   }
   return '1m'
-}
-
-function loadVolCandles(): boolean {
-  try {
-    const v = localStorage.getItem(VOL_CANDLES_STORAGE_KEY)
-    return v === null ? true : v === '1'
-  } catch {
-    return true
-  }
 }
 
 function loadIndexLevels(): boolean {
@@ -279,7 +269,6 @@ export default function Scalping() {
   const [chartTheme, setChartTheme] = useState<ScalpThemeId>(loadScalpThemeId)
   const [showIndexLevels, setShowIndexLevels] = useState<boolean>(loadIndexLevels)
   const [showOiProfile, setShowOiProfile] = useState<boolean>(loadOiProfile)
-  const [showVolCandles, setShowVolCandles] = useState<boolean>(loadVolCandles)
   const [predefSlOn, setPredefSlOn] = useState(false)
   const [predefSlValue, setPredefSlValue] = useState('')
   const [predefSlUnit, setPredefSlUnit] = useState<'PTS' | 'PCT'>('PTS')
@@ -323,14 +312,6 @@ export default function Scalping() {
       // ignore storage failures
     }
   }, [showOiProfile])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(VOL_CANDLES_STORAGE_KEY, showVolCandles ? '1' : '0')
-    } catch {
-      // ignore storage failures
-    }
-  }, [showVolCandles])
 
   useEffect(() => {
     saveGamepadBindings(bindings)
@@ -1877,20 +1858,6 @@ export default function Scalping() {
             </button>
           )}
 
-          <button
-            type="button"
-            aria-pressed={showVolCandles}
-            onClick={() => setShowVolCandles((v) => !v)}
-            title="Volume Candles: candle width & shading scale by live volume vs prior 20 bars (F&O / Equity)"
-            className={`h-7 rounded border px-2 font-mono text-[11px] font-semibold transition-colors ${
-              showVolCandles
-                ? 'border-[#4EDEA3]/50 bg-[#3C4A42]/50 text-[#4EDEA3]'
-                : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:border-[#4EDEA3]/50 hover:text-[#DFE2EB]'
-            }`}
-          >
-            VolC
-          </button>
-
           <ChartThemePicker value={chartTheme} onChange={setChartTheme} />
         </div>
 
@@ -2186,7 +2153,6 @@ export default function Scalping() {
                   onDrawToolChange={setDrawTool}
                   drawApiRef={singleDrawApiRef}
                   themeId={chartTheme}
-                  volumeCandles={showVolCandles}
                 />
               </div>
             </section>
@@ -2352,7 +2318,6 @@ export default function Scalping() {
                     onDrawToolChange={setDrawTool}
                     drawApiRef={ceDrawApiRef}
                     themeId={chartTheme}
-                    volumeCandles={showVolCandles}
                   />
                 </div>
               </section>
@@ -2743,7 +2708,6 @@ export default function Scalping() {
                     onDrawToolChange={setDrawTool}
                     drawApiRef={peDrawApiRef}
                     themeId={chartTheme}
-                    volumeCandles={showVolCandles}
                   />
                 </div>
               </section>

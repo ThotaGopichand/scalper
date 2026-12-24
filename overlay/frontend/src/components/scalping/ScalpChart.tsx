@@ -60,15 +60,6 @@ import { getScalpTheme, type ScalpThemeId } from '@/lib/scalpingThemes'
 import { buildChartTheme, quietVolumeStyle } from '@/lib/trading/chartTheme'
 import { buildChartLegend, legendHtml } from '@/lib/trading/legend'
 import { volumePoint } from '@/lib/trading/volumeSettings'
-import {
-  allocateScalpVolKey,
-  clearSeriesRvolMap,
-  computeCausalRvolMap,
-  ensureScalpVolumeCandleRegistered,
-  SCALP_VOLUME_CANDLE_TYPE,
-  setSeriesRvolMap,
-  updateTailCausalRvol,
-} from '@/lib/volumeCandles'
 import { useThemeStore } from '@/stores/themeStore'
 
 // Matches the IST shift the backend bakes into bar times so live bars line up
@@ -334,7 +325,6 @@ export function ScalpChart({
   drawApiRef,
   themeId = 'vega',
   hideVolume = false,
-  volumeCandles = false,
   hideTimeAxis = false,
   hideLegend = false,
   priceAxisWidth,
@@ -378,7 +368,6 @@ export function ScalpChart({
   drawApiRef?: MutableRefObject<{ undo: () => void; clearAll: () => void } | null>
   themeId?: ScalpThemeId
   hideVolume?: boolean
-  volumeCandles?: boolean
   hideTimeAxis?: boolean
   hideLegend?: boolean
   priceAxisWidth?: number
@@ -402,10 +391,6 @@ export function ScalpChart({
   const syncingDrawToolRef = useRef(false)
   const candleRef = useRef<SeriesApi | null>(null)
   const volRef = useRef<SeriesApi | null>(null)
-  const volCandleKeyRef = useRef<string | null>(null)
-  const rvolMapRef = useRef<Map<number, number>>(new Map())
-  const volumeCandlesRef = useRef<boolean>(volumeCandles)
-  volumeCandlesRef.current = volumeCandles
   const priceLinesRef = useRef<IPrimitive[]>([])
   const indexLevelsPrimRef = useRef<{
     bg: NiftyLevelsPrimitive
@@ -548,17 +533,9 @@ export function ScalpChart({
       ariaLabel: `${symbol} ${exchange} price chart`,
     })
     chart.setDataContext({ symbol, exchange, interval })
-    ensureScalpVolumeCandleRegistered()
-    const volKey = volCandleKeyRef.current ?? allocateScalpVolKey()
-    volCandleKeyRef.current = volKey
     const candle = chart.addSeries('candlestick', {
       priceFormat: { type: 'price', precision: decimals, minMove: 10 ** -decimals },
     })
-    candle.applyOptions?.({ scalpVolKey: volKey } as Record<string, unknown>)
-    if (volumeCandlesRef.current && hasVolume(exchange) && typeof chart.setSeriesType === 'function') {
-      chart.setSeriesType(candle, SCALP_VOLUME_CANDLE_TYPE)
-      candle.applyOptions?.({ scalpVolKey: volKey } as Record<string, unknown>)
-    }
     // '' is the hidden overlay scale: the histogram sits under the candles and
     // draws no axis of its own, pinned to the bottom fifth.
     const vol = chart.addSeries('histogram', {
@@ -1065,9 +1042,6 @@ export function ScalpChart({
     // immediately so the canvas never blanks out waiting for a history refetch.
     if (loadedModelKeyRef.current === modelKey && sortedRef.current.length > 0) {
       const existing = sortedRef.current
-      const rvolMap = computeCausalRvolMap(existing, IST_OFFSET)
-      rvolMapRef.current = rvolMap
-      setSeriesRvolMap(volKey, rvolMap)
       candle.setData(existing.map(toBar))
       vol.setData(existing.map((k, i) => volumeBar(k, existing[i - 1]?.close)))
       applyInitialViewport(existing)
@@ -1077,7 +1051,6 @@ export function ScalpChart({
 
     return () => {
       for (const off of unsubs) off()
-      clearSeriesRvolMap(volKey)
       draggingRef.current = null
       lineByIdRef.current.clear()
       hoveredTimeRef.current = null
@@ -1155,9 +1128,6 @@ export function ScalpChart({
     readyRef.current = false
     loadedModelKeyRef.current = modelKey
     chart.setDataContext({ symbol, exchange, interval })
-    const emptyRvol = new Map<number, number>()
-    rvolMapRef.current = emptyRvol
-    if (volCandleKeyRef.current) setSeriesRvolMap(volCandleKeyRef.current, emptyRvol)
     candle.setData([])
     vol.setData([])
     setStatus('loading...')
@@ -1172,9 +1142,6 @@ export function ScalpChart({
       const idxMap = new Map<number, number>()
       arr.forEach((k, i) => idxMap.set(k.time, i))
       idxByTimeRef.current = idxMap
-      const rvolMap = computeCausalRvolMap(arr, IST_OFFSET)
-      rvolMapRef.current = rvolMap
-      if (volCandleKeyRef.current) setSeriesRvolMap(volCandleKeyRef.current, rvolMap)
 
       const range = preserveRange ? currentChart.getVisibleLogicalRange() : null
       currentCandle.setData(arr.map(toBar))
@@ -1377,19 +1344,6 @@ export function ScalpChart({
     if (!vol) return
     vol.applyOptions({ visible: hasVolume(exchange) && !hideVolume })
   }, [exchange, hideVolume])
-
-  useEffect(() => {
-    const chart = chartRef.current
-    const candle = candleRef.current
-    if (!chart || !candle || typeof chart.setSeriesType !== 'function') return
-    ensureScalpVolumeCandleRegistered()
-    const targetType =
-      volumeCandles && hasVolume(exchange) ? SCALP_VOLUME_CANDLE_TYPE : 'candlestick'
-    chart.setSeriesType(candle, targetType)
-    if (volCandleKeyRef.current) {
-      candle.applyOptions?.({ scalpVolKey: volCandleKeyRef.current } as Record<string, unknown>)
-    }
-  }, [exchange, volumeCandles])
 
   // Snap back to the default live-edge bar window when the host triggers alignNonce.
   useEffect(() => {
@@ -1847,7 +1801,6 @@ export function ScalpChart({
       arr[arr.length - 1] = bar
     }
 
-    updateTailCausalRvol(rvolMapRef.current, arr, IST_OFFSET)
     candle.update(toBar(bar))
     vol.update(volumeBar(bar, arr[arr.length - 2]?.close))
     renderLegendRef.current()

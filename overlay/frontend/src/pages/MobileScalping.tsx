@@ -80,7 +80,6 @@ const CHART_TF_STORAGE_KEY = 'scalping.chartTf'
 const SPLIT_STORAGE_KEY = 'scalping.mobile.split'
 const ZEN_STORAGE_KEY = 'scalping.mobile.zen'
 const VOL_STORAGE_KEY = 'scalping.mobile.vol'
-const VOL_CANDLES_STORAGE_KEY = 'oa-scalp-vol-candles'
 const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
 const OI_PROFILE_STORAGE_KEY = 'oa-scalp-oi-profile'
 const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
@@ -193,9 +192,6 @@ export default function MobileScalping() {
   const [layoutMode, setLayoutMode] = useState<MobileLayoutMode>(loadLayoutMode)
   const [zenMode, setZenMode] = useState<boolean>(() => loadBool(ZEN_STORAGE_KEY, false))
   const [showVolume, setShowVolume] = useState<boolean>(() => loadBool(VOL_STORAGE_KEY, true))
-  const [showVolCandles, setShowVolCandles] = useState<boolean>(() =>
-    loadBool(VOL_CANDLES_STORAGE_KEY, true)
-  )
   const [showIndexLevels, setShowIndexLevels] = useState<boolean>(() =>
     loadBool(INDEX_LEVELS_STORAGE_KEY, true)
   )
@@ -275,14 +271,6 @@ export default function MobileScalping() {
       // ignore storage failures
     }
   }, [showVolume])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(VOL_CANDLES_STORAGE_KEY, showVolCandles ? '1' : '0')
-    } catch {
-      // ignore storage failures
-    }
-  }, [showVolCandles])
 
   useEffect(() => {
     try {
@@ -1546,21 +1534,8 @@ export default function MobileScalping() {
                     : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
                 }`}
               >
-                <BarChart2 className="hidden h-3 w-3 min-[390px]:inline" />
+                <BarChart2 className="h-3 w-3" />
                 Vol
-              </button>
-              <button
-                type="button"
-                aria-pressed={showVolCandles}
-                onClick={() => setShowVolCandles((v) => !v)}
-                title="Volume Candles: candle width & shading scale by live volume vs prior 20 bars"
-                className={`inline-flex h-7 items-center rounded border px-1.5 font-mono text-[10px] font-semibold transition-colors ${
-                  showVolCandles
-                    ? 'border-[#4EDEA3]/50 bg-[#3C4A42]/40 text-[#4EDEA3]'
-                    : 'border-[#2D3137] bg-[#1C2026] text-[#86948A]'
-                }`}
-              >
-                VolC
               </button>
               {splitMode && (
                 <button
@@ -2038,7 +2013,6 @@ export default function MobileScalping() {
                     compact
                     priceAxisWidth={46}
                     hideVolume={!showVolume}
-                    volumeCandles={showVolCandles}
                     themeId={chartTheme}
                     linkGroup={
                       maximizedPane === null && splitMode ? chartLinkGroup : null
