@@ -57,6 +57,54 @@ EMIT_THROTTLE_SEC = 0.25  # responsive chart SL updates on step advances
 EXIT_RETRY_COOLDOWN_SEC = 3.0  # throttle retries for a leg whose exit keeps failing
 SUBSCRIBE_MODE = "LTP"
 
+_RealLock = getattr(_real_threading, "Lock", threading.Lock)
+_RealEvent = getattr(_real_threading, "Event", threading.Event)
+_RealThread = getattr(_real_threading, "Thread", threading.Thread)
+
+
+def _off_hub_under_eventlet() -> bool:
+    is_patched = getattr(_real_threading, "is_monkey_patched", None)
+    on_hub = getattr(_real_threading, "on_hub_thread", None)
+    return bool(
+        callable(is_patched) and is_patched("thread") and callable(on_hub) and not on_hub()
+    )
+
+
+def _spawn_worker(target, *, args=(), name: str | None = None) -> None:
+    """Spawn a daemon worker safely from either the eventlet hub or a real OS thread."""
+    def _start_green() -> None:
+        threading.Thread(target=target, args=args, name=name, daemon=True).start()
+
+    if _off_hub_under_eventlet():
+        submit = getattr(_real_threading, "submit_to_hub", None)
+        hub_running = getattr(_real_threading, "hub_worker_running", None)
+        if callable(submit) and (not callable(hub_running) or hub_running()):
+            try:
+                submit(_start_green)
+                return
+            except Exception as exc:
+                logger.debug("submit_to_hub worker spawn fallback (%s): %s", name, exc)
+        _RealThread(target=target, args=args, name=name, daemon=True).start()
+        return
+
+    _start_green()
+
+
+def _emit_socketio(event: str, payload: dict) -> None:
+    """Emit a Socket.IO event without touching eventlet locks from a real OS thread."""
+    def _send() -> None:
+        from extensions import socketio
+
+        socketio.emit(event, payload)
+
+    if _off_hub_under_eventlet():
+        submit = getattr(_real_threading, "submit_to_hub", None)
+        hub_running = getattr(_real_threading, "hub_worker_running", None)
+        if callable(submit) and (not callable(hub_running) or hub_running()):
+            submit(_send)
+            return
+    _send()
+
 
 def _slkey(symbol: str, exchange: str, product: str) -> str:
     return f"{exchange}:{symbol}:{product}"
@@ -190,7 +238,7 @@ class ScalpingRiskMonitor:
     """Singleton event-driven monitor for scalping SL / target / trailing stops."""
 
     _instance: ScalpingRiskMonitor | None = None
-    _singleton_lock = threading.Lock()
+    _singleton_lock = _RealLock()
 
     def __new__(cls) -> ScalpingRiskMonitor:
         with cls._singleton_lock:
@@ -234,15 +282,15 @@ class ScalpingRiskMonitor:
         # Background sync coalescing — sync() does blocking WS subscribe calls (up to
         # ~12s for the proxy ack), so it must NEVER run on a request thread.
         # request_sync() schedules it on a single daemon worker and coalesces repeats.
-        self._sync_lock = threading.Lock()
+        self._sync_lock = _RealLock()
         self._sync_pending = False
-        self._sync_thread: threading.Thread | None = None
+        self._sync_running = False
         self._rule_seen_at: dict[str, float] = {}
         self._risk_snap: dict[str, dict] = {}  # mode -> live daily -20% MTM snapshot
         self._risk_kill_inflight: set[str] = set()
         self._last_risk_kill_attempt: dict[str, float] = {}
-        self._reconcile_stop = threading.Event()
-        self._reconcile_thread: threading.Thread | None = None
+        self._reconcile_stop = _RealEvent()
+        self._reconcile_thread = None
         atexit.register(self.stop)
 
     # ------------------------------------------------------------------ lifecycle
@@ -254,28 +302,35 @@ class ScalpingRiskMonitor:
         """Schedule a reconcile on the background worker (NEVER blocks the caller).
 
         Coalesces bursts: if a sync is already running, just flag that another is
-        needed so it re-runs once. Safe to call from request threads.
+        needed so it re-runs once. Safe to call from request threads or real WS threads.
         """
         with self._sync_lock:
             self._sync_pending = True
-            if self._sync_thread is not None and self._sync_thread.is_alive():
+            if self._sync_running:
                 return
-            self._sync_thread = threading.Thread(
-                target=self._sync_worker, name="scalping-sync", daemon=True
-            )
-            self._sync_thread.start()
+            self._sync_running = True
+        try:
+            _spawn_worker(self._sync_worker, name="scalping-sync")
+        except Exception:
+            with self._sync_lock:
+                self._sync_running = False
+            raise
 
     def _sync_worker(self) -> None:
-        while True:
+        try:
+            while True:
+                with self._sync_lock:
+                    if not self._sync_pending:
+                        self._sync_running = False
+                        return
+                    self._sync_pending = False
+                try:
+                    self.sync()
+                except Exception as e:
+                    logger.exception("Scalping risk monitor sync error: %s", e)
+        finally:
             with self._sync_lock:
-                if not self._sync_pending:
-                    self._sync_thread = None
-                    return
-                self._sync_pending = False
-            try:
-                self.sync()
-            except Exception as e:
-                logger.exception("Scalping risk monitor sync error: %s", e)
+                self._sync_running = False
 
     def stop(self) -> None:
         """Tear down the feed subscription/connection (FD hygiene)."""
@@ -693,13 +748,11 @@ class ScalpingRiskMonitor:
             self._last_exit_attempt[key] = now
             self._exit_inflight.add(key)
             snapshot = dict(state)
-        worker = threading.Thread(
-            target=self._exit_worker,
+        _spawn_worker(
+            self._exit_worker,
             args=(key, snapshot, reason, ltp),
             name=f"scalping-exit-{snapshot.get('symbol')}",
-            daemon=True,
         )
-        worker.start()
 
     def _exit_worker(self, key: str, state: dict, reason: str | None, ltp: float) -> None:
         symbol = state["symbol"]
@@ -911,17 +964,7 @@ class ScalpingRiskMonitor:
             finally:
                 self._remove_sessions()
 
-        def _spawn() -> None:
-            threading.Thread(target=_job, name="scalping-risk-sync", daemon=True).start()
-
-        submit = getattr(_real_threading, "submit_to_hub", None)
-        if callable(submit):
-            try:
-                submit(_spawn)
-                return
-            except Exception as e:
-                logger.debug("submit_to_hub risk resync skipped: %s", e)
-        _spawn()
+        _spawn_worker(_job, name="scalping-risk-sync")
 
     def _dispatch_daily_risk_kill(self, mode: str, live_pnl: float) -> None:
         now = time.monotonic()
@@ -932,12 +975,11 @@ class ScalpingRiskMonitor:
                 return
             self._last_risk_kill_attempt[mode] = now
             self._risk_kill_inflight.add(mode)
-        threading.Thread(
-            target=self._daily_risk_kill_worker,
+        _spawn_worker(
+            self._daily_risk_kill_worker,
             args=(mode, live_pnl),
             name=f"scalping-risk-kill-{mode}",
-            daemon=True,
-        ).start()
+        )
 
     def _daily_risk_kill_worker(self, mode: str, live_pnl: float) -> None:
         try:
@@ -978,13 +1020,11 @@ class ScalpingRiskMonitor:
             self._last_index_exit_attempt[idxkey] = now
             self._index_exit_inflight.add(idxkey)
             snapshot = dict(trig)
-        worker = threading.Thread(
-            target=self._index_exit_worker,
+        _spawn_worker(
+            self._index_exit_worker,
             args=(idxkey, snapshot, reason, ltp),
             name=f"scalping-idx-exit-{snapshot.get('leg_symbol')}",
-            daemon=True,
         )
-        worker.start()
 
     def _index_exit_worker(self, idxkey: str, trig: dict, reason: str, ltp: float) -> None:
         symbol = trig["symbol"]
@@ -1145,9 +1185,7 @@ class ScalpingRiskMonitor:
             if wanted_again:
                 self._subscribe({symkey})
         try:
-            from extensions import socketio
-
-            socketio.emit(
+            _emit_socketio(
                 "scalping_index_trigger_update",
                 {
                     "symbol": symbol,
@@ -1196,13 +1234,11 @@ class ScalpingRiskMonitor:
             self._last_entry_attempt[entry_id] = now
             self._entry_inflight.add(entry_id)
             snapshot = dict(ent)
-        worker = threading.Thread(
-            target=self._entry_worker,
+        _spawn_worker(
+            self._entry_worker,
             args=(entry_id, snapshot, ltp),
             name=f"scalping-entry-{snapshot.get('symbol')}-{snapshot.get('option_type')}",
-            daemon=True,
         )
-        worker.start()
 
     def _entry_worker(self, entry_id: str, ent: dict, ltp: float) -> None:
         symbol = ent["symbol"]
@@ -1403,9 +1439,7 @@ class ScalpingRiskMonitor:
             if wanted_again:
                 self._subscribe({symkey})
         try:
-            from extensions import socketio
-
-            socketio.emit(
+            _emit_socketio(
                 "scalping_index_entry_update",
                 {
                     "entry_id": entry_id,
@@ -1420,7 +1454,7 @@ class ScalpingRiskMonitor:
                 },
             )
             if activated_trig is not None:
-                socketio.emit(
+                _emit_socketio(
                     "scalping_index_trigger_update",
                     {
                         "symbol": symbol,
@@ -1533,8 +1567,6 @@ class ScalpingRiskMonitor:
                     return
                 self._last_emit[key] = now
         try:
-            from extensions import socketio
-
             payload = {
                 "symbol": symbol or (state or {}).get("symbol"),
                 "exchange": exchange or (state or {}).get("exchange"),
@@ -1546,7 +1578,7 @@ class ScalpingRiskMonitor:
                 payload["target"] = state.get("target")
                 payload["highest_price"] = state.get("highest_price")
                 payload["lowest_price"] = state.get("lowest_price")
-            socketio.emit("scalping_sl_update", payload)
+            _emit_socketio("scalping_sl_update", payload)
         except Exception as e:
             logger.debug("scalping_sl_update emit failed: %s", e)
 

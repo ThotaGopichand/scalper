@@ -52,7 +52,8 @@ CHART_INTERVAL_TRADING_DAYS = {"1m": 1, "5m": 3, "15m": 9}
 _HISTORY_LIVE_TTL_SEC = 10.0
 _HISTORY_STALE_TTL_SEC = 2.0
 _HISTORY_PAST_TTL_SEC = 60.0
-_HISTORY_REPLICA_RETRIES = 3
+_HISTORY_REPLICA_RETRIES = 2
+_HISTORY_REPLICA_BUDGET_SEC = 7.0
 _HISTORY_CACHE_MAX = 128
 _history_cache_guard = threading.Lock()
 _history_cache: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
@@ -282,14 +283,16 @@ def _count_moving_bars(candles: list[dict]) -> int:
     )
 
 
-def _latest_day_flat_anomaly(candles: list[dict], exchange: str, min_run: int = 5) -> bool:
+def _latest_day_flat_anomaly(candles: list[dict], exchange: str, min_run: int = 8) -> bool:
     """Detect degraded broker replicas returning runs of identical flat doji bars.
 
     Some broker load-balanced nodes forward-fill intraday outages as long runs of
     ``O == H == L == C`` horizontal lines while peer nodes serve full OHLC bars.
-    Skip illiquid contracts (< 10 moving bars on the day) unless it's an index.
+    Triggers on long consecutive flat runs (>= ``min_run``) or medium flat runs
+    (>= 5) when over 35% of the latest session is flat, while sparing normal
+    quiet 5m/15m sessions and illiquid contracts (< 10 moving bars).
     """
-    if len(candles) < min_run:
+    if len(candles) < 5:
         return False
     is_index = exchange.upper().endswith("_INDEX")
     last_day = (
@@ -317,7 +320,9 @@ def _latest_day_flat_anomaly(candles: list[dict], exchange: str, min_run: int = 
         else:
             moving += 1
             cur_run = 0
-    return day_count >= min_run and max_run >= min_run and (is_index or moving >= 10)
+    if max_run >= min_run:
+        return day_count >= min_run and (is_index or moving >= 10)
+    return max_run >= 5 and moving < day_count * 0.65 and (is_index or moving >= 5)
 
 
 @scalping_bp.route("/scalping/api/history", methods=["GET"])
@@ -433,7 +438,10 @@ def chart_history():
         if is_degraded:
             best_score = (latest_date or "", _count_moving_bars(candles), len(candles))
             best_date, best_candles = latest_date, candles
+            retry_deadline = time.monotonic() + _HISTORY_REPLICA_BUDGET_SEC
             for attempt in range(_HISTORY_REPLICA_RETRIES):
+                if time.monotonic() >= retry_deadline:
+                    break
                 retry_start = (
                     (today_ist - timedelta(days=5)).strftime("%Y-%m-%d")
                     if (not best_candles and start_date == end_date == today_str and attempt >= 1)
