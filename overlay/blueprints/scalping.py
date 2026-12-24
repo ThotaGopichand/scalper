@@ -52,6 +52,7 @@ CHART_INTERVAL_TRADING_DAYS = {"1m": 1, "5m": 3, "15m": 9}
 _HISTORY_LIVE_TTL_SEC = 10.0
 _HISTORY_STALE_TTL_SEC = 2.0
 _HISTORY_PAST_TTL_SEC = 60.0
+_HISTORY_REPLICA_RETRIES = 3
 _HISTORY_CACHE_MAX = 128
 _history_cache_guard = threading.Lock()
 _history_cache: dict[tuple[str, str, str, str], tuple[float, dict]] = {}
@@ -275,6 +276,50 @@ def _build_chart_candles(rows: list, keep_days: int) -> tuple[str | None, list[d
     return latest_date, candles
 
 
+def _count_moving_bars(candles: list[dict]) -> int:
+    return sum(
+        1 for c in candles if not (c["open"] == c["high"] == c["low"] == c["close"])
+    )
+
+
+def _latest_day_flat_anomaly(candles: list[dict], exchange: str, min_run: int = 5) -> bool:
+    """Detect degraded broker replicas returning runs of identical flat doji bars.
+
+    Some broker load-balanced nodes forward-fill intraday outages as long runs of
+    ``O == H == L == C`` horizontal lines while peer nodes serve full OHLC bars.
+    Skip illiquid contracts (< 10 moving bars on the day) unless it's an index.
+    """
+    if len(candles) < min_run:
+        return False
+    is_index = exchange.upper().endswith("_INDEX")
+    last_day = (
+        datetime.fromtimestamp(candles[-1]["time"] - IST_OFFSET_SECONDS, tz=pytz.utc)
+        .astimezone(IST)
+        .date()
+    )
+    moving = 0
+    cur_run = 0
+    max_run = 0
+    day_count = 0
+    for c in candles:
+        c_day = (
+            datetime.fromtimestamp(c["time"] - IST_OFFSET_SECONDS, tz=pytz.utc)
+            .astimezone(IST)
+            .date()
+        )
+        if c_day != last_day:
+            continue
+        day_count += 1
+        if c["open"] == c["high"] == c["low"] == c["close"]:
+            cur_run += 1
+            if cur_run > max_run:
+                max_run = cur_run
+        else:
+            moving += 1
+            cur_run = 0
+    return day_count >= min_run and max_run >= min_run and (is_index or moving >= 10)
+
+
 @scalping_bp.route("/scalping/api/history", methods=["GET"])
 @check_session_validity
 def chart_history():
@@ -382,6 +427,45 @@ def chart_history():
             except Exception as exc:
                 logger.debug(f"scalping today-fallback skipped for {symbol}.{exchange}: {exc}")
 
+        # Heal degraded broker nodes returning all-zero rows or long flat-doji outage runs
+        # when healthy peer nodes hold real OHLC bars.
+        is_degraded = not candles or _latest_day_flat_anomaly(candles, exchange)
+        if is_degraded:
+            best_score = (latest_date or "", _count_moving_bars(candles), len(candles))
+            best_date, best_candles = latest_date, candles
+            for attempt in range(_HISTORY_REPLICA_RETRIES):
+                retry_start = (
+                    (today_ist - timedelta(days=5)).strftime("%Y-%m-%d")
+                    if (not best_candles and start_date == end_date == today_str and attempt >= 1)
+                    else start_date
+                )
+                try:
+                    ok_r, resp_r, _ = get_history(
+                        symbol=symbol,
+                        exchange=exchange,
+                        interval=interval,
+                        start_date=retry_start,
+                        end_date=end_date,
+                        api_key=api_key,
+                    )
+                except Exception as exc:
+                    logger.debug(f"scalping replica retry failed for {symbol}.{exchange}: {exc}")
+                    continue
+                if not ok_r or not isinstance(resp_r, dict):
+                    continue
+                r_rows = resp_r.get("data", []) or []
+                r_date, r_candles = _build_chart_candles(r_rows, keep_days)
+                if not r_candles:
+                    continue
+                r_score = (r_date or "", _count_moving_bars(r_candles), len(r_candles))
+                if r_score > best_score:
+                    best_score = r_score
+                    best_date, best_candles = r_date, r_candles
+                if not _latest_day_flat_anomaly(best_candles, exchange):
+                    break
+            latest_date, candles = best_date, best_candles
+            is_degraded = not candles or _latest_day_flat_anomaly(candles, exchange)
+
         payload = {
             "status": "success",
             "symbol": symbol,
@@ -390,10 +474,10 @@ def chart_history():
             "date": latest_date,
             "candles": candles,
         }
-        # Avoid caching stale yesterday-only payloads for the full 10s TTL during live market hours.
+        # Avoid caching stale yesterday-only or degraded flat-bar payloads for long.
         effective_ttl = (
             _HISTORY_STALE_TTL_SEC
-            if (not date_param and live_session and latest_date != today_str)
+            if (is_degraded or (not date_param and live_session and latest_date != today_str))
             else ttl
         )
         if candles:
