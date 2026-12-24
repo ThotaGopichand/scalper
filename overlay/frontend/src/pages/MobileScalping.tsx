@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart2, ChevronDown, Maximize2, Minimize2, X } from 'lucide-react'
+import { BarChart2, ChevronDown, HelpCircle, Maximize2, Minimize2, X } from 'lucide-react'
 import { createLinkGroup } from 'openalgo-charts'
 import {
   lazy,
@@ -21,6 +21,7 @@ import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/M
 import { type CapitalBuyLeg, PositionDrawer } from '@/components/scalping/PositionDrawer'
 import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
+import { ScalpingGuideDialog } from '@/components/scalping/ScalpingGuideDialog'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { newEntryId, SpotEntryDialog } from '@/components/scalping/SpotEntryDialog'
 import {
@@ -212,6 +213,7 @@ export default function MobileScalping() {
   useEffect(() => () => chartLinkGroup.destroy(), [chartLinkGroup])
   const [chainOpen, setChainOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [closingKeys, setClosingKeys] = useState<Set<string>>(() => new Set())
   const closingKeysRef = useRef<Set<string>>(new Set())
   const [closingAll, setClosingAll] = useState(false)
@@ -1474,6 +1476,15 @@ export default function MobileScalping() {
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
+              onClick={() => setGuideOpen(true)}
+              title="Risk Guard Rules"
+              aria-label="Risk Guard rules"
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#2D3137] bg-[#1C2026] text-[#4EDEA3] hover:bg-[#262A31]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setArmed((v) => !v)}
               className={`rounded border px-1.5 py-1 font-mono text-[10px] font-bold transition-colors ${
                 armed
@@ -2286,6 +2297,13 @@ export default function MobileScalping() {
         }
         onCancelAll={doCancelAll}
         onCloseAll={doCloseAll}
+      />
+
+      <ScalpingGuideDialog
+        open={guideOpen}
+        onOpenChange={setGuideOpen}
+        riskGuard={riskGuard}
+        compact
       />
 
       <MobileConfigDialog

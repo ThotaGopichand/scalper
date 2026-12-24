@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Gamepad2,
+  HelpCircle,
   ListChecks,
   Maximize2,
   SlidersHorizontal,
@@ -29,9 +30,14 @@ import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { GamepadConfigDialog } from '@/components/scalping/GamepadConfigDialog'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
-import { type CapitalBuyLeg, PositionDrawer } from '@/components/scalping/PositionDrawer'
+import {
+  type CapitalBuyLeg,
+  type DrawerTab,
+  PositionDrawer,
+} from '@/components/scalping/PositionDrawer'
 import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
+import { ScalpingGuideDialog } from '@/components/scalping/ScalpingGuideDialog'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { newEntryId, SpotEntryDialog } from '@/components/scalping/SpotEntryDialog'
 import { Button } from '@/components/ui/button'
@@ -249,6 +255,8 @@ export default function Scalping() {
   const [chartTf, setChartTf] = useState<string>(loadChartTf)
   const [alignNonce, setAlignNonce] = useState(0)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('positions')
+  const [guideOpen, setGuideOpen] = useState(false)
   const [closingKeys, setClosingKeys] = useState<Set<string>>(() => new Set())
   const closingKeysRef = useRef<Set<string>>(new Set())
   const [closingAll, setClosingAll] = useState(false)
@@ -1540,11 +1548,38 @@ export default function Scalping() {
     await submitOrder(targetSide, 'BUY')
   }, [armed, isSingle, singleLeg, positionRows, doCloseRow, submitOrder, ceLeg, peLeg])
 
-  // Global keyboard shortcuts (arrows + F6/F7)
+  const toggleDrawerTab = useCallback(
+    (targetTab: DrawerTab) => {
+      if (drawerOpen && drawerTab === targetTab) {
+        setDrawerOpen(false)
+      } else {
+        setDrawerTab(targetTab)
+        setDrawerOpen(true)
+      }
+    },
+    [drawerOpen, drawerTab]
+  )
+
+  const cycleDrawerTabs = useCallback(() => {
+    const order: DrawerTab[] = ['positions', 'orders', 'trades', 'capital']
+    if (!drawerOpen) {
+      setDrawerTab('positions')
+      setDrawerOpen(true)
+      return
+    }
+    const idx = order.indexOf(drawerTab)
+    setDrawerTab(order[(idx + 1) % order.length])
+  }, [drawerOpen, drawerTab])
+
+  // Global keyboard shortcuts (arrows + F6/F7 + P/O/T/C/chart hotkeys)
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (e.repeat) return
       if (e.key === 'Escape') {
+        if (guideOpen) {
+          setGuideOpen(false)
+          return
+        }
         if (armedEntryPick) {
           setArmedEntryPick(null)
           return
@@ -1578,6 +1613,80 @@ export default function Scalping() {
       ) {
         return
       }
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      const lower = e.key.toLowerCase()
+      if (lower === 'p') {
+        e.preventDefault()
+        toggleDrawerTab('positions')
+        return
+      }
+      if (lower === 'o') {
+        e.preventDefault()
+        toggleDrawerTab('orders')
+        return
+      }
+      if (lower === 't') {
+        e.preventDefault()
+        toggleDrawerTab('trades')
+        return
+      }
+      if (lower === 'c') {
+        e.preventDefault()
+        toggleDrawerTab('capital')
+        return
+      }
+      if (e.key === '?') {
+        e.preventDefault()
+        setGuideOpen((v) => !v)
+        return
+      }
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault()
+        if (isEquityExch) setEquityShares((q) => q + 1)
+        else setLots((n) => Math.min(MAX_LOTS, n + 1))
+        return
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault()
+        if (isEquityExch) setEquityShares((q) => Math.max(1, q - 1))
+        else setLots((n) => Math.max(1, n - 1))
+        return
+      }
+      if (e.key === '1') {
+        e.preventDefault()
+        setChartTf('1m')
+        return
+      }
+      if (e.key === '2') {
+        e.preventDefault()
+        setChartTf('5m')
+        return
+      }
+      if (e.key === '3') {
+        e.preventDefault()
+        setChartTf('15m')
+        return
+      }
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault()
+        setAlignNonce((n) => n + 1)
+        return
+      }
+      if (lower === 'm') {
+        e.preventDefault()
+        const target = isSingle ? 'SINGLE' : 'INDEX'
+        setMaximizedPane((cur) => (cur === target ? null : target))
+        return
+      }
+      if (lower === 's') {
+        e.preventDefault()
+        const s = stateRef.current
+        const targetLeg = s.segment !== 'OPTIONS' ? s.singleLeg : (s.ceLeg ?? s.peLeg)
+        if (targetLeg) openLegSL(targetLeg)
+        return
+      }
+
       const s = stateRef.current
       if (s.segment !== 'OPTIONS') {
         switch (e.key) {
@@ -1616,7 +1725,19 @@ export default function Scalping() {
           break
       }
     },
-    [submitOrder, doCloseAll, doCancelAll, armedEntryPick, drawTool, maximizedPane]
+    [
+      submitOrder,
+      doCloseAll,
+      doCancelAll,
+      armedEntryPick,
+      drawTool,
+      maximizedPane,
+      guideOpen,
+      toggleDrawerTab,
+      isEquityExch,
+      isSingle,
+      openLegSL,
+    ]
   )
 
   useEffect(() => {
@@ -1670,6 +1791,18 @@ export default function Scalping() {
         case 'next_slot':
           selectInstrumentSlot(1)
           break
+        case 'toggle_positions':
+          toggleDrawerTab('positions')
+          break
+        case 'cycle_drawer_tab':
+          cycleDrawerTabs()
+          break
+        case 'open_capital_tab':
+          toggleDrawerTab('capital')
+          break
+        case 'align_charts':
+          setAlignNonce((n) => n + 1)
+          break
       }
     },
     [
@@ -1684,6 +1817,8 @@ export default function Scalping() {
       closeSideLegs,
       doCloseAll,
       selectInstrumentSlot,
+      toggleDrawerTab,
+      cycleDrawerTabs,
     ]
   )
 
@@ -2052,6 +2187,17 @@ export default function Scalping() {
           >
             <Gamepad2 className="h-3.5 w-3.5" />
             {gamepad.connected ? (controllerArmed ? 'PAD ARMED' : 'PAD MUTED') : 'PAD'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            title="View Keyboard Shortcuts, Controller Bindings & Risk Guard Rules (?)"
+            aria-label="Shortcuts and Risk Guard rules"
+            className="inline-flex h-7 items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] px-2 font-mono text-[11px] font-semibold text-[#86948A] transition-colors hover:border-[#4EDEA3]/50 hover:text-[#DFE2EB]"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-[#4EDEA3]" />
+            <span className="hidden lg:inline">Rules</span>
           </button>
 
           {lastLatencyMs != null && (
@@ -2962,11 +3108,15 @@ export default function Scalping() {
 
         {/* Right: Keyboard Hint, Sound Toggle, Positions Drawer & Exit All */}
         <div className="flex items-center gap-2">
-          {!isSingle && (
-            <span className="hidden font-mono text-[10px] text-[#86948A] xl:inline">
-              ↑/↓ CE · →/← PE · F7 Cxl
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            title="Click or press ? for all shortcuts & Risk Guard rules"
+            className="hidden font-mono text-[10px] text-[#86948A] transition-colors hover:text-[#DFE2EB] xl:inline"
+          >
+            {!isSingle ? '↑/↓ CE · →/← PE · ' : ''}P Pos · C Cap · F7 Cxl ·{' '}
+            <span className="text-[#4EDEA3]">? Help</span>
+          </button>
           <Button
             type="button"
             variant="outline"
@@ -3007,6 +3157,8 @@ export default function Scalping() {
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
+        activeTab={drawerTab}
+        onTabChange={setDrawerTab}
         positionRows={positionRows}
         orders={scopedOrders}
         trades={scopedTrades}
@@ -3040,6 +3192,14 @@ export default function Scalping() {
         }
         onCancelAll={doCancelAll}
         onCloseAll={doCloseAll}
+      />
+
+      <ScalpingGuideDialog
+        open={guideOpen}
+        onOpenChange={setGuideOpen}
+        riskGuard={riskGuard}
+        bindings={bindings}
+        onOpenGamepadConfig={() => setControllerDialogOpen(true)}
       />
 
       <GamepadConfigDialog

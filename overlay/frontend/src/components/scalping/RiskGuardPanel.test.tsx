@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { RiskLockBanner } from './RiskGuardPanel'
+import { DEFAULT_GAMEPAD_BINDINGS } from '@/lib/scalpingGamepad'
 import type { ScalpingRiskGuardState } from '@/types/scalping'
+import { RiskLockBanner } from './RiskGuardPanel'
+import { ScalpingGuideDialog } from './ScalpingGuideDialog'
 
 const baseRisk: ScalpingRiskGuardState = {
   trade_date: '2026-12-18',
@@ -41,5 +43,22 @@ describe('RiskLockBanner', () => {
     )
     expect(screen.getByRole('alert').textContent).toContain('TRADING LOCKED TODAY')
     expect(screen.getByRole('alert').textContent).toContain('3 consecutive losses >= 2% of capital')
+  })
+})
+
+describe('ScalpingGuideDialog', () => {
+  it('displays Risk Guard rules, live thresholds, keyboard shortcuts, and controller bindings', () => {
+    render(
+      <ScalpingGuideDialog
+        open
+        onOpenChange={() => {}}
+        riskGuard={{ ...baseRisk, consecutive_losses: 1 }}
+        bindings={DEFAULT_GAMEPAD_BINDINGS}
+      />
+    )
+    expect(screen.getByText(/ACTIVE · Streak 1\/3/)).toBeTruthy()
+    expect(screen.getByText('Toggle Positions tab')).toBeTruthy()
+    expect(screen.getByText('Toggle Capital, Buying Power & Charges tab')).toBeTruthy()
+    expect(screen.getByText('Toggle Positions Drawer')).toBeTruthy()
   })
 })

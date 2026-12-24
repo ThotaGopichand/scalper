@@ -67,13 +67,15 @@ export interface CapitalBuyLeg {
   isFutures?: boolean
 }
 
-type DrawerTab = 'positions' | 'orders' | 'trades' | 'capital'
+export type DrawerTab = 'positions' | 'orders' | 'trades' | 'capital'
 type OrdersFilter = 'all' | 'complete' | 'issues'
 type TradesView = 'trades' | 'summary' | 'fills'
 
 interface PositionDrawerProps {
   open: boolean
   onClose: () => void
+  activeTab?: DrawerTab
+  onTabChange?: (tab: DrawerTab) => void
   positionRows: ScalpingPositionRow[]
   orders: DrawerOrderRow[]
   trades: DrawerTradeRow[]
@@ -229,6 +231,8 @@ function loadBrokerageRate(brokerName?: string | null): BrokerageRate {
 export function PositionDrawer({
   open,
   onClose,
+  activeTab,
+  onTabChange,
   positionRows,
   orders,
   trades,
@@ -249,7 +253,13 @@ export function PositionDrawer({
   onRefreshFunds,
   capitalBuyLegs,
 }: PositionDrawerProps) {
-  const [tab, setTab] = useState<DrawerTab>('positions')
+  const [internalTab, setInternalTab] = useState<DrawerTab>('positions')
+  const tab = activeTab ?? internalTab
+  const selectTab = (next: DrawerTab) => {
+    if (onTabChange) onTabChange(next)
+    else setInternalTab(next)
+    if (next === 'capital') onRefreshFunds?.()
+  }
   const [ordersFilter, setOrdersFilter] = useState<OrdersFilter>('all')
   const [tradesView, setTradesView] = useState<TradesView>('trades')
   const [brokerageRate, setBrokerageRate] = useState<BrokerageRate>(() =>
@@ -378,7 +388,7 @@ export function PositionDrawer({
         <div className="grid grid-cols-4 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
           <button
             type="button"
-            onClick={() => setTab('positions')}
+            onClick={() => selectTab('positions')}
             className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
               tab === 'positions'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
@@ -389,7 +399,7 @@ export function PositionDrawer({
           </button>
           <button
             type="button"
-            onClick={() => setTab('orders')}
+            onClick={() => selectTab('orders')}
             className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
               tab === 'orders'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
@@ -400,7 +410,7 @@ export function PositionDrawer({
           </button>
           <button
             type="button"
-            onClick={() => setTab('trades')}
+            onClick={() => selectTab('trades')}
             className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
               tab === 'trades'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
@@ -411,10 +421,7 @@ export function PositionDrawer({
           </button>
           <button
             type="button"
-            onClick={() => {
-              setTab('capital')
-              onRefreshFunds?.()
-            }}
+            onClick={() => selectTab('capital')}
             className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
               tab === 'capital'
                 ? 'bg-[#262A31] text-[#4EDEA3]'

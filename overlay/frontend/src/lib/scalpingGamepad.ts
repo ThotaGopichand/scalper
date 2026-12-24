@@ -17,6 +17,10 @@ export type GamepadActionId =
   | 'lots_dec'
   | 'prev_slot'
   | 'next_slot'
+  | 'toggle_positions'
+  | 'cycle_drawer_tab'
+  | 'open_capital_tab'
+  | 'align_charts'
 
 export type GamepadBindings = Record<number, GamepadActionId>
 
@@ -46,6 +50,10 @@ export const GAMEPAD_ACTIONS: readonly GamepadActionMeta[] = [
   { id: 'lots_dec', label: 'Active Lots -1', category: 'control' },
   { id: 'prev_slot', label: 'Previous Instrument Slot', category: 'control' },
   { id: 'next_slot', label: 'Next Instrument Slot', category: 'control' },
+  { id: 'toggle_positions', label: 'Toggle Positions Drawer', category: 'control' },
+  { id: 'cycle_drawer_tab', label: 'Cycle Drawer Tabs (Pos/Ord/Trd/Cap)', category: 'control' },
+  { id: 'open_capital_tab', label: 'Open Capital & Charges Tab', category: 'control' },
+  { id: 'align_charts', label: 'Align All Charts to Latest', category: 'control' },
 ] as const
 
 export const DEFAULT_GAMEPAD_BINDINGS: GamepadBindings = {
@@ -55,7 +63,10 @@ export const DEFAULT_GAMEPAD_BINDINGS: GamepadBindings = {
   3: 'exit_all',
   4: 'buy_ce',
   5: 'buy_pe',
+  8: 'toggle_positions',
   9: 'toggle_arm',
+  10: 'align_charts',
+  11: 'cycle_drawer_tab',
   12: 'lots_inc',
   13: 'lots_dec',
   14: 'prev_slot',
@@ -80,6 +91,10 @@ const ALWAYS_ACTIVE_WHEN_MUTED = new Set<GamepadActionId>([
   'lots_dec',
   'prev_slot',
   'next_slot',
+  'toggle_positions',
+  'cycle_drawer_tab',
+  'open_capital_tab',
+  'align_charts',
 ])
 
 const VALID_ACTIONS = new Set<GamepadActionId>(GAMEPAD_ACTIONS.map((a) => a.id))
