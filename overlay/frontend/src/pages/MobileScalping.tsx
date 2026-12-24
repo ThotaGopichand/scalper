@@ -18,7 +18,7 @@ import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
-import { PositionDrawer } from '@/components/scalping/PositionDrawer'
+import { type CapitalBuyLeg, PositionDrawer } from '@/components/scalping/PositionDrawer'
 import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
@@ -180,6 +180,7 @@ function buildLeg(
 
 export default function MobileScalping() {
   const apiKey = useAuthStore((s) => s.apiKey)
+  const brokerName = useAuthStore((s) => s.user?.broker)
   const appMode = useThemeStore((s) => s.appMode)
   const queryClient = useQueryClient()
 
@@ -682,6 +683,51 @@ export default function MobileScalping() {
     lockReason: riskLockReason,
     refreshRiskGuard,
   } = useScalpingRiskGuard(appMode)
+
+  const fundsQuery = useQuery({
+    queryKey: ['scalping', 'funds', appMode, apiKey],
+    queryFn: async () => {
+      if (!apiKey) return null
+      const res = await tradingApi.getFunds(apiKey)
+      const d = res.data as Record<string, unknown> | undefined
+      if (!d) return null
+      return {
+        availablecash: Number(d.availablecash) || 0,
+        utiliseddebits: Number(d.utiliseddebits) || 0,
+        collateral: Number(d.collateral) || 0,
+      }
+    },
+    enabled: drawerOpen && Boolean(apiKey),
+    staleTime: 5_000,
+    refetchOnWindowFocus: false,
+  })
+
+  const capitalBuyLegs = useMemo<CapitalBuyLeg[]>(() => {
+    const out: CapitalBuyLeg[] = []
+    if (ceLeg) {
+      out.push({
+        label: `${ceLeg.strike ?? ''} CE`.trim(),
+        side: 'CE',
+        symbol: ceLeg.symbol,
+        exchange: ceLeg.exchange,
+        ltp: ceTick?.ltp ?? null,
+        lotsize: ceLeg.lotsize,
+        selectedUnits: lots,
+      })
+    }
+    if (peLeg) {
+      out.push({
+        label: `${peLeg.strike ?? ''} PE`.trim(),
+        side: 'PE',
+        symbol: peLeg.symbol,
+        exchange: peLeg.exchange,
+        ltp: peTick?.ltp ?? null,
+        lotsize: peLeg.lotsize,
+        selectedUnits: lots,
+      })
+    }
+    return out
+  }, [ceLeg, peLeg, ceTick?.ltp, peTick?.ltp, lots])
   const {
     triggerMap,
     setIndexTrigger,
@@ -2213,6 +2259,19 @@ export default function MobileScalping() {
         mtm={mtm}
         closingKeys={closingKeys}
         closingAll={closingAll}
+        brokerName={brokerName}
+        appMode={appMode}
+        funds={
+          fundsQuery.data
+            ? {
+                ...fundsQuery.data,
+                openingCapital: riskGuard?.opening_capital ?? null,
+              }
+            : null
+        }
+        fundsLoading={fundsQuery.isFetching}
+        onRefreshFunds={() => void fundsQuery.refetch()}
+        capitalBuyLegs={capitalBuyLegs}
         onCloseRow={doCloseRow}
         onCloseHalf={doCloseHalf}
         onBreakevenSL={doBreakevenSL}

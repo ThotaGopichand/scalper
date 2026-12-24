@@ -336,4 +336,69 @@ describe('PositionDrawer formatting and tabs', () => {
     expect(scorecard.textContent).toContain('1W/0L')
     expect(scorecard.textContent).toContain('100%')
   })
+
+  it('renders Capital & Charges tab with margin left, max lots affordable, and 0/20 brokerage toggle', () => {
+    const onRefreshFunds = vi.fn()
+    render(
+      <PositionDrawer
+        open
+        onClose={vi.fn()}
+        positionRows={[openCeRow]}
+        orders={[]}
+        trades={[
+          {
+            orderid: 'B1',
+            symbol: 'NIFTY15DEC2625800CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'BUY',
+            quantity: 65,
+            average_price: 100,
+          },
+          {
+            orderid: 'S1',
+            symbol: 'NIFTY15DEC2625800CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            action: 'SELL',
+            quantity: 65,
+            average_price: 120,
+          },
+        ]}
+        mtm={1300}
+        brokerName="zerodha"
+        funds={{
+          availablecash: 45000,
+          utiliseddebits: 15000,
+          collateral: 0,
+          openingCapital: 60000,
+        }}
+        onRefreshFunds={onRefreshFunds}
+        capitalBuyLegs={[
+          {
+            label: '25800 CE',
+            side: 'CE',
+            symbol: 'NIFTY15DEC2625800CE',
+            exchange: 'NFO',
+            ltp: 150,
+            lotsize: 65,
+            selectedUnits: 2,
+          },
+        ]}
+        onCloseRow={vi.fn()}
+        onEditSL={vi.fn()}
+        onCancelAll={vi.fn()}
+        onCloseAll={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Capital' }))
+    expect(onRefreshFunds).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Used (25%)')).toBeTruthy()
+    expect(screen.getByText('4L (260 qty)')).toBeTruthy()
+    expect(screen.getByText('Brokerage (2 orders × ₹20)')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '₹0' }))
+    expect(screen.getByText('Brokerage (2 orders × ₹0)')).toBeTruthy()
+  })
 })

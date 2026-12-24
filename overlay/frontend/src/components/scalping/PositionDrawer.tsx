@@ -4,8 +4,10 @@ import {
   Ban,
   CheckCircle2,
   Clock,
+  RefreshCw,
   TrendingDown,
   TrendingUp,
+  Wallet,
   X,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -15,6 +17,12 @@ import {
   computeSessionScorecard,
   sortOrdersByTimeDesc,
 } from '@/lib/scalpingBooks'
+import {
+  type BrokerageRate,
+  computeMaxAffordable,
+  computeScalpingCharges,
+  defaultBrokeragePerOrder,
+} from '@/lib/scalpingCharges'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import type { ScalpingPositionRow } from '@/types/scalping'
 
@@ -40,7 +48,26 @@ export interface DrawerTradeRow {
   timestamp?: string
 }
 
-type DrawerTab = 'positions' | 'orders' | 'trades'
+export interface CapitalFundsSnapshot {
+  availablecash: number
+  utiliseddebits: number
+  collateral: number
+  openingCapital?: number | null
+}
+
+export interface CapitalBuyLeg {
+  label: string
+  side: 'CE' | 'PE' | 'SINGLE'
+  symbol: string
+  exchange: string
+  ltp?: number | null
+  lotsize: number
+  selectedUnits: number
+  isEquity?: boolean
+  isFutures?: boolean
+}
+
+type DrawerTab = 'positions' | 'orders' | 'trades' | 'capital'
 type OrdersFilter = 'all' | 'complete' | 'issues'
 type TradesView = 'trades' | 'summary' | 'fills'
 
@@ -60,6 +87,12 @@ interface PositionDrawerProps {
   onCloseAll: () => void
   closingKeys?: Set<string>
   closingAll?: boolean
+  brokerName?: string | null
+  appMode?: string
+  funds?: CapitalFundsSnapshot | null
+  fundsLoading?: boolean
+  onRefreshFunds?: () => void
+  capitalBuyLegs?: CapitalBuyLeg[]
 }
 
 export interface ParsedOptionSymbol {
@@ -174,6 +207,25 @@ function formatInrSigned(value: number): string {
   })}`
 }
 
+function formatInr(value: number, decimals = 2): string {
+  return `₹${Math.abs(value).toLocaleString('en-IN', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`
+}
+
+function loadBrokerageRate(brokerName?: string | null): BrokerageRate {
+  const key = `oa-scalp-brokerage:${(brokerName || 'default').trim().toLowerCase()}`
+  try {
+    const saved = localStorage.getItem(key)
+    if (saved === '0') return 0
+    if (saved === '20') return 20
+  } catch {
+    // ignore storage errors
+  }
+  return defaultBrokeragePerOrder(brokerName)
+}
+
 export function PositionDrawer({
   open,
   onClose,
@@ -190,10 +242,33 @@ export function PositionDrawer({
   onCloseAll,
   closingKeys,
   closingAll = false,
+  brokerName,
+  appMode,
+  funds,
+  fundsLoading = false,
+  onRefreshFunds,
+  capitalBuyLegs,
 }: PositionDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('positions')
   const [ordersFilter, setOrdersFilter] = useState<OrdersFilter>('all')
   const [tradesView, setTradesView] = useState<TradesView>('trades')
+  const [brokerageRate, setBrokerageRate] = useState<BrokerageRate>(() =>
+    loadBrokerageRate(brokerName)
+  )
+
+  useEffect(() => {
+    setBrokerageRate(loadBrokerageRate(brokerName))
+  }, [brokerName])
+
+  const handleBrokerageChange = (rate: BrokerageRate) => {
+    setBrokerageRate(rate)
+    const key = `oa-scalp-brokerage:${(brokerName || 'default').trim().toLowerCase()}`
+    try {
+      localStorage.setItem(key, String(rate))
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   useEffect(() => {
     if (!open) return
@@ -233,6 +308,14 @@ export function PositionDrawer({
 
   const totalRealized = positionRows.reduce((a, r) => a + r.realizedPnl, 0)
   const totalUnrealized = positionRows.reduce((a, r) => a + r.unrealizedPnl, 0)
+  const charges = computeScalpingCharges(trades, brokerageRate)
+  const netProfitAfterCharges = mtm - charges.totalCharges
+  const availCash = funds?.availablecash ?? 0
+  const usedCapital = funds?.utiliseddebits ?? 0
+  const collateral = funds?.collateral ?? 0
+  const baseTotal = Math.max(availCash + usedCapital, funds?.openingCapital ?? 0)
+  const usedPct = baseTotal > 0 ? Math.min(100, Math.max(0, (usedCapital / baseTotal) * 100)) : 0
+  const brokerBadge = (brokerName || 'BROKER').toUpperCase()
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end bg-black/45" onClick={onClose}>
@@ -292,11 +375,11 @@ export function PositionDrawer({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
+        <div className="grid grid-cols-4 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
           <button
             type="button"
             onClick={() => setTab('positions')}
-            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
               tab === 'positions'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
@@ -307,7 +390,7 @@ export function PositionDrawer({
           <button
             type="button"
             onClick={() => setTab('orders')}
-            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
               tab === 'orders'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
@@ -318,13 +401,27 @@ export function PositionDrawer({
           <button
             type="button"
             onClick={() => setTab('trades')}
-            className={`rounded px-2 py-1 text-xs font-semibold transition-colors ${
+            className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
               tab === 'trades'
                 ? 'bg-[#262A31] text-[#4EDEA3]'
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
             }`}
           >
             Trades ({tradeSessions.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTab('capital')
+              onRefreshFunds?.()
+            }}
+            className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
+              tab === 'capital'
+                ? 'bg-[#262A31] text-[#4EDEA3]'
+                : 'text-[#86948A] hover:text-[#DFE2EB]'
+            }`}
+          >
+            Capital
           </button>
         </div>
 
@@ -920,6 +1017,290 @@ export function PositionDrawer({
                 <div className="py-10 text-center text-xs text-[#86948A]">No fills today</div>
               )}
             </>
+          )}
+
+          {/* CAPITAL & CHARGES TAB */}
+          {tab === 'capital' && (
+            <div className="space-y-3">
+              {/* Section 1: Capital Used vs Left */}
+              <section className="space-y-2.5 rounded-md border border-[#2D3137] bg-[#1C2026] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Wallet className="h-3.5 w-3.5 text-[#4EDEA3]" />
+                    <span className="font-mono text-xs font-bold text-[#DFE2EB]">
+                      Capital Overview
+                    </span>
+                    <span className="rounded bg-[#262A31] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase text-[#9CA3AF]">
+                      {appMode === 'analyze' ? 'SANDBOX' : brokerBadge}
+                    </span>
+                  </div>
+                  {onRefreshFunds && (
+                    <button
+                      type="button"
+                      onClick={onRefreshFunds}
+                      disabled={fundsLoading}
+                      title="Refresh live margin balance"
+                      className="inline-flex h-6 items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] px-2 font-mono text-[10px] text-[#86948A] hover:border-[#4EDEA3]/50 hover:text-[#DFE2EB] disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${fundsLoading ? 'animate-spin text-[#4EDEA3]' : ''}`}
+                      />
+                      Refresh
+                    </button>
+                  )}
+                </div>
+
+                {funds ? (
+                  <>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
+                        <div className="font-mono text-[9px] uppercase text-[#86948A]">
+                          {funds.openingCapital && funds.openingCapital > 0 ? 'Opening' : 'Total'}
+                        </div>
+                        <div className="font-mono text-xs font-bold tabular-nums text-[#DFE2EB]">
+                          {formatInr(baseTotal, 0)}
+                        </div>
+                      </div>
+                      <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
+                        <div className="font-mono text-[9px] uppercase text-[#FFB95F]">
+                          Used ({usedPct.toFixed(0)}%)
+                        </div>
+                        <div className="font-mono text-xs font-bold tabular-nums text-[#FFB95F]">
+                          {formatInr(usedCapital, 0)}
+                        </div>
+                      </div>
+                      <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
+                        <div className="font-mono text-[9px] uppercase text-[#4EDEA3]">
+                          Left (Free)
+                        </div>
+                        <div
+                          className={`font-mono text-xs font-bold tabular-nums ${
+                            availCash > 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                          }`}
+                        >
+                          {formatInr(availCash, 0)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#10141A]">
+                        <div
+                          className={`h-full transition-all ${
+                            usedPct >= 85
+                              ? 'bg-[#EF4444]'
+                              : usedPct >= 55
+                                ? 'bg-[#FFB95F]'
+                                : 'bg-[#4EDEA3]'
+                          }`}
+                          style={{ width: `${usedPct}%` }}
+                        />
+                      </div>
+                      {collateral > 0 && (
+                        <div className="flex items-center justify-between font-mono text-[10px] text-[#86948A]">
+                          <span>Pledged Collateral</span>
+                          <span className="tabular-nums text-[#DFE2EB]">
+                            {formatInr(collateral, 0)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded border border-[#2D3137]/70 bg-[#10141A] px-3 py-2 text-center font-mono text-[11px] text-[#86948A]">
+                    {fundsLoading ? 'Loading broker funds...' : 'Tap Refresh to load broker margin'}
+                  </div>
+                )}
+              </section>
+
+              {/* Section 2: How Much Can I Buy? */}
+              {capitalBuyLegs && capitalBuyLegs.length > 0 && (
+                <section className="space-y-2 rounded-md border border-[#2D3137] bg-[#1C2026] p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-bold text-[#DFE2EB]">
+                      Buying Power (How Much Can I Buy)
+                    </span>
+                    <span className="font-mono text-[10px] text-[#86948A]">From free cash</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {capitalBuyLegs.map((leg) => {
+                      const aff =
+                        funds && leg.ltp != null && leg.ltp > 0
+                          ? computeMaxAffordable({
+                              availableCash: availCash,
+                              ltp: leg.ltp,
+                              lotsize: leg.lotsize,
+                              selectedUnits: leg.selectedUnits,
+                              isEquity: leg.isEquity,
+                            })
+                          : null
+                      const sideColor =
+                        leg.side === 'CE'
+                          ? 'text-[#4EDEA3]'
+                          : leg.side === 'PE'
+                            ? 'text-[#FFB4AB]'
+                            : 'text-[#DFE2EB]'
+
+                      return (
+                        <div
+                          key={`${leg.exchange}:${leg.symbol}:${leg.side}`}
+                          className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2.5 py-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`font-mono text-xs font-bold ${sideColor}`}>
+                              {leg.label}
+                            </span>
+                            <span className="font-mono text-[11px] tabular-nums text-[#86948A]">
+                              LTP {leg.ltp != null && leg.ltp > 0 ? `₹${leg.ltp.toFixed(2)}` : '—'}
+                            </span>
+                          </div>
+                          {leg.isFutures ? (
+                            <div className="mt-1 font-mono text-[10px] text-[#86948A]">
+                              Futures require SPAN + exposure margin (1 lot qty: {leg.lotsize})
+                            </div>
+                          ) : aff ? (
+                            <div className="mt-1.5 flex items-center justify-between gap-2 font-mono text-[11px]">
+                              <div>
+                                <span className="text-[#86948A]">Max: </span>
+                                <span className="font-bold text-[#4EDEA3] tabular-nums">
+                                  {leg.isEquity
+                                    ? `${aff.maxQty} shares`
+                                    : `${aff.maxUnits}L (${aff.maxQty} qty)`}
+                                </span>
+                              </div>
+                              <div className="text-right tabular-nums">
+                                <span className="text-[#86948A]">
+                                  1{leg.isEquity ? 'sh' : 'L'}={formatInr(aff.costPerUnit, 0)} ·{' '}
+                                </span>
+                                <span
+                                  className={
+                                    aff.fitsSelected ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                                  }
+                                >
+                                  {leg.selectedUnits}
+                                  {leg.isEquity ? 'sh' : 'L'}{' '}
+                                  {aff.fitsSelected
+                                    ? 'fits'
+                                    : `short ${formatInr(aff.shortfall, 0)}`}
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="mt-1 font-mono text-[10px] text-[#86948A]">
+                              Waiting for live price &amp; margin…
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* Section 3: Profit, Brokerage & Statutory Charges */}
+              <section className="space-y-2.5 rounded-md border border-[#2D3137] bg-[#1C2026] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-bold text-[#DFE2EB]">
+                    Profit &amp; Charges
+                  </span>
+                  <div className="inline-flex items-center gap-1 rounded border border-[#2D3137] bg-[#10141A] p-0.5 font-mono text-[10px]">
+                    <span className="px-1 text-[#86948A]">Brok/Order:</span>
+                    <button
+                      type="button"
+                      onClick={() => handleBrokerageChange(0)}
+                      aria-pressed={brokerageRate === 0}
+                      className={`rounded px-1.5 py-0.5 font-semibold transition-colors ${
+                        brokerageRate === 0
+                          ? 'bg-[#3C4A42] text-[#4EDEA3]'
+                          : 'text-[#86948A] hover:text-[#DFE2EB]'
+                      }`}
+                    >
+                      ₹0
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBrokerageChange(20)}
+                      aria-pressed={brokerageRate === 20}
+                      className={`rounded px-1.5 py-0.5 font-semibold transition-colors ${
+                        brokerageRate === 20
+                          ? 'bg-[#3C4A42] text-[#4EDEA3]'
+                          : 'text-[#86948A] hover:text-[#DFE2EB]'
+                      }`}
+                    >
+                      ₹20
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
+                    <div className="font-mono text-[9px] uppercase text-[#86948A]">Gross MTM</div>
+                    <div
+                      className={`font-mono text-xs font-bold tabular-nums ${
+                        mtm >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                      }`}
+                    >
+                      {formatInrSigned(mtm)}
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
+                    <div className="font-mono text-[9px] uppercase text-[#FFB95F]">
+                      Charges ({charges.executedOrders})
+                    </div>
+                    <div className="font-mono text-xs font-bold tabular-nums text-[#FFB95F]">
+                      −{formatInr(charges.totalCharges)}
+                    </div>
+                  </div>
+                  <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
+                    <div className="font-mono text-[9px] uppercase text-[#86948A]">
+                      Net Profit
+                    </div>
+                    <div
+                      className={`font-mono text-xs font-bold tabular-nums ${
+                        netProfitAfterCharges >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                      }`}
+                    >
+                      {formatInrSigned(netProfitAfterCharges)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1 rounded border border-[#2D3137]/70 bg-[#10141A] px-2.5 py-2 font-mono text-[11px]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#86948A]">
+                      Brokerage ({charges.executedOrders} orders × ₹{brokerageRate})
+                    </span>
+                    <span className="tabular-nums text-[#DFE2EB]">
+                      {formatInr(charges.brokerage)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#86948A]">STT (Sell leg)</span>
+                    <span className="tabular-nums text-[#DFE2EB]">{formatInr(charges.stt)}</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#86948A]">Exchange Txn + SEBI</span>
+                    <span className="tabular-nums text-[#DFE2EB]">
+                      {formatInr(charges.exchangeAndSebi)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#86948A]">Stamp Duty (Buy leg)</span>
+                    <span className="tabular-nums text-[#DFE2EB]">
+                      {formatInr(charges.stampDuty)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[#86948A]">GST (18%)</span>
+                    <span className="tabular-nums text-[#DFE2EB]">{formatInr(charges.gst)}</span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-[#2D3137] pt-1 text-[10px] text-[#86948A]">
+                    <span>Turnover: {formatInr(charges.totalTurnover, 0)}</span>
+                    <span>Est. statutory rates</span>
+                  </div>
+                </div>
+              </section>
+            </div>
           )}
         </div>
       </aside>
