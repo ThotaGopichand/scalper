@@ -605,7 +605,7 @@ export function PositionDrawer({
                 {tradeSummaryRows.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setTab('trades')}
+                    onClick={() => selectTab('trades')}
                     className="rounded border border-[#2D3137] bg-[#10141A] px-2.5 py-1 font-mono text-[11px] text-[#4EDEA3] hover:bg-[#262A31]"
                   >
                     View {tradeSummaryRows.length} traded position(s) in Trades →
