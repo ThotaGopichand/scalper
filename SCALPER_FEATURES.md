@@ -26,11 +26,12 @@ The [OpenAlgo](https://github.com/marketcalls/openalgo) overlay adds desktop and
 - Press `Ctrl K` or `⌘ K` to search, then use the arrow keys and Enter. The menu opens views and settings without submitting orders.
 - Open **Chain** for both premiums. Filter by strike or choose **Near ATM** to see up to seven nearby strikes. The ATM marker and snap buttons use the nearest listed strike to the spot quote, falling back to the chain snapshot.
 - Select a call or put premium to change one ticket. Select the strike in the middle to change both. Review the symbols, order product and lot count before arming.
-- **Focus** hides the side navigation and chart toolbar. **Show tools** brings them back.
+- Use **Chart settings** (sliders) to change the palette, volume, open interest, index levels and spot pane width.
+- [**Focus**](./docs/images/scalper/workspace-focus.png) places strike controls over the charts and hides duplicate labels. **Show tools** restores the separate chart headers.
 
 ### Multi-Pane Layout & Sync
 
-- **3-Pane Synchronized View (`OPTIONS`)**: Live **Call (CE)** chart on the left, **Spot Index** chart in the center, and **Put (PE)** chart on the right with shared crosshair & viewport link groups (`createLinkGroup`), candle alignment (`alignNonce`), and quick strike stepping (`−`, `+`, `ATM` snap).
+- **3-Pane Synchronized View (`OPTIONS`)**: Live **Call (CE)** chart on the left, **Spot Index** chart in the center, and **Put (PE)** chart on the right with shared crosshair & viewport link groups (`createLinkGroup`), candle alignment (`alignNonce`), and quick strike stepping (previous, next and `ATM`).
 - **Single-Leg Mode (`EQUITY` / `FUTURES`)**: Full-width chart workspace with quick leg switching and SL/Target management.
 - **Full-Width Edge-to-Edge Workspace**: Dedicated shell route (`FullWidthLayout`) giving maximum chart height.
 
@@ -59,13 +60,13 @@ The [OpenAlgo](https://github.com/marketcalls/openalgo) overlay adds desktop and
 | :---: | :---: |
 | <img src="./docs/images/scalper/mobile-workspace.png" alt="Phone with split charts and a collapsed position" width="280" /> | <img src="./docs/images/scalper/strike-picker.png" alt="Option chain with the active strike marked" width="260" /> |
 
-- **Header** — Tap the instrument for settings or the chart icon for session review. The three-dot menu includes volume, alignment, index levels, open interest and risk rules.
+- **Header** — Tap the instrument for product, expiry and chart theme. Use the three-dot menu for volume, alignment, index levels, open interest and risk rules. The split view and session review buttons sit beside the lot selector.
 - **Execution** — Tap **Auto** for pending entries, risk figures and fills. Expand the open position row to check each leg. Both selected option quotes remain subscribed when only one chart is visible.
 - **Installable Standalone App**: Configured via `frontend/public/m.webmanifest` (`display: standalone`, `display_override: ["fullscreen", "standalone"]`, safe-area inset handling).
 - **Two Fast Chart Layouts**:
   - **2-Chart Split**: Spot Index (top) + active CE/PE Option (bottom) with hidden redundant top time axis in portrait to maximize candle height.
   - **Single Chart**: Full-height view toggleable in one tap between `2-Chart` and `1-Chart` (`CE`, `PE`, `INDEX`).
-- **Zen mode** hides the second toolbar. Tap **Show tools** to restore it. In landscape the order controls move to the right.
+- [**Zen mode**](./docs/images/scalper/mobile-zen-compact.png) collapses the header and order dock to one row each in portrait. The order mode, manual arming, **Auto**, **Pause & exit** and warnings remain visible. Tap **Show tools** to restore the full controls. In landscape the order controls move to the right.
 - **Strike controls** step through the option chain or snap to ATM. Open the picker to select one or both legs without placing an order.
 - **Horizontal Fullscreen Chart + Same Drawing Toolbar**:
   - Tap Maximize on the Index or Option chart to expand `fixed inset-0 z-50`.
@@ -138,7 +139,7 @@ Seven chart palettes are available. The terminal saves your choice in `localStor
 
 ![Session review of simulated trades](./docs/images/scalper/session-review.png)
 
-Open **Session review** from the sidebar, workspace menu or mobile header. The review uses today's fills for tracked symbol, exchange and product combinations. Another strategy trading the same combination can affect these figures. Broker timestamps without a time zone use IST. Undated fills are treated as part of the broker's current day book.
+Open **Session review** from the desktop P&L button, the workspace menu or the chart icon beside the mobile lot selector. The review uses today's fills for tracked symbol, exchange and product combinations. Another strategy trading the same combination can affect these figures. Broker timestamps without a time zone use IST. Undated fills are treated as part of the broker's current day book.
 
 - The chart starts at zero and adds each completed round trip in closing order. Maximum drawdown is the largest fall from an earlier peak, including the starting balance of zero.
 - Win rate counts profitable round trips divided by all closed round trips, including break-even results. Open positions are excluded from this chart. Session P&L in the header includes open positions.
@@ -147,7 +148,7 @@ Open **Session review** from the sidebar, workspace menu or mobile header. The r
 ### Positions and books
 
 - **Execution checks** serialize sizing and submission per leg. Each exit uses a fresh quantity and verifies child fills and the resulting position. Unconfirmed orders block retries on that leg.
-- **Tactile Audio & Haptics (`scalpingFeedback.ts`)**: Synthesized Web Audio tones + mobile vibration cues for entries, exits, breakeven moves, and risk blocks, toggleable from desktop sidebar and Mobile Settings dialog.
+- **Tactile Audio & Haptics (`scalpingFeedback.ts`)**: Synthesized Web Audio tones + mobile vibration cues for entries, exits, breakeven moves, and risk blocks, toggleable from the desktop header and mobile settings.
 - **Positions Tab**: Shows open legs cleanly with live MTM, side/quantity, SL/Target badges, one-tap **BE** (moves stop-loss straight to entry price once in profit), **Exit N of M lots** (scales out half of whole lots when `lots >= 2` while keeping SL/TP active on remaining lots), **Edit SL/Set SL**, and **Square Off**, plus header **Exit scalper positions** and **Cancel broker orders**.
 - **Orders Tab**: Sorted chronologically newest-first (`scalpingBooks.ts`) with filter pills (`All`, `Done`, `Cxl/Rej`), option leg badges (CE/PE icons), and order-status icons.
 - **Trades Tab & Session Scorecard**: Displays an automatic **Session Scorecard** strip (`Trades W/L`, `Win %`, `Best`, `Net P&L`) above **Per-Trade** round-trip reconstruction (`buildTradeSessions`, splitting multiple trades on the same strike into individual cards `#1`, `#2`, `#3` with Buy/Sell Avg, `pts`, `P&L`, and time span), plus **Summary** (daily contract aggregate) and **Fills** (sorted raw executions) toggles.

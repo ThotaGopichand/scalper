@@ -1503,90 +1503,96 @@ export default function MobileScalping() {
     { label: 'Align charts', run: () => setAlignNonce((n) => n + 1) },
     { label: 'Risk rules and help', run: () => setGuideOpen(true) },
     { label: 'Zen mode', active: zenMode, run: () => setZenMode((v) => !v) },
+    ...CHART_TIMEFRAMES.map((tf) => ({
+      label: `Timeframe ${tf}`,
+      active: tf === chartTf,
+      run: () => setChartTf(tf),
+    })),
   ]
+  const instrumentButton = (
+    <button
+      type="button"
+      className="st-symbol"
+      onClick={() => setConfigOpen(true)}
+      aria-label="Instrument settings"
+    >
+      <Mark />
+      <span>
+        <b>{underlying}</b>
+        <small>
+          {expiry || 'Expiry'} · {product}
+        </small>
+      </span>
+      <ChevronDown size={14} />
+    </button>
+  )
+  const armButton = <ArmButton armed={armed} onChange={setArmed} locked={riskLocked} />
   return (
     <div className="st-terminal st-mobile" data-zen={zenMode}>
-      <header className="st-touch-head">
-        <div>
-          <button
-            type="button"
-            className="st-symbol"
-            onClick={() => setConfigOpen(true)}
-            aria-label="Instrument settings"
-          >
-            <Mark />
-            <span>
-              <b>{underlying}</b>
-              <small>
-                {expiry || 'Expiry'} · {product}
-              </small>
-            </span>
-            <ChevronDown size={14} />
-          </button>
-          <div className="st-spacer" />
-          <button type="button" aria-label="Session review" onClick={() => setReviewOpen(true)}>
-            <ChartNoAxesCombined size={17} />
-          </button>
-          <ArmButton armed={armed} onChange={setArmed} locked={riskLocked} />
+      {!zenMode && (
+        <header className="st-touch-head">
+          {instrumentButton}
+          <div className="st-tabs">
+            {(['INDEX', 'CE', 'PE'] as const).map((a) => (
+              <button
+                key={a}
+                type="button"
+                aria-pressed={a === activeSide}
+                onClick={() => handleSelectSide(a)}
+              >
+                {a === 'INDEX' ? 'Spot' : a}
+              </button>
+            ))}
+          </div>
+          <Select value={chartTf} onValueChange={setChartTf}>
+            <SelectTrigger
+              aria-label="Chart timeframe"
+              className="h-7 w-[56px] shrink-0 border-[#2D3137] bg-[#1C2026] px-1.5 font-mono text-[11px] font-semibold text-[#4EDEA3]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+              {CHART_TIMEFRAMES.map((tf) => (
+                <SelectItem key={tf} value={tf} className="font-mono text-xs">
+                  {tf}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <span className="st-phone-theme">
+            <ChartThemePicker value={chartTheme} onChange={setChartTheme} compactTrigger />
+          </span>
+          {armButton}
           <button type="button" aria-label="Option chain" onClick={() => setChainOpen(true)}>
             <Rows3 size={17} />
+          </button>
+          <button type="button" aria-label="Zen mode" onClick={() => setZenMode(true)}>
+            <Scan size={16} />
           </button>
           <button type="button" aria-label="Find tools" onClick={() => setMenuOpen(true)}>
             <Ellipsis size={19} />
           </button>
-        </div>
-        {!zenMode && (
-          <div>
-            <div className="st-tabs">
-              {(['INDEX', 'CE', 'PE'] as const).map((a) => (
-                <button
-                  key={a}
-                  type="button"
-                  aria-pressed={a === activeSide}
-                  onClick={() => handleSelectSide(a)}
-                >
-                  {a === 'INDEX' ? 'Spot' : a}
-                </button>
-              ))}
-            </div>
-            <Select value={chartTf} onValueChange={setChartTf}>
-              <SelectTrigger
-                aria-label="Chart timeframe"
-                className="h-7 w-[56px] shrink-0 border-[#2D3137] bg-[#1C2026] px-1.5 font-mono text-[11px] font-semibold text-[#4EDEA3]"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                {CHART_TIMEFRAMES.map((tf) => (
-                  <SelectItem key={tf} value={tf} className="font-mono text-xs">
-                    {tf}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="st-spacer" />
-            <ChartThemePicker value={chartTheme} onChange={setChartTheme} compactTrigger />
-            <button
-              type="button"
-              aria-label="Split layout"
-              aria-pressed={splitMode}
-              onClick={handleCycleLayout}
-            >
-              {splitMode ? <PanelsTopBottom size={16} /> : <Square size={16} />}
-            </button>
-            <button type="button" aria-label="Zen mode" onClick={() => setZenMode(true)}>
-              <Scan size={16} />
-            </button>
-          </div>
-        )}
-        {zenMode && (
-          <button type="button" className="st-resume" onClick={() => setZenMode(false)}>
-            <Minimize2 size={13} /> Show tools
-          </button>
-        )}
-      </header>
+        </header>
+      )}
       <ExecutionBar
         compact
+        zenTools={
+          zenMode ? (
+            <>
+              {instrumentButton}
+              {armButton}
+              <button
+                type="button"
+                className="st-resume"
+                title="Show tools"
+                aria-label="Show tools"
+                onClick={() => setZenMode(false)}
+              >
+                <Minimize2 size={15} />
+              </button>
+            </>
+          ) : undefined
+        }
         key={appMode}
         rows={openPositionRows}
         risk={riskGuard}
@@ -1797,9 +1803,13 @@ export default function MobileScalping() {
                       } ${splitMode ? 'flex-[58] landscape:flex-none' : 'flex-1'}`
                 }
               >
-                {/* Floating Top-Left Option HUD */}
+                {/* Leave the left side free for stop and target handles. */}
                 {maximizedPane !== 'OPTION' && (
-                  <div className="st-mini-head" data-kind={activeOptSide}>
+                  <div
+                    className="st-mini-head"
+                    data-kind={activeOptSide}
+                    data-position={!!activeOptPos}
+                  >
                     <div className="st-switch">
                       <button
                         type="button"
@@ -1821,7 +1831,12 @@ export default function MobileScalping() {
                         <ChevronRight size={15} />
                       </button>
                     </div>
-                    <button type="button" onClick={snapActiveToAtm} disabled={!chain.length}>
+                    <button
+                      type="button"
+                      className="st-atm"
+                      onClick={snapActiveToAtm}
+                      disabled={!chain.length}
+                    >
                       ATM
                     </button>
                     <div className="st-spacer" />
@@ -1905,6 +1920,28 @@ export default function MobileScalping() {
         <footer className="st-phone-dock">
           <div className="st-line">
             <SizeControl value={lots} max={MAX_LOTS} lot={lotSize} onChange={setLots} />
+            {!zenMode && (
+              <>
+                <button
+                  type="button"
+                  className="st-split"
+                  aria-label="Split layout"
+                  title="Switch between one and two charts"
+                  aria-pressed={splitMode}
+                  onClick={handleCycleLayout}
+                >
+                  {splitMode ? <PanelsTopBottom size={16} /> : <Square size={16} />}
+                </button>
+                <button
+                  type="button"
+                  className="st-review-link"
+                  aria-label="Session review"
+                  onClick={() => setReviewOpen(true)}
+                >
+                  <ChartNoAxesCombined size={16} />
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="st-books"
@@ -1912,7 +1949,7 @@ export default function MobileScalping() {
               onClick={() => setDrawerOpen(true)}
             >
               <PanelsTopLeft size={16} />
-              {openPositionsCount}{' '}
+              <span>{openPositionsCount}</span>
               <strong className={mtm >= 0 ? 'st-gain' : 'st-loss'}>{money(mtm)}</strong>
             </button>
             <button
@@ -1922,7 +1959,13 @@ export default function MobileScalping() {
               onClick={doCloseAll}
               aria-label="Exit scalper positions"
             >
-              {closingAll ? '…' : 'Exit scalper'}
+              {closingAll ? (
+                '…'
+              ) : (
+                <>
+                  Exit<span> scalper</span>
+                </>
+              )}
             </button>
           </div>
           <div className="st-tickets">
@@ -1935,10 +1978,11 @@ export default function MobileScalping() {
                   riskLocked ||
                   pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
                 }
+                aria-label={`Buy call ${ceStrike || '—'} CE`}
                 onClick={() => void submitOrder(ceLeg, 'BUY')}
               >
                 <span>
-                  Buy call <b>{ceStrike || '—'} CE</b>
+                  Buy<span className="st-order-label"> call</span> <b>{ceStrike || '—'} CE</b>
                 </span>
                 <strong>
                   {ceTick?.ltp ? money(ceTick.ltp, priceDecimals(ceLeg?.exchange)) : '—'}
@@ -1960,10 +2004,11 @@ export default function MobileScalping() {
                   riskLocked ||
                   pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
                 }
+                aria-label={`Buy put ${peStrike || '—'} PE`}
                 onClick={() => void submitOrder(peLeg, 'BUY')}
               >
                 <span>
-                  Buy put <b>{peStrike || '—'} PE</b>
+                  Buy<span className="st-order-label"> put</span> <b>{peStrike || '—'} PE</b>
                 </span>
                 <strong>
                   {peTick?.ltp ? money(peTick.ltp, priceDecimals(peLeg?.exchange)) : '—'}

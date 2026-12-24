@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import type { IndexEntryState } from '@/hooks/useIndexEntry'
 import type { ScalpingPositionRow as Row, ScalpingRiskGuardState as Risk } from '@/types/scalping'
@@ -37,6 +37,7 @@ export function QuoteDetails({
 
 type Props = {
   compact?: boolean
+  zenTools?: ReactNode
   rows: Row[]
   risk: Risk | null
   unavailable: boolean
@@ -134,6 +135,8 @@ export function ExecutionBar(p: Props) {
   const missingStops = p.rows.filter((r) => !r.sl).length
   const alert = [
     p.warning,
+    p.zenTools && missingStops > 0 ? `${missingStops} open without SL` : '',
+    p.zenTools && (p.feed === 'Offline' || age === null || age > 5) ? 'Check price feed' : '',
     p.unavailable ? 'Risk unavailable · entries disabled' : '',
     p.risk?.pending_orders ? 'Order unconfirmed · check broker and protection' : '',
     p.risk?.monitor_connected === false &&
@@ -144,47 +147,69 @@ export function ExecutionBar(p: Props) {
   ]
     .filter(Boolean)
     .join(' · ')
+  const metrics = (
+    <>
+      <span>Loss room {left === null ? '—' : `₹${Math.round(left).toLocaleString('en-IN')}`}</span>
+      {p.orderMs !== null && <span>Fill check {p.orderMs} ms</span>}
+      {p.slip && <span>Slippage {p.slip}</span>}
+    </>
+  )
   const ctl =
     'rounded border border-[#384451] bg-[#202833] px-2 py-1 hover:bg-[#313d49] disabled:opacity-50 pointer-coarse:min-h-11'
   return (
     <section aria-label="Execution and protection" className="st-status" data-details={details}>
       <div className="st-summary">
-        <span
-          className={p.mode === 'live' ? 'font-bold text-[#ffabb0]' : 'font-bold text-amber-300'}
-        >
-          Orders · {p.mode === 'live' ? 'LIVE' : 'Sandbox'}
+        {p.zenTools}
+        <span className={p.mode === 'live' ? 'st-live' : 'st-sim'} title="Order mode">
+          {!p.compact && 'Orders · '}
+          {p.mode === 'live' ? 'LIVE' : 'Sandbox'}
         </span>
-        <div className="st-metrics">
-          {!p.compact &&
-            (p.armed ? (
-              <button
-                type="button"
-                className={`${ctl} font-semibold text-amber-300`}
-                onClick={p.onDisarm}
-              >
-                Disarm manual
-              </button>
-            ) : (
-              <span>Manual off</span>
-            ))}
-          <span className={age === null || age > 5 ? 'text-amber-300' : 'text-[#61e7bd]'}>
-            {!p.compact ? 'Feed · ' : ''}
-            {p.feed} · {age === null ? '—' : `${age.toFixed(1)}s`}
-          </span>
-          <span>
-            Loss room {left === null ? '—' : `₹${Math.round(left).toLocaleString('en-IN')}`}
-          </span>
-          {p.orderMs !== null && <span>Fill check {p.orderMs} ms</span>}
-          {p.slip && <span>Slippage {p.slip}</span>}
-        </div>
+        <span className="st-feed" data-stale={age === null || age > 5 || p.feed === 'Offline'}>
+          {!p.compact ? 'Feed · ' : ''}
+          {p.feed} · {age === null ? '—' : `${age.toFixed(1)}s`}
+        </span>
+        <div className="st-metrics">{metrics}</div>
+        {!!p.rows.length && (
+          <button
+            type="button"
+            className="st-peek"
+            title="Show open legs and protection"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            <strong>{p.rows.length} open</strong>
+            <span className="st-position-label">{p.rows.length === 1 && p.rows[0].symbol}</span>
+            <span className={missingStops ? 'text-amber-300' : 'st-gain'}>
+              {missingStops ? (
+                missingStops > 1 ? (
+                  `${missingStops} without SL`
+                ) : (
+                  'No SL'
+                )
+              ) : p.rows.length === 1 ? (
+                <>
+                  SL{' '}
+                  <span className="st-stop-price">
+                    {p.rows[0].sl} · TP {p.rows[0].target || '—'}
+                  </span>
+                </>
+              ) : (
+                'SL saved'
+              )}
+            </span>{' '}
+            {expanded ? '▴' : '▾'}
+          </button>
+        )}
         <button
           type="button"
-          className={`${ctl} ml-auto ${p.entries.length ? 'text-amber-300' : ''}`}
+          className="st-auto-book"
+          data-active={!!p.entries.length}
+          title="Auto entries, risk and fills"
           aria-expanded={details}
           onClick={() => setDetails((v) => !v)}
         >
           Auto {p.entries.length}
-          <span className="hidden sm:inline"> · Fills {p.trades.length}</span> {details ? '▴' : '▾'}
+          <span> · Fills {p.trades.length}</span> {details ? '▴' : '▾'}
         </button>
         <button
           type="button"
@@ -214,6 +239,13 @@ export function ExecutionBar(p: Props) {
       )}
       {details && (
         <div className="st-fill-detail">
+          <div className="st-detail-metrics">
+            <span>{p.armed ? 'Manual armed' : 'Manual off'}</span>
+            <span>
+              {p.feed} · {age === null ? '—' : `${age.toFixed(1)}s`}
+            </span>
+            {metrics}
+          </div>
           {p.entries.map((e) => (
             <div key={e.entryId} className="flex items-center justify-between gap-2 py-1">
               <span>
@@ -235,31 +267,7 @@ export function ExecutionBar(p: Props) {
           <FillReplay trades={p.trades} />
         </div>
       )}
-      {p.compact && !!p.rows.length && (
-        <button
-          type="button"
-          className="st-peek"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
-        >
-          <strong>
-            {p.rows.length} open · {p.rows.length === 1 ? p.rows[0].symbol : 'View positions'}
-          </strong>
-          <span className={missingStops ? 'text-amber-300' : 'st-gain'}>
-            {p.rows.length === 1 ? (
-              <>
-                SL {p.rows[0].sl || '—'} · TP {p.rows[0].target || '—'}
-              </>
-            ) : missingStops ? (
-              `${missingStops} without SL`
-            ) : (
-              'All SL saved'
-            )}{' '}
-            {expanded ? '▴' : '▾'}
-          </span>
-        </button>
-      )}
-      {!!p.rows.length && (!p.compact || expanded) && (
+      {!!p.rows.length && expanded && (
         <div className="st-open-legs">
           {p.rows.map((r) => {
             const lot = p.lotSize(r)

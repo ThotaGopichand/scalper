@@ -10,24 +10,14 @@ import {
   StrikePicker,
   money,
 } from '@/components/scalping/WorkspaceTools'
-import {
-  ChartNoAxesCombined,
-  Rows3,
-  PanelsTopLeft,
-  Scan,
-  ShieldCheck,
-  Search,
-  ArrowUpRight,
-} from 'lucide-react'
+import { Rows3, Scan, ShieldCheck, Search, ArrowUpRight } from 'lucide-react'
 import { Clock, DayRange } from '@/components/scalping/WorkspaceTools'
-import { BarChart2, Wallet, AlignEndHorizontal, NotebookText, ChevronDown } from 'lucide-react'
+import { AlignEndHorizontal, ChevronDown } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Gamepad2,
-  HelpCircle,
   ListChecks,
   Maximize2,
   SlidersHorizontal,
@@ -1919,6 +1909,13 @@ export default function Scalping() {
     },
     { label: 'Volume', active: volume, run: () => setVolume((v) => !v) },
     { label: 'Focus charts', active: focused, run: () => setFocused((v) => !v) },
+    { label: 'Sound and haptics', active: soundEnabled, run: toggleSound },
+    {
+      label: 'Align charts',
+      hint: 'Space',
+      disabled: !optionsMode,
+      run: () => setAlignNonce((n) => n + 1),
+    },
     { label: 'Gamepad settings', run: () => setControllerDialogOpen(true) },
     { label: 'Shortcuts and risk rules', run: () => setGuideOpen(true) },
     ...CHART_TIMEFRAMES.map((tf) => ({
@@ -1932,112 +1929,21 @@ export default function Scalping() {
       type="button"
       className="st-btn"
       aria-pressed={focused}
-      title="Toggle focus mode"
+      aria-label={focused ? 'Show tools' : 'Focus'}
+      title={focused ? 'Show tools' : 'Focus charts'}
       onClick={() => setFocused((v) => !v)}
     >
       <Scan size={16} />
-      {focused ? 'Show tools' : 'Focus'}
+      <span>{focused ? 'Show tools' : 'Focus'}</span>
     </button>
   )
   return (
     <div className="st-terminal st-desktop" data-focused={focused}>
-      {!focused && (
-        <nav className="st-rail" aria-label="Terminal navigation">
+      <div className="st-content">
+        <header className="st-head">
           <Link to="/dashboard" title="Back to dashboard" aria-label="Dashboard">
             <Mark />
           </Link>
-          <button
-            type="button"
-            title="Find a view · Ctrl K"
-            aria-label="Find tools"
-            onClick={() => setMenuOpen(true)}
-          >
-            <Search />
-          </button>
-          <i />
-          <button
-            type="button"
-            title="Option chain"
-            aria-label="Option chain"
-            disabled={!optionsMode}
-            onClick={() => setChainOpen(true)}
-          >
-            <Rows3 />
-          </button>
-          <button
-            type="button"
-            title="Positions · P"
-            aria-label="Positions"
-            onClick={() => toggleDrawerTab('positions')}
-          >
-            <PanelsTopLeft />
-            {openPositionsCount > 0 && <b>{openPositionsCount}</b>}
-          </button>
-          <button
-            type="button"
-            title="Orders · O"
-            aria-label="Orders"
-            onClick={() => toggleDrawerTab('orders')}
-          >
-            <NotebookText />
-          </button>
-          <button
-            type="button"
-            title="Session review"
-            aria-label="Session review"
-            onClick={() => setReviewOpen(true)}
-          >
-            <ChartNoAxesCombined />
-          </button>
-          <button
-            type="button"
-            title="Capital and charges · C"
-            aria-label="Capital"
-            onClick={() => toggleDrawerTab('capital')}
-          >
-            <Wallet />
-          </button>
-          <div />
-          <button
-            type="button"
-            aria-label="Gamepad settings"
-            aria-pressed={gamepad.connected && controllerArmed}
-            title={
-              gamepad.connected
-                ? controllerArmed
-                  ? 'Gamepad armed'
-                  : 'Gamepad muted'
-                : 'Gamepad settings'
-            }
-            onClick={() => setControllerDialogOpen(true)}
-          >
-            <Gamepad2 />
-          </button>
-          <button
-            type="button"
-            onClick={toggleSound}
-            aria-pressed={soundEnabled}
-            aria-label="Toggle sound and haptics"
-            title="Sound and haptics"
-          >
-            {soundEnabled ? <Volume2 /> : <VolumeX />}
-          </button>
-          <button
-            type="button"
-            title="Shortcuts and risk rules"
-            aria-label="Shortcuts and risk rules"
-            onClick={() => setGuideOpen(true)}
-          >
-            <HelpCircle />
-          </button>
-          <Link to="/dashboard" title="Back to dashboard" aria-label="Back to dashboard">
-            <ArrowLeft />
-          </Link>
-        </nav>
-      )}
-      <div className="st-content">
-        <header className="st-head">
-          <div className="st-brand">Scalper</div>
           <div className="st-instruments">
             <Select value={exchange} onValueChange={(v) => setExchange(v as ScalpingExchange)}>
               <SelectTrigger className="h-7 w-[74px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
@@ -2198,27 +2104,6 @@ export default function Scalping() {
               </Select>
             )}
           </div>
-          <div className="st-account">
-            <button
-              type="button"
-              className="st-palette"
-              aria-label="Search workspace"
-              onClick={() => setMenuOpen(true)}
-            >
-              <Search size={14} />
-              <span>Find tools</span>
-              <kbd>Ctrl K</kbd>
-            </button>
-            <Clock />
-            <button className="st-mtm" onClick={() => setReviewOpen(true)} type="button">
-              <small>Session P&amp;L</small>
-              <strong className={mtm >= 0 ? 'st-gain' : 'st-loss'}>{money(mtm)}</strong>
-            </button>
-            <ArmButton armed={armed} onChange={setArmed} locked={riskLocked} />
-          </div>
-          {focused && focusButton}
-        </header>
-        {!focused && (
           <div className="st-toolbar">
             <div className="st-tabs">
               {CHART_TIMEFRAMES.map((tf) => (
@@ -2232,98 +2117,163 @@ export default function Scalping() {
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              className="st-tool"
-              aria-pressed={volume}
-              onClick={() => setVolume((v) => !v)}
-              title="Toggle volume"
-            >
-              <BarChart2 size={15} />
-              Vol
-            </button>
             {optionsMode && (
               <>
                 <button
                   type="button"
-                  className="st-tool"
-                  title="Align all panes"
+                  className="st-tool st-align"
+                  title="Align all panes · Space"
+                  aria-label="Align charts"
                   onClick={() => setAlignNonce((n) => n + 1)}
                 >
                   <AlignEndHorizontal size={15} />
-                  Align
                 </button>
-                <span className="st-sep" />
-                <button type="button" className="st-tool" onClick={() => setChainOpen(true)}>
+                <button
+                  type="button"
+                  className="st-tool"
+                  aria-label="Option chain"
+                  title="Option chain"
+                  onClick={() => setChainOpen(true)}
+                >
                   <Rows3 size={15} />
-                  Chain
+                  <span>Chain</span>
                 </button>
                 <button
                   type="button"
-                  className="st-tool"
-                  title="Show open interest"
-                  aria-pressed={showOiProfile}
-                  onClick={() => setShowOiProfile((v) => !v)}
-                >
-                  OI
-                </button>
-                <button
-                  type="button"
-                  className="st-tool"
-                  title="Show index level markers"
-                  aria-pressed={showIndexLevels}
-                  onClick={() => setShowIndexLevels((v) => !v)}
-                >
-                  Levels
-                </button>
-                <span className="st-sep" />
-                <button
-                  type="button"
-                  className="st-tool"
+                  className="st-tool st-auto"
+                  aria-label="Spot auto-entry"
+                  title="Spot auto-entry"
                   disabled={!underlyingSym || !expiry || riskLocked}
                   onClick={() => setSpotEntryOpen(true)}
                 >
                   <ArrowUpRight size={15} />
-                  Auto entry{activeSpotEntries.length ? ` · ${activeSpotEntries.length}` : ''}
+                  <span>Auto entry</span>
+                  {activeSpotEntries.length > 0 && activeSpotEntries.length}
                 </button>
                 <button
                   type="button"
-                  className="st-tool"
-                  disabled={!underlyingSym || openPositionsCount === 0}
+                  className="st-tool st-auto"
+                  aria-label="Spot SL and target"
+                  title="Spot SL and target"
+                  disabled={!underlyingSym || !openPositionsCount}
                   onClick={() => setIndexTriggerOpen(true)}
                 >
                   <ShieldCheck size={15} />
-                  Spot SL/TP
-                  {activeSpotTriggerItems.length ? ` · ${activeSpotTriggerItems.length}` : ''}
+                  <span>Spot SL/TP</span>
+                  {activeSpotTriggerItems.length > 0 && activeSpotTriggerItems.length}
                 </button>
               </>
             )}
-            <div className="st-spacer" />
-            {optionsMode && (
-              <label className="st-ratio">
-                Spot {centerWidth}%
-                <input
-                  type="range"
-                  aria-label="Spot pane width"
-                  value={centerWidth}
-                  min={26}
-                  max={60}
-                  step={2}
-                  onChange={(e) => {
-                    setCenterWidth(+e.target.value)
-                    try {
-                      localStorage.setItem('scalping.centerWidth', e.target.value)
-                    } catch {
-                      /* session only */
-                    }
-                  }}
-                />
-              </label>
-            )}
-            <ChartThemePicker value={chartTheme} onChange={setChartTheme} />
-            {focusButton}
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className="st-tool"
+                  title="Chart settings"
+                  aria-label="Chart settings"
+                >
+                  <SlidersHorizontal size={15} />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="st-panel st-chart-settings">
+                <strong>Chart settings</strong>
+                <div className="st-tabs">
+                  <button type="button" aria-pressed={volume} onClick={() => setVolume((v) => !v)}>
+                    Volume
+                  </button>
+                  {optionsMode && (
+                    <>
+                      <button
+                        type="button"
+                        aria-pressed={showOiProfile}
+                        onClick={() => setShowOiProfile((v) => !v)}
+                      >
+                        Open interest
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={showIndexLevels}
+                        onClick={() => setShowIndexLevels((v) => !v)}
+                      >
+                        Levels
+                      </button>
+                    </>
+                  )}
+                </div>
+                {optionsMode && (
+                  <label className="st-ratio">
+                    Spot {centerWidth}%
+                    <input
+                      type="range"
+                      aria-label="Spot pane width"
+                      value={centerWidth}
+                      min={26}
+                      max={60}
+                      step={2}
+                      onChange={(e) => {
+                        setCenterWidth(+e.target.value)
+                        try {
+                          localStorage.setItem('scalping.centerWidth', e.target.value)
+                        } catch {
+                          /* session only */
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+
+                <ChartThemePicker value={chartTheme} onChange={setChartTheme} inline />
+              </PopoverContent>
+            </Popover>
           </div>
-        )}
+          <div className="st-account">
+            <Clock />
+            <button
+              type="button"
+              className="st-tool"
+              aria-label="Find tools"
+              title="Find tools · Ctrl K"
+              onClick={() => setMenuOpen(true)}
+            >
+              <Search size={14} />
+              <kbd>Ctrl K</kbd>
+            </button>
+            {gamepad.connected && (
+              <button
+                type="button"
+                className="st-tool"
+                aria-label="Gamepad settings"
+                aria-pressed={controllerArmed}
+                title={controllerArmed ? 'Gamepad armed' : 'Gamepad muted'}
+                onClick={() => setControllerDialogOpen(true)}
+              >
+                <Gamepad2 size={16} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="st-tool st-audio"
+              onClick={toggleSound}
+              aria-pressed={soundEnabled}
+              aria-label="Toggle sound and haptics"
+              title="Sound and haptics"
+            >
+              {soundEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+            </button>
+            {focusButton}
+            <button
+              className="st-mtm"
+              aria-label="Session review"
+              title="Session P&L · Session review"
+              onClick={() => setReviewOpen(true)}
+              type="button"
+            >
+              <small>P&amp;L</small>
+              <strong className={mtm >= 0 ? 'st-gain' : 'st-loss'}>{money(mtm)}</strong>
+            </button>
+            <ArmButton armed={armed} onChange={setArmed} locked={riskLocked} />
+          </div>
+        </header>
         <RiskLockBanner riskGuard={riskGuard} />
 
         {/* Feed Warning Banner (only if not authenticated) */}
@@ -2420,6 +2370,7 @@ export default function Scalping() {
                     interval={chartTf}
                     title={segment === 'EQUITY' ? 'Equity' : 'Futures'}
                     showOhlc={false}
+                    hideLegend={focused}
                     visibleBars={80}
                     positionLine={toPositionLine(
                       singlePos,
@@ -2474,7 +2425,7 @@ export default function Scalping() {
                   {maximizedPane !== 'CE' && (
                     <div className="st-chart-head" data-kind="CE">
                       <div>
-                        <b className="st-badge">Call</b>
+                        <b className="st-badge">CE</b>
                         <div className="st-switch">
                           <button
                             type="button"
@@ -2565,6 +2516,7 @@ export default function Scalping() {
                       interval={chartTf}
                       title="Call (CE)"
                       showOhlc={false}
+                      hideLegend={focused}
                       visibleBars={60}
                       linkGroup={chartLinkGroup}
                       alignNonce={alignNonce}
@@ -2712,6 +2664,7 @@ export default function Scalping() {
                       interval={chartTf}
                       title={underlying || 'Underlying'}
                       showOhlc={false}
+                      hideLegend={focused}
                       visibleBars={60}
                       linkGroup={chartLinkGroup}
                       alignNonce={alignNonce}
@@ -2761,7 +2714,7 @@ export default function Scalping() {
                   {maximizedPane !== 'PE' && (
                     <div className="st-chart-head" data-kind="PE">
                       <div>
-                        <b className="st-badge">Put</b>
+                        <b className="st-badge">PE</b>
                         <div className="st-switch">
                           <button
                             type="button"
@@ -2852,6 +2805,7 @@ export default function Scalping() {
                       interval={chartTf}
                       title="Put (PE)"
                       showOhlc={false}
+                      hideLegend={focused}
                       visibleBars={60}
                       linkGroup={chartLinkGroup}
                       alignNonce={alignNonce}
@@ -2928,7 +2882,6 @@ export default function Scalping() {
         {/* Execution dock */}
         <footer className="st-dock">
           <div className="st-order-type">
-            {' '}
             <Select value={product} onValueChange={(v) => setProduct(v as ScalpingProduct)}>
               <SelectTrigger className="h-7 w-[78px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
                 <SelectValue />
@@ -2959,8 +2912,7 @@ export default function Scalping() {
                       : 'border-[#2D3137] bg-[#10141A] text-[#86948A] hover:text-[#DFE2EB]'
                   }`}
                 >
-                  <SlidersHorizontal className="h-3 w-3" />
-                  Protection
+                  <ShieldCheck className="h-3 w-3" /> SL/TP
                 </button>
               </PopoverTrigger>
               <PopoverContent className="w-64 space-y-3 border-[#2D3137] bg-[#181C22] p-3 text-[#DFE2EB]">
@@ -3132,9 +3084,14 @@ export default function Scalping() {
             )}
           </div>
           <div className="st-actions">
-            <button type="button" className="st-books" onClick={() => toggleDrawerTab('positions')}>
+            <button
+              type="button"
+              className="st-books"
+              aria-label="Positions"
+              onClick={() => toggleDrawerTab('positions')}
+            >
               <ListChecks size={17} />
-              Positions · {openPositionsCount}
+              <span>Positions</span> {openPositionsCount}
             </button>
             <button
               type="button"

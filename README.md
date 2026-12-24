@@ -1,13 +1,13 @@
 # OpenAlgo Scalper Edition
 
-An [OpenAlgo](https://github.com/marketcalls/openalgo) trading terminal for desktop and mobile. Compare call, spot and put charts, select strikes and review position protection without leaving the workspace.
+An [OpenAlgo](https://github.com/marketcalls/openalgo) trading terminal built around the charts. Compare call, spot and put prices across the full width of the screen. Expand positions, fills and settings when you need them.
 
 ![Desktop workspace with three linked charts, an open position and the order dock](./docs/images/scalper/workspace.png)
 
 These previews use simulated quotes, fills and positions.
 
-- **Desktop** — Open `/scalping`. Press `Ctrl K` or `⌘ K` to find charts, books and settings. **Focus** hides secondary controls and keeps the instrument, product, manual arming and exits visible.
-- **Mobile** — Open `/m`. Tap the symbol to configure the instrument and product. Expand the open positions row to see each leg and its exit controls.
+- **Desktop** — Open `/scalping`. Press `Ctrl K` or `⌘ K` to find charts, books and settings. [**Focus**](./docs/images/scalper/workspace-focus.png) moves strike controls onto the charts to free up another row.
+- **Mobile** — Open `/m`. Tap the symbol to configure the instrument and product. [**Zen mode**](./docs/images/scalper/mobile-zen-compact.png) fits the order controls in one row in portrait and keeps **Pause & exit** at the top.
 - **Option chain** — Tap a premium to select a single leg or a strike to select both. Selection updates the charts and order tickets without placing an order.
 - **Session review** — Inspect closed trades, win rate and maximum drawdown before charges. Download the day's fills as CSV.
 
@@ -26,7 +26,7 @@ These previews use simulated quotes, fills and positions.
 
 Run one OpenAlgo application worker. Test in **Sandbox** before using live orders.
 
-- The execution bar distinguishes the order mode from the price feed. It shows quote age, remaining daily loss allowance, open legs, saved stops and targets, and pending changes. Expand **Auto** for server entries and a chronological review of fills. Spread and stop estimates exclude slippage, charges and gaps.
+- The execution bar distinguishes the order mode from the price feed. Expand the open position to see each leg, saved stop, target and exit controls. Open **Auto** for quote age, remaining daily loss allowance, server entries and fills. Spread and stop estimates exclude slippage, charges and gaps.
 - Manual orders start disarmed after a reload or mode change. Existing server entries can still fire. Cancel them individually and check for server confirmation.
 - **F6** attempts to close tracked positions in this mode. **F7** requests broker-wide order cancellation after confirmation. **Pause & exit** pauses new scalper entries, clears pending spot entries, attempts to cancel known in-flight scalper entry orders, then verifies tracked exits. It does not cancel unrelated broker orders. **Resume entries** leaves manual orders disarmed.
 - A saved stop requires a working server monitor and feed. It is not an exchange-native order. A matching broker status and position quantity are required to confirm a fill. Delayed responses, partial fills or stale books can leave a position without its requested protection. Check the broker order book, open quantity and stop immediately after any warning.
