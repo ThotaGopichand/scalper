@@ -74,7 +74,7 @@ export function MobileStrikeButton({ side, strike, onFlip, onOpenChain }: Mobile
         // Keyboard and assistive activations have no preceding pointer sequence.
         if (!skipClick.current || event.detail === 0) onFlip()
       }}
-      className={`h-7 touch-none select-none whitespace-nowrap rounded bg-[#222730] px-1.5 font-mono text-[11px] font-bold [-webkit-touch-callout:none] ${side === 'CE' ? 'text-[#4EDEA3]' : 'text-[#93C5FD]'}`}
+      className={`h-7 touch-none select-none whitespace-nowrap rounded bg-transparent px-1 font-mono text-[11px] font-bold active:bg-white/10 [-webkit-touch-callout:none] ${side === 'CE' ? 'text-[#4EDEA3]' : 'text-[#93C5FD]'}`}
     >
       {strike ?? '—'} {side}
     </button>

@@ -6,40 +6,45 @@
   z-index: 10;
   display: grid;
   justify-items: start;
-  gap: 3px;
+  gap: 2px;
   pointer-events: none;
   container-type: inline-size;
 }
 .mc-controls {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 2px;
-  padding: 2px;
-  background: rgb(16 20 26 / 83%);
-  border-radius: 8px;
+  padding: 0;
+  background: transparent;
   font: 600 10px / 1.2 var(--font-mono, monospace);
   color: #dfe2eb;
   font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(4px);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 90%);
+}
+.mc-controls::-webkit-scrollbar {
+  display: none;
 }
 .mc-controls button {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   min-height: 28px;
-  min-width: 26px;
-  padding: 0 5px;
-  background-color: rgb(40 47 58 / 80%);
-  border-radius: 5px;
+  min-width: 22px;
+  padding: 0 4px;
+  background: transparent;
+  border-radius: 4px;
 }
 .mc-controls button:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
 }
 .mc-controls button:active:not(:disabled) {
-  background-color: #374354;
+  background-color: rgb(255 255 255 / 12%);
 }
 .mc-controls small {
   font-size: 10px;
@@ -48,7 +53,7 @@
   font-size: 11px;
 }
 .mc-controls .mc-symbol {
-  max-width: 140px;
+  max-width: 120px;
 }
 .mc-symbol > span {
   max-width: 100%;
@@ -59,7 +64,9 @@
 }
 .mc-stepper {
   display: flex;
-  gap: 1px;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 0;
 }
 .mc-stepper button:first-child,
 .mc-stepper button:last-child {
@@ -67,7 +74,7 @@
 }
 
 /* The chart's editable target/stop labels are on the left edge of an open leg. */
-.mc-option[data-position="true"] {
+.mc-option[data-position="true"]:not([data-combined="true"]) {
   max-width: max(125px, calc(100% - 120px));
   justify-self: end;
   justify-content: flex-end;
@@ -90,23 +97,12 @@
 }
 @container (max-width: 343px) {
   .mc-controls button {
-    padding-inline: 4px;
-    min-width: 24px;
-  }
-}
-@container (min-width: 295px) and (max-width: 320px) {
-  .mc-option[data-position="true"] button {
-    min-width: 22px;
     padding-inline: 3px;
-  }
-  .mc-option[data-position="true"] .mc-stepper button:first-child,
-  .mc-option[data-position="true"] .mc-stepper button:last-child {
     min-width: 20px;
   }
 }
-/* In a narrow landscape split, sit below the target instead of on top of it. */
 @container (max-width: 245px) {
-  .mc-option[data-position="true"] {
-    margin-top: 36px;
+  .mc-option[data-position="true"]:not([data-combined="true"]) {
+    margin-top: 32px;
   }
 }

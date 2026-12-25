@@ -1513,7 +1513,7 @@ export default function MobileScalping() {
           {chainOpen && (
             <section
               aria-label="Option chain strike and LTP"
-              className="absolute inset-x-1.5 top-11 z-20 flex max-h-[72%] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#181C22] shadow-2xl"
+              className="absolute inset-x-1.5 top-9 z-20 flex max-h-[72%] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#181C22] shadow-2xl"
             >
               <div className="grid grid-cols-3 items-center border-b border-[#2D3137] bg-[#1C2026] px-1 py-1 text-center">
                 <span className="text-[11px] font-semibold text-[#4EDEA3]">CALL LTP</span>
@@ -1779,16 +1779,13 @@ export default function MobileScalping() {
               >
                 {maximizedPane !== 'OPTION' && (
                   <div className="mc-overlay">
-                    {!showIndexChart && (
-                      <div className="mc-controls" data-chart-controls="instrument">
-                        {chartControls}
-                      </div>
-                    )}
                     <div
                       className="mc-controls mc-option"
                       data-chart-controls="strike"
                       data-position={!!activeOptPos}
+                      data-combined={!showIndexChart || undefined}
                     >
+                      {!showIndexChart && chartControls}
                       <div className="mc-stepper">
                         <button
                           type="button"
