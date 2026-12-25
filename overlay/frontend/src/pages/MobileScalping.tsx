@@ -2220,9 +2220,12 @@ export default function MobileScalping() {
               Risk rules
             </button>
           </div>
-          <div className="flex items-center justify-between">
-            <span>Chart theme</span>
-            <ChartThemePicker value={chartTheme} onChange={setChartTheme} />
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span>Chart theme</span>
+              <span className="font-mono text-[10px] text-[#86948A]">6 palettes</span>
+            </div>
+            <ChartThemePicker inline value={chartTheme} onChange={setChartTheme} />
           </div>
           <div className="flex gap-1.5">
             <button
