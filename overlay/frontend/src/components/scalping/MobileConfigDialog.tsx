@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,7 @@ interface MobileConfigDialogProps {
   onExpiryChange: (exp: string) => void
   product: ScalpingProduct
   onProductChange: (prod: ScalpingProduct) => void
+  timeframeControl: ReactNode
   armed: boolean
   onArmedChange: (armed: boolean) => void
   appMode: string
@@ -76,6 +77,7 @@ export function MobileConfigDialog({
   onProductChange,
   armed,
   onArmedChange,
+  timeframeControl,
   appMode,
   predefSlOn,
   onPredefSlOnChange,
@@ -133,8 +135,14 @@ export function MobileConfigDialog({
                 Required to fire instant Buy Call / Put orders
               </div>
             </div>
-            <Switch checked={armed} onCheckedChange={onArmedChange} />
+            <Switch
+              aria-label="One-Click Trading"
+              checked={armed}
+              onCheckedChange={onArmedChange}
+            />
           </div>
+
+          {timeframeControl}
 
           {onSoundEnabledChange && (
             <div className="flex items-center justify-between rounded border border-[#2D3137] bg-[#10141A] px-3 py-2">

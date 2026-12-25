@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { BarChart2, ChevronDown, HelpCircle, Maximize2, Minimize2, X } from 'lucide-react'
+import { ChevronDown, Ellipsis, Maximize2, Shield, TrendingUp, X } from 'lucide-react'
 import { createLinkGroup } from 'openalgo-charts'
 import {
   lazy,
@@ -18,6 +18,8 @@ import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
+import { MobileStrikeButton } from '@/components/scalping/MobileStrikeButton'
+import '@/components/scalping/mobile-chart-controls.css'
 import { type CapitalBuyLeg, PositionDrawer } from '@/components/scalping/PositionDrawer'
 import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
@@ -29,13 +31,7 @@ import {
   saveScalpFeedbackEnabled,
   triggerScalpCue,
 } from '@/lib/scalpingFeedback'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
@@ -74,6 +70,8 @@ const ScalpChart = lazy(() =>
 )
 
 const DEFAULT_STRIKE_COUNT = 10
+const toolButton =
+  'min-h-10 flex-1 rounded-md bg-[#272F3A] px-1 font-semibold text-[#D6DFEB] active:bg-[#384457] aria-pressed:bg-[#134638] aria-pressed:text-[#6CEBC0] disabled:opacity-40'
 const MAX_LOTS = 20
 const ORDER_COOLDOWN_MS = 120
 const ARMED_STORAGE_KEY = 'scalping.armed'
@@ -211,6 +209,7 @@ export default function MobileScalping() {
   const [alignNonce, setAlignNonce] = useState(0)
   const chartLinkGroup = useMemo(() => createLinkGroup({ crosshair: true, viewport: true }), [])
   useEffect(() => () => chartLinkGroup.destroy(), [chartLinkGroup])
+  const [toolsOpen, setToolsOpen] = useState(false)
   const [chainOpen, setChainOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
@@ -473,6 +472,12 @@ export default function MobileScalping() {
   )
 
   const activeOptSide: OptionType = activeSide === 'PE' ? 'PE' : 'CE'
+  const selectedRow = useRef<HTMLDivElement>(null)
+  const chainReady = chainOpen && chain.length > 0
+  useEffect(() => {
+    if (chainReady) selectedRow.current?.scrollIntoView({ block: 'center' })
+  }, [chainReady])
+
   const activeOptLeg = activeOptSide === 'PE' ? peLeg : ceLeg
 
   const { data: posResp, dataUpdatedAt: posUpdatedAt } = useQuery({
@@ -1151,7 +1156,7 @@ export default function MobileScalping() {
       }
       if (!armed) {
         triggerScalpCue('error')
-        showToast.error('Tap SAFE → ARMED to enable One-Click orders', 'orders')
+        showToast.error('Tap SAFE and turn on One-Click Trading', 'orders')
         return
       }
       if (!leg) {
@@ -1378,13 +1383,9 @@ export default function MobileScalping() {
         trailingEnabled: existing?.trailingEnabled ?? false,
         trailingStep: existing?.trailingStep ?? 0,
         highestPrice:
-          side === 'BUY'
-            ? Math.max(row.avgPrice, live)
-            : (existing?.highestPrice ?? row.avgPrice),
+          side === 'BUY' ? Math.max(row.avgPrice, live) : (existing?.highestPrice ?? row.avgPrice),
         lowestPrice:
-          side === 'SELL'
-            ? Math.min(row.avgPrice, live)
-            : (existing?.lowestPrice ?? row.avgPrice),
+          side === 'SELL' ? Math.min(row.avgPrice, live) : (existing?.lowestPrice ?? row.avgPrice),
         currentSl: bePrice,
         target: existing?.target ?? 0,
         active: true,
@@ -1408,11 +1409,8 @@ export default function MobileScalping() {
   }
 
   const handleCycleLayout = () => {
-    setLayoutMode((prev) => {
-      const next: MobileLayoutMode = prev === 'split' ? 'single' : 'split'
-      if (next !== 'single' && activeSide === 'INDEX') setActiveSide('CE')
-      return next
-    })
+    if (layoutMode === 'single' && activeSide === 'INDEX') setActiveSide('CE')
+    setLayoutMode(layoutMode === 'split' ? 'single' : 'split')
   }
 
   const stepActiveStrike = (delta: -1 | 1) => {
@@ -1435,8 +1433,7 @@ export default function MobileScalping() {
   const splitMode = layoutMode === 'split'
   const showIndexChart =
     splitMode || (layoutMode === 'single' && activeSide === 'INDEX') || maximizedPane === 'INDEX'
-  const showOptionChart =
-    splitMode || activeSide !== 'INDEX' || maximizedPane === 'OPTION'
+  const showOptionChart = splitMode || activeSide !== 'INDEX' || maximizedPane === 'OPTION'
 
   const lotSize = ceLeg?.lotsize || peLeg?.lotsize || 0
   const ceQty = lots * (ceLeg?.lotsize || 0)
@@ -1446,186 +1443,91 @@ export default function MobileScalping() {
   const spotUp = (underlyingTick?.change_percent ?? underlyingTick?.change ?? 0) >= 0
   const optDec = priceDecimals(activeOptLeg?.exchange ?? foExchange)
 
+  const feed = isFallbackMode
+    ? 'Polling'
+    : isAuthenticated
+      ? 'Connected'
+      : isConnected
+        ? 'Connecting'
+        : 'Offline'
+  const sandbox = appMode === 'analyzer'
+  const timeframeControl = (
+    <fieldset aria-label="Chart timeframe" className="flex gap-1.5">
+      {CHART_TIMEFRAMES.map((tf) => (
+        <button
+          key={tf}
+          type="button"
+          aria-pressed={tf === chartTf}
+          onClick={() => setChartTf(tf)}
+          className={toolButton}
+        >
+          {tf}
+        </button>
+      ))}
+    </fieldset>
+  )
+
+  // Render once, in the first visible pane. The order dock never changes with the chart layout.
+  const chartControls = (
+    <>
+      <button
+        type="button"
+        className="mc-symbol"
+        onClick={() => setConfigOpen(true)}
+        aria-label={`${underlying} ${expiry} ${product}, instrument settings and timeframe, feed ${feed}`}
+        title={`${underlying} · ${expiry} · ${product} · Feed: ${feed}`}
+      >
+        <span className="flex items-center gap-1">
+          <span
+            aria-hidden="true"
+            className={`size-1.5 shrink-0 rounded-full ${feed === 'Connected' ? 'bg-[#10B981]' : feed === 'Offline' ? 'bg-[#FF7373]' : 'bg-[#FFB95F]'}`}
+          />
+          <strong className="truncate">{underlying}</strong>
+          <span className="text-[#B6C3D4]">{chartTf}</span>
+          <ChevronDown size={11} className="shrink-0" />
+        </span>
+        <small>
+          {expiry.slice(0, 5) || 'EXP'} · {product}
+        </small>
+      </button>
+      {showIndexChart && (
+        <div className="mc-spot">
+          <strong>{underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : '—'}</strong>
+          {underlyingTick?.change_percent != null && (
+            <small className={spotUp ? 'text-[#4EDEA3]' : 'text-[#FF8383]'}>
+              {spotUp ? '+' : ''}
+              {underlyingTick.change_percent.toFixed(2)}%
+            </small>
+          )}
+        </div>
+      )}
+      <button
+        type="button"
+        className="mc-status"
+        aria-label={`${sandbox ? 'Sandbox' : 'Live'} · ${armed ? 'Armed, tap to disarm' : 'Safe, open one-click settings'}`}
+        onClick={() => (armed ? setArmed(false) : setConfigOpen(true))}
+      >
+        <small className={sandbox ? 'text-[#FFCA7C]' : 'text-[#FF9292]'}>
+          {sandbox ? 'SBX' : 'LIVE'}
+        </small>
+        <strong className={armed ? 'text-[#FF9292]' : 'text-[#B2F0DA]'}>
+          {armed ? 'ARMED' : 'SAFE'}
+        </strong>
+      </button>
+      <button
+        type="button"
+        aria-label="Chart tools"
+        aria-haspopup="dialog"
+        aria-expanded={toolsOpen}
+        onClick={() => setToolsOpen(true)}
+      >
+        <Ellipsis size={18} />
+      </button>
+    </>
+  )
+
   return (
     <div className="mx-auto flex h-[100dvh] max-h-[100dvh] w-full max-w-md flex-col overflow-hidden border-x border-[#2D3137] bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[#DFE2EB] select-none landscape:max-w-none">
-      {/* Compact Top Bar */}
-      <header className="shrink-0 border-b border-[#2D3137] bg-[#181C22] px-2.5 py-1.5 flex flex-col gap-1.5">
-        {/* Row 1: Live Dot + Index/Expiry Picker + ARM + Layout + Chain + Zen */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex min-w-0 items-center gap-1">
-            <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                isAuthenticated ? 'bg-[#10B981]' : isConnected ? 'bg-[#F59E0B]' : 'bg-[#EF4444]'
-              }`}
-              title={isFallbackMode ? 'Polling feed' : isAuthenticated ? 'Live feed' : 'Offline'}
-            />
-            <button
-              type="button"
-              onClick={() => setConfigOpen(true)}
-              className="inline-flex items-center gap-1 truncate rounded bg-[#1C2026] px-1.5 py-0.5 text-[11px] font-semibold text-[#DFE2EB] hover:bg-[#262A31]"
-            >
-              <span className="truncate">
-                {underlying} · {expiry ? expiry.slice(0, 5) : 'EXP'}
-              </span>
-              <span className="hidden font-mono text-[9px] text-[#86948A] sm:inline">
-                {product}·{appMode === 'analyzer' ? 'SBX' : 'LIVE'}
-              </span>
-              <ChevronDown className="h-3 w-3 shrink-0 text-[#86948A]" />
-            </button>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setGuideOpen(true)}
-              title="Risk Guard Rules"
-              aria-label="Risk Guard rules"
-              className="inline-flex h-6 w-6 items-center justify-center rounded bg-[#222730] text-[#4EDEA3] hover:bg-[#2E3440]"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setArmed((v) => !v)}
-              className={`rounded px-2 py-1 font-mono text-[10px] font-bold transition-colors ${
-                armed
-                  ? 'bg-[#93000A] text-[#FFDAD6]'
-                  : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
-              }`}
-            >
-              {armed ? 'ARMED' : 'SAFE'}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCycleLayout}
-              title="Toggle 2-Chart / 1-Chart layout"
-              className={`rounded-full px-2.5 py-1 text-[10px] font-semibold transition-colors ${
-                splitMode
-                  ? 'bg-[#3C4A42] text-[#4EDEA3]'
-                  : 'bg-[#222730] text-[#DFE2EB] hover:bg-[#2E3440]'
-              }`}
-            >
-              {splitMode ? '2-Chart' : '1-Chart'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setChainOpen((v) => !v)}
-              className={`rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
-                chainOpen
-                  ? 'bg-[#472A00] text-[#FFB95F]'
-                  : 'bg-[#262A31] text-[#FFB95F] hover:bg-[#353940]'
-              }`}
-            >
-              Chain
-            </button>
-
-            <button
-              type="button"
-              aria-pressed={zenMode}
-              onClick={() => setZenMode((v) => !v)}
-              title={zenMode ? 'Exit Max Chart Mode' : 'Max Chart Mode (hide toolbars)'}
-              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
-                zenMode
-                  ? 'bg-[#3C4A42] text-[#4EDEA3]'
-                  : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
-              }`}
-            >
-              {zenMode ? (
-                <Minimize2 className="h-3.5 w-3.5" />
-              ) : (
-                <Maximize2 className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Row 2: Active Chart Switcher + Vol/Theme/Align/TF (collapsed in Zen Mode) */}
-        {!zenMode && (
-          <div className="flex items-center justify-between gap-1.5">
-            <div className="grid flex-1 grid-cols-3 gap-0.5 rounded bg-[#0A0E14] p-0.5">
-              <button
-                type="button"
-                onClick={() => handleSelectSide('INDEX')}
-                className={`rounded-sm px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors ${
-                  activeSide === 'INDEX'
-                    ? 'bg-[#262A31] font-semibold text-[#DFE2EB]'
-                    : 'text-[#86948A] hover:text-[#DFE2EB]'
-                }`}
-              >
-                {underlying}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectSide('CE')}
-                className={`rounded-sm px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors ${
-                  activeSide === 'CE'
-                    ? 'bg-[#262A31] font-semibold text-[#4EDEA3]'
-                    : 'text-[#86948A] hover:text-[#DFE2EB]'
-                }`}
-              >
-                {ceStrike ? `${ceStrike} CE` : 'CE'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectSide('PE')}
-                className={`rounded-sm px-1 py-0.5 font-mono text-[11px] tabular-nums transition-colors ${
-                  activeSide === 'PE'
-                    ? 'bg-[#262A31] font-semibold text-[#93C5FD]'
-                    : 'text-[#86948A] hover:text-[#DFE2EB]'
-                }`}
-              >
-                {peStrike ? `${peStrike} PE` : 'PE'}
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-pressed={showVolume}
-                onClick={() => setShowVolume((v) => !v)}
-                title={showVolume ? 'Hide volume bars to enlarge candles' : 'Show volume bars'}
-                className={`inline-flex h-7 items-center gap-1 rounded px-2 font-mono text-[10px] font-semibold transition-colors ${
-                  showVolume
-                    ? 'bg-[#3C4A42] text-[#4EDEA3]'
-                    : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
-                }`}
-              >
-                <BarChart2 className="h-3 w-3" />
-                Vol
-              </button>
-              {splitMode && (
-                <button
-                  type="button"
-                  onClick={() => setAlignNonce((n) => n + 1)}
-                  title="Align charts to latest candles"
-                  className="h-7 shrink-0 rounded bg-[#222730] px-2 font-mono text-[10px] font-semibold text-[#86948A] hover:bg-[#2E3440] hover:text-[#4EDEA3]"
-                >
-                  Align
-                </button>
-              )}
-              <ChartThemePicker value={chartTheme} onChange={setChartTheme} compactTrigger />
-              <Select value={chartTf} onValueChange={setChartTf}>
-                <SelectTrigger
-                  aria-label="Chart timeframe"
-                  className="h-7 w-[56px] shrink-0 border-[#2D3137] bg-[#1C2026] px-1.5 font-mono text-[11px] font-semibold text-[#4EDEA3]"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-                  {CHART_TIMEFRAMES.map((tf) => (
-                    <SelectItem key={tf} value={tf} className="font-mono text-xs">
-                      {tf}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        )}
-      </header>
-
       <RiskLockBanner riskGuard={riskGuard} compact />
 
       {/* Body Wrapper: Vertical in Portrait, Edge-Rail Beside Charts in Landscape */}
@@ -1639,25 +1541,25 @@ export default function MobileScalping() {
           {chainOpen && (
             <section
               aria-label="Option chain strike and LTP"
-              className="absolute inset-x-1.5 top-1.5 z-20 flex max-h-[72%] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#181C22] shadow-2xl"
+              className="absolute inset-x-1.5 top-11 z-20 flex max-h-[72%] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#181C22] shadow-2xl"
             >
-              <div className="grid grid-cols-3 items-center border-b border-[#2D3137] bg-[#1C2026] px-2 py-1.5 text-center">
+              <div className="grid grid-cols-3 items-center border-b border-[#2D3137] bg-[#1C2026] px-1 py-1 text-center">
                 <span className="text-[11px] font-semibold text-[#4EDEA3]">CALL LTP</span>
                 <span className="text-[11px] font-semibold text-[#86948A]">STRIKE</span>
-                <div className="flex items-center justify-end gap-2 pr-1">
-                  <span className="text-[11px] font-semibold text-[#FFB4AB]">PUT LTP</span>
+                <div className="flex items-center justify-end gap-1">
+                  <span className="text-[11px] font-semibold text-[#93C5FD]">PUT LTP</span>
                   <button
                     type="button"
                     aria-label="Close chain"
                     onClick={() => setChainOpen(false)}
-                    className="text-[#86948A] hover:text-[#DFE2EB]"
+                    className="inline-flex size-8 items-center justify-center text-[#A3AEBB] hover:text-[#DFE2EB]"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <X className="h-4 w-4" />
                   </button>
                 </div>
               </div>
 
-              <div className="divide-y divide-[#2D3137] overflow-y-auto">
+              <div className="divide-y divide-[#2D3137] overflow-y-auto overscroll-contain">
                 {chain.map((r) => {
                   const isAtm = chainResp?.atm_strike === r.strike
                   const isSelectedCe = String(r.strike) === ceStrike && activeSide === 'CE'
@@ -1670,12 +1572,18 @@ export default function MobileScalping() {
                   return (
                     <div
                       key={r.strike}
+                      ref={
+                        isSelectedCe || isSelectedPe || (activeSide === 'INDEX' && isAtm)
+                          ? selectedRow
+                          : undefined
+                      }
                       className={`grid grid-cols-3 items-center text-center ${
                         isAtm ? 'bg-[#3C4A42]/20' : ''
                       }`}
                     >
                       <button
                         type="button"
+                        aria-label={`Select ${r.strike} CE`}
                         onClick={() => {
                           setCeStrike(String(r.strike))
                           setActiveSide('CE')
@@ -1699,6 +1607,7 @@ export default function MobileScalping() {
                       </span>
                       <button
                         type="button"
+                        aria-label={`Select ${r.strike} PE`}
                         onClick={() => {
                           setPeStrike(String(r.strike))
                           setActiveSide('PE')
@@ -1706,8 +1615,8 @@ export default function MobileScalping() {
                         }}
                         className={`py-2 font-mono text-xs tabular-nums transition-colors ${
                           isSelectedPe
-                            ? 'border border-[#EF4444] bg-[#93000A] font-bold text-[#FFDAD6]'
-                            : 'text-[#FFB4AB] hover:bg-[#262A31]'
+                            ? 'border border-[#60A5FA] bg-[#17479B] font-bold text-[#E6F2FF]'
+                            : 'text-[#93C5FD] hover:bg-[#262A31]'
                         }`}
                       >
                         {pLtp != null ? pLtp.toFixed(2) : '—'}
@@ -1724,7 +1633,15 @@ export default function MobileScalping() {
             </section>
           )}
 
-          <Suspense fallback={<div className="flex-1 bg-[#10141A]" />}>
+          <Suspense
+            fallback={
+              <div className="relative flex-1 bg-[#10141A]">
+                <div className="mc-overlay">
+                  <div className="mc-controls">{chartControls}</div>
+                </div>
+              </div>
+            }
+          >
             {/* Chart 1: Index (Portrait 2-Chart hides redundant top time axis; header floats inside canvas) */}
             {showIndexChart && (
               <section
@@ -1738,103 +1655,42 @@ export default function MobileScalping() {
                 }
               >
                 {maximizedPane !== 'INDEX' && (
-                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex max-w-[calc(100%-0.75rem)] flex-wrap items-center gap-1.5 rounded bg-[#10141A]/85 px-2 py-0.5 backdrop-blur-sm">
-                    <span className="font-mono text-[11px] font-semibold text-[#DFE2EB]">
-                      {underlying}
-                      <span className="text-[#86948A]"> · {chartTf}</span>
-                    </span>
-                    <span className="font-mono text-[11px] font-bold tabular-nums text-[#DFE2EB]">
-                      {underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : '—'}
-                    </span>
-                    {underlyingTick?.change_percent != null && (
-                      <span
-                        className={`font-mono text-[10px] font-semibold tabular-nums ${
-                          spotUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
-                        }`}
-                      >
-                        {spotUp ? '+' : ''}
-                        {underlyingTick.change_percent.toFixed(2)}%
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setSpotEntryOpen(true)}
-                      disabled={!underlyingSym || !expiry || riskLocked}
-                      title="Set Spot Auto-Entry (Buy ATM CE / PE)"
-                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
-                        activeSpotEntries.length > 0
-                          ? 'bg-[#0C4A6E] text-[#7DD3FC]'
-                          : 'bg-[#222730] text-[#38BDF8] hover:bg-[#2E3440]'
-                      }`}
-                    >
-                      {activeSpotEntries.length > 0
-                        ? `Entry (${activeSpotEntries.length})`
-                        : 'Entry'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIndexTriggerOpen(true)}
-                      disabled={!underlyingSym || openPositionsCount === 0}
-                      title={
-                        openPositionsCount === 0
-                          ? 'Open a position to set Spot SL/TP'
-                          : 'Select open positions to drop Spot SL/TP lines onto index chart'
-                      }
-                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
-                        activeSpotTriggerItems.length > 0
-                          ? 'bg-[#003824] text-[#4EDEA3]'
-                          : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
-                      }`}
-                    >
-                      {activeSpotTriggerItems.length > 0
-                        ? `Spot (${activeSpotTriggerItems.length})`
-                        : 'Spot X'}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={showIndexLevels}
-                      onClick={() => setShowIndexLevels((v) => !v)}
-                      title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
-                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
-                        showIndexLevels
-                          ? 'bg-[#2C3A4E] text-[#E2E8F0]'
-                          : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
-                      }`}
-                    >
-                      50s
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={showOiProfile}
-                      onClick={() => setShowOiProfile((v) => !v)}
-                      title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
-                      className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold transition-colors ${
-                        showOiProfile
-                          ? 'bg-[#0C2D48] text-[#7DD3FC]'
-                          : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
-                      }`}
-                    >
-                      OI
-                    </button>
-                    {zenMode && layoutMode === 'single' && (
+                  <div className="mc-overlay">
+                    <div className="mc-controls" data-chart-controls="spot">
+                      {chartControls}
                       <button
                         type="button"
-                        onClick={() => handleSelectSide('CE')}
-                        title="Switch to Option chart"
-                        className="rounded bg-[#222730] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#4EDEA3] hover:bg-[#2E3440]"
+                        onClick={() => setSpotEntryOpen(true)}
+                        disabled={!underlyingSym || !expiry || riskLocked}
+                        aria-label="Spot auto-entry"
+                        title="Set Spot Auto-Entry (Buy ATM CE / PE)"
+                        className="text-[#7DD3FC]"
                       >
-                        CE/PE
+                        <TrendingUp size={15} />
+                        {activeSpotEntries.length > 0 && <small>{activeSpotEntries.length}</small>}
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => enterFullscreenPane('INDEX')}
-                      title="Fullscreen horizontal chart with drawing tools & Auto-Entry"
-                      aria-label="Fullscreen Index chart"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
-                    >
-                      <Maximize2 className="h-3 w-3" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setIndexTriggerOpen(true)}
+                        disabled={!underlyingSym || openPositionsCount === 0}
+                        aria-label="Spot SL/TP"
+                        title="Set Spot SL/TP for open positions"
+                        className={activeSpotTriggerItems.length ? 'text-[#4EDEA3]' : ''}
+                      >
+                        <Shield size={14} />
+                        {activeSpotTriggerItems.length > 0 && (
+                          <small>{activeSpotTriggerItems.length}</small>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => enterFullscreenPane('INDEX')}
+                        title="Fullscreen horizontal chart with drawing tools & Auto-Entry"
+                        aria-label="Fullscreen Index chart"
+                      >
+                        <Maximize2 size={13} />
+                      </button>
+                    </div>
                   </div>
                 )}
                 <div className="relative flex-1 min-h-0">
@@ -1955,89 +1811,97 @@ export default function MobileScalping() {
                       } ${splitMode ? 'flex-[58] landscape:flex-none' : 'flex-1'}`
                 }
               >
-                {/* Floating Top-Left Option HUD */}
                 {maximizedPane !== 'OPTION' && (
-                  <div className="pointer-events-auto absolute left-1.5 top-1.5 z-10 flex flex-wrap items-center gap-1 rounded bg-[#10141A]/85 px-1.5 py-0.5 backdrop-blur-sm">
-                    <button
-                      type="button"
-                      onClick={() => stepActiveStrike(-1)}
-                      disabled={chain.length === 0}
-                      aria-label="Step strike down"
-                      className="h-5 w-5 rounded bg-[#222730] font-mono text-xs text-[#DFE2EB] hover:bg-[#2E3440] disabled:opacity-40"
+                  <div className="mc-overlay">
+                    {!showIndexChart && (
+                      <div className="mc-controls" data-chart-controls="instrument">
+                        {chartControls}
+                      </div>
+                    )}
+                    <div
+                      className="mc-controls mc-option"
+                      data-chart-controls="strike"
+                      data-position={!!activeOptPos}
                     >
-                      −
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveSide(activeOptSide === 'CE' ? 'PE' : 'CE')}
-                      title="Tap to flip CE / PE"
-                      className={`rounded px-1 font-mono text-[11px] font-bold tabular-nums hover:bg-[#262A31] ${
-                        activeOptSide === 'CE' ? 'text-[#4EDEA3]' : 'text-[#93C5FD]'
-                      }`}
-                    >
-                      {activeOptLeg?.strike ?? '—'} {activeOptSide}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => stepActiveStrike(1)}
-                      disabled={chain.length === 0}
-                      aria-label="Step strike up"
-                      className="h-5 w-5 rounded bg-[#222730] font-mono text-xs text-[#DFE2EB] hover:bg-[#2E3440] disabled:opacity-40"
-                    >
-                      +
-                    </button>
-                    <button
-                      type="button"
-                      onClick={snapActiveToAtm}
-                      disabled={chainResp?.atm_strike == null}
-                      title="Snap to ATM"
-                      className="rounded bg-[#222730] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB] disabled:opacity-40"
-                    >
-                      ATM
-                    </button>
-                    {activeOptLeg && (
+                      <div className="mc-stepper">
+                        <button
+                          type="button"
+                          onClick={() => stepActiveStrike(-1)}
+                          disabled={chain.length === 0}
+                          aria-label="Step strike down"
+                        >
+                          −
+                        </button>
+                        <MobileStrikeButton
+                          side={activeOptSide}
+                          strike={activeOptLeg?.strike}
+                          onFlip={() => setActiveSide(activeOptSide === 'CE' ? 'PE' : 'CE')}
+                          onOpenChain={() => setChainOpen(true)}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => stepActiveStrike(1)}
+                          disabled={chain.length === 0}
+                          aria-label="Step strike up"
+                        >
+                          +
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => openLegSL(activeOptLeg, activeOptPos?.product as ScalpingProduct | undefined)}
-                        className={`rounded px-1.5 py-0.5 font-mono text-[9px] ${
-                          activeOptEffectiveSL
-                            ? 'bg-[#93000A] text-[#FFB4AB]'
-                            : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440]'
-                        }`}
+                        onClick={snapActiveToAtm}
+                        disabled={chainResp?.atm_strike == null}
+                        title="Snap to ATM"
                       >
-                        {formatSLBadge(activeOptEffectiveSL)}
+                        ATM
                       </button>
-                    )}
-                    {activeOptPos && (
+                      {activeOptLeg && (
+                        <button
+                          type="button"
+                          aria-label="Option SL/TP"
+                          onClick={() =>
+                            openLegSL(
+                              activeOptLeg,
+                              activeOptPos?.product as ScalpingProduct | undefined
+                            )
+                          }
+                          className={activeOptEffectiveSL ? 'text-[#FFB4AB]' : ''}
+                        >
+                          <span className="mc-stop">{formatSLBadge(activeOptEffectiveSL)}</span>
+                          <span className="mc-stop-short">SL</span>
+                        </button>
+                      )}
+                      {activeOptPos && (
+                        <button
+                          type="button"
+                          onClick={() => setDrawerOpen(true)}
+                          aria-label="Position details"
+                          className={`mc-position ${activeOptPos.totalPnl >= 0 ? 'text-[#4EDEA3]' : 'text-[#FFB4AB]'}`}
+                        >
+                          <span>
+                            {activeOptPos.netQty > 0 ? '+' : ''}
+                            {activeOptPos.netQty}
+                          </span>
+                          <small>
+                            {activeOptPos.totalPnl >= 0 ? '+' : ''}
+                            {activeOptPos.totalPnl.toFixed(0)}
+                          </small>
+                        </button>
+                      )}
+                      <strong className="mc-price">
+                        {activeOptTick?.ltp != null ? activeOptTick.ltp.toFixed(optDec) : '—'}
+                      </strong>
                       <button
                         type="button"
-                        onClick={() => setDrawerOpen(true)}
-                        className={`rounded px-1 py-0.5 font-mono text-[9px] font-bold tabular-nums ${
-                          activeOptPos.totalPnl >= 0
-                            ? 'bg-[#003824] text-[#4EDEA3]'
-                            : 'bg-[#410002] text-[#FFB4AB]'
-                        }`}
+                        onClick={() => enterFullscreenPane('OPTION')}
+                        title="Fullscreen horizontal chart with drawing tools"
+                        aria-label="Fullscreen Option chart"
                       >
-                        {activeOptPos.netQty > 0 ? `+${activeOptPos.netQty}` : activeOptPos.netQty}{' '}
-                        · {activeOptPos.totalPnl >= 0 ? '+' : ''}
-                        {activeOptPos.totalPnl.toFixed(0)}
+                        <Maximize2 size={13} />
                       </button>
-                    )}
-                    <span className="font-mono text-[11px] font-bold tabular-nums text-[#DFE2EB]">
-                      {activeOptTick?.ltp != null ? activeOptTick.ltp.toFixed(optDec) : '—'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => enterFullscreenPane('OPTION')}
-                      title="Fullscreen horizontal chart with drawing tools"
-                      aria-label="Fullscreen Option chart"
-                      className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]"
-                    >
-                      <Maximize2 className="h-3 w-3" />
-                    </button>
+                    </div>
                   </div>
                 )}
-
                 <div className="relative flex-1 min-h-0">
                   {maximizedPane === 'OPTION' && (
                     <ChartDrawToolbar
@@ -2072,9 +1936,7 @@ export default function MobileScalping() {
                     priceAxisWidth={46}
                     hideVolume={!showVolume}
                     themeId={chartTheme}
-                    linkGroup={
-                      maximizedPane === null && splitMode ? chartLinkGroup : null
-                    }
+                    linkGroup={maximizedPane === null && splitMode ? chartLinkGroup : null}
                     alignNonce={alignNonce}
                     positionLine={activeOptPosLine}
                     onUpdateLevels={
@@ -2262,6 +2124,134 @@ export default function MobileScalping() {
         </footer>
       </div>
 
+      <Sheet open={toolsOpen} onOpenChange={setToolsOpen}>
+        <SheetContent
+          side="bottom"
+          className="mx-auto max-h-[90dvh] max-w-md gap-3 overflow-y-auto overscroll-contain border-[#303947] bg-[#181C22] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-[#DFE2EB]"
+        >
+          <div className="pr-9">
+            <SheetTitle className="text-sm text-[#DFE2EB]">Chart tools</SheetTitle>
+            <SheetDescription className="mt-1 text-xs text-[#AFBDCE]">
+              {underlying} · {expiry} · {product} · Feed: {feed}
+            </SheetDescription>
+          </div>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              className={toolButton}
+              onClick={() => {
+                handleCycleLayout()
+                setToolsOpen(false)
+              }}
+            >
+              {splitMode ? 'Single chart' : 'Split charts'}
+            </button>
+            {(['INDEX', 'CE', 'PE'] as const).map((side) => (
+              <button
+                key={side}
+                type="button"
+                className={toolButton}
+                aria-pressed={side === activeSide}
+                onClick={() => {
+                  handleSelectSide(side)
+                  setToolsOpen(false)
+                }}
+              >
+                {side === 'INDEX' ? 'Spot' : side}
+              </button>
+            ))}
+          </div>
+          {timeframeControl}
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              className={toolButton}
+              aria-pressed={showVolume}
+              onClick={() => setShowVolume((v) => !v)}
+            >
+              Volume
+            </button>
+            <button
+              type="button"
+              className={toolButton}
+              aria-pressed={showIndexLevels}
+              onClick={() => setShowIndexLevels((v) => !v)}
+            >
+              Index levels
+            </button>
+            <button
+              type="button"
+              className={toolButton}
+              aria-pressed={showOiProfile}
+              onClick={() => setShowOiProfile((v) => !v)}
+            >
+              Open interest
+            </button>
+            <button
+              type="button"
+              className={toolButton}
+              disabled={!splitMode}
+              onClick={() => {
+                setAlignNonce((n) => n + 1)
+                setToolsOpen(false)
+              }}
+            >
+              Align charts
+            </button>
+            <button
+              type="button"
+              className={toolButton}
+              aria-pressed={zenMode}
+              onClick={() => {
+                setZenMode((v) => !v)
+                setToolsOpen(false)
+              }}
+            >
+              Zen dock
+            </button>
+            <button
+              type="button"
+              className={toolButton}
+              onClick={() => {
+                setToolsOpen(false)
+                setGuideOpen(true)
+              }}
+            >
+              Risk rules
+            </button>
+          </div>
+          <div className="flex items-center justify-between">
+            <span>Chart theme</span>
+            <ChartThemePicker value={chartTheme} onChange={setChartTheme} />
+          </div>
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              className={toolButton}
+              onClick={() => {
+                setToolsOpen(false)
+                setConfigOpen(true)
+              }}
+            >
+              Instrument settings
+            </button>
+            <button
+              type="button"
+              className={toolButton}
+              onClick={() => {
+                setToolsOpen(false)
+                setChainOpen(true)
+              }}
+            >
+              Option chain
+            </button>
+          </div>
+          <p className="text-[11px] text-[#AFBDCE]">
+            Tap the strike to switch CE / PE. Hold it to open the chain.
+          </p>
+        </SheetContent>
+      </Sheet>
+
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
@@ -2315,6 +2305,7 @@ export default function MobileScalping() {
         onProductChange={setProduct}
         armed={armed}
         onArmedChange={setArmed}
+        timeframeControl={timeframeControl}
         appMode={appMode}
         predefSlOn={predefSlOn}
         onPredefSlOnChange={setPredefSlOn}
