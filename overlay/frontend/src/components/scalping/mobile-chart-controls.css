@@ -29,9 +29,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
-  min-width: 28px;
-  padding: 0 4px;
+  min-height: 28px;
+  min-width: 26px;
+  padding: 0 5px;
   background-color: rgb(40 47 58 / 80%);
   border-radius: 5px;
 }
@@ -47,33 +47,15 @@
 .mc-controls strong {
   font-size: 11px;
 }
-.mc-controls .mc-symbol,
-.mc-controls .mc-status,
-.mc-controls .mc-position,
-.mc-spot {
-  flex-direction: column;
-  gap: 1px;
-}
 .mc-controls .mc-symbol {
-  align-items: flex-start;
-  max-width: 115px;
+  max-width: 140px;
 }
 .mc-symbol > span {
   max-width: 100%;
 }
-.mc-symbol small {
-  color: #b6c3d4;
-}
-.mc-controls .mc-status {
-  min-width: 44px;
-}
-.mc-controls .mc-status strong {
-  font-size: 10px;
-}
-.mc-spot {
-  display: flex;
-  align-items: flex-end;
-  padding: 0 4px;
+.mc-controls .mc-position {
+  flex-direction: column;
+  gap: 1px;
 }
 .mc-stepper {
   display: flex;
@@ -82,9 +64,6 @@
 .mc-stepper button:first-child,
 .mc-stepper button:last-child {
   font-size: 15px;
-}
-.mc-price {
-  padding: 0 3px;
 }
 
 /* The chart's editable target/stop labels are on the left edge of an open leg. */
@@ -95,11 +74,6 @@
 }
 .mc-stop-short {
   display: none;
-}
-@container (max-width: 455px) {
-  .mc-option[data-position="true"] .mc-price {
-    display: none;
-  }
 }
 @container (max-width: 410px) {
   .mc-option[data-position="true"] .mc-position {
@@ -116,43 +90,23 @@
 }
 @container (max-width: 343px) {
   .mc-controls button {
-    padding-inline: 3px;
-    min-width: 26px;
-  }
-  .mc-controls .mc-symbol {
-    max-width: 96px;
-  }
-  .mc-spot {
-    padding-inline: 1px;
+    padding-inline: 4px;
+    min-width: 24px;
   }
 }
-@container (max-width: 326px) {
-  .mc-spot {
-    display: none;
-  }
-}
-@container (max-width: 275px) {
-  .mc-price {
-    display: none;
-  }
-  .mc-controls button {
-    min-height: 28px;
-  }
-}
-
 @container (min-width: 295px) and (max-width: 320px) {
   .mc-option[data-position="true"] button {
-    min-width: 24px;
-    padding-inline: 2px;
+    min-width: 22px;
+    padding-inline: 3px;
   }
   .mc-option[data-position="true"] .mc-stepper button:first-child,
   .mc-option[data-position="true"] .mc-stepper button:last-child {
-    min-width: 22px;
+    min-width: 20px;
   }
 }
 /* In a narrow landscape split, sit below the target instead of on top of it. */
 @container (max-width: 245px) {
   .mc-option[data-position="true"] {
-    margin-top: 40px;
+    margin-top: 36px;
   }
 }

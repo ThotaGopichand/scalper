@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Ellipsis, Maximize2, Shield, TrendingUp, X } from 'lucide-react'
+import { ChevronDown, Ellipsis, Shield, TrendingUp, X } from 'lucide-react'
 import { createLinkGroup } from 'openalgo-charts'
 import {
   lazy,
@@ -1156,7 +1156,7 @@ export default function MobileScalping() {
       }
       if (!armed) {
         triggerScalpCue('error')
-        showToast.error('Tap SAFE and turn on One-Click Trading', 'orders')
+        showToast.error('Open chart tools (•••) or settings to turn on One-Click Trading', 'orders')
         return
       }
       if (!leg) {
@@ -1440,7 +1440,6 @@ export default function MobileScalping() {
   const peQty = lots * (peLeg?.lotsize || 0)
 
   const spotDec = priceDecimals(underlyingExch)
-  const spotUp = (underlyingTick?.change_percent ?? underlyingTick?.change ?? 0) >= 0
   const optDec = priceDecimals(activeOptLeg?.exchange ?? foExchange)
 
   const feed = isFallbackMode
@@ -1475,7 +1474,7 @@ export default function MobileScalping() {
         className="mc-symbol"
         onClick={() => setConfigOpen(true)}
         aria-label={`${underlying} ${expiry} ${product}, instrument settings and timeframe, feed ${feed}`}
-        title={`${underlying} · ${expiry} · ${product} · Feed: ${feed}`}
+        title={`${underlying} · ${expiry} · ${product} · ${sandbox ? 'Sandbox' : 'Live'} · Feed: ${feed}`}
       >
         <span className="flex items-center gap-1">
           <span
@@ -1486,33 +1485,6 @@ export default function MobileScalping() {
           <span className="text-[#B6C3D4]">{chartTf}</span>
           <ChevronDown size={11} className="shrink-0" />
         </span>
-        <small>
-          {expiry.slice(0, 5) || 'EXP'} · {product}
-        </small>
-      </button>
-      {showIndexChart && (
-        <div className="mc-spot">
-          <strong>{underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : '—'}</strong>
-          {underlyingTick?.change_percent != null && (
-            <small className={spotUp ? 'text-[#4EDEA3]' : 'text-[#FF8383]'}>
-              {spotUp ? '+' : ''}
-              {underlyingTick.change_percent.toFixed(2)}%
-            </small>
-          )}
-        </div>
-      )}
-      <button
-        type="button"
-        className="mc-status"
-        aria-label={`${sandbox ? 'Sandbox' : 'Live'} · ${armed ? 'Armed, tap to disarm' : 'Safe, open one-click settings'}`}
-        onClick={() => (armed ? setArmed(false) : setConfigOpen(true))}
-      >
-        <small className={sandbox ? 'text-[#FFCA7C]' : 'text-[#FF9292]'}>
-          {sandbox ? 'SBX' : 'LIVE'}
-        </small>
-        <strong className={armed ? 'text-[#FF9292]' : 'text-[#B2F0DA]'}>
-          {armed ? 'ARMED' : 'SAFE'}
-        </strong>
       </button>
       <button
         type="button"
@@ -1521,7 +1493,7 @@ export default function MobileScalping() {
         aria-expanded={toolsOpen}
         onClick={() => setToolsOpen(true)}
       >
-        <Ellipsis size={18} />
+        <Ellipsis size={16} />
       </button>
     </>
   )
@@ -1658,38 +1630,32 @@ export default function MobileScalping() {
                   <div className="mc-overlay">
                     <div className="mc-controls" data-chart-controls="spot">
                       {chartControls}
-                      <button
-                        type="button"
-                        onClick={() => setSpotEntryOpen(true)}
-                        disabled={!underlyingSym || !expiry || riskLocked}
-                        aria-label="Spot auto-entry"
-                        title="Set Spot Auto-Entry (Buy ATM CE / PE)"
-                        className="text-[#7DD3FC]"
-                      >
-                        <TrendingUp size={15} />
-                        {activeSpotEntries.length > 0 && <small>{activeSpotEntries.length}</small>}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIndexTriggerOpen(true)}
-                        disabled={!underlyingSym || openPositionsCount === 0}
-                        aria-label="Spot SL/TP"
-                        title="Set Spot SL/TP for open positions"
-                        className={activeSpotTriggerItems.length ? 'text-[#4EDEA3]' : ''}
-                      >
-                        <Shield size={14} />
-                        {activeSpotTriggerItems.length > 0 && (
+                      {activeSpotEntries.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSpotEntryOpen(true)}
+                          disabled={!underlyingSym || !expiry || riskLocked}
+                          aria-label="Spot auto-entry"
+                          title="Set Spot Auto-Entry (Buy ATM CE / PE)"
+                          className="gap-1 text-[#7DD3FC]"
+                        >
+                          <TrendingUp size={13} />
+                          <small>{activeSpotEntries.length}</small>
+                        </button>
+                      )}
+                      {activeSpotTriggerItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setIndexTriggerOpen(true)}
+                          disabled={!underlyingSym || openPositionsCount === 0}
+                          aria-label="Spot SL/TP"
+                          title="Set Spot SL/TP for open positions"
+                          className="gap-1 text-[#4EDEA3]"
+                        >
+                          <Shield size={13} />
                           <small>{activeSpotTriggerItems.length}</small>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => enterFullscreenPane('INDEX')}
-                        title="Fullscreen horizontal chart with drawing tools & Auto-Entry"
-                        aria-label="Fullscreen Index chart"
-                      >
-                        <Maximize2 size={13} />
-                      </button>
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1888,17 +1854,6 @@ export default function MobileScalping() {
                           </small>
                         </button>
                       )}
-                      <strong className="mc-price">
-                        {activeOptTick?.ltp != null ? activeOptTick.ltp.toFixed(optDec) : '—'}
-                      </strong>
-                      <button
-                        type="button"
-                        onClick={() => enterFullscreenPane('OPTION')}
-                        title="Fullscreen horizontal chart with drawing tools"
-                        aria-label="Fullscreen Option chart"
-                      >
-                        <Maximize2 size={13} />
-                      </button>
                     </div>
                   </div>
                 )}
@@ -2132,7 +2087,7 @@ export default function MobileScalping() {
           <div className="pr-9">
             <SheetTitle className="text-sm text-[#DFE2EB]">Chart tools</SheetTitle>
             <SheetDescription className="mt-1 text-xs text-[#AFBDCE]">
-              {underlying} · {expiry} · {product} · Feed: {feed}
+              {underlying} · {expiry} · {product} · {sandbox ? 'Sandbox' : 'Live'} · Feed: {feed}
             </SheetDescription>
           </div>
           <div className="flex gap-1.5">
@@ -2163,6 +2118,40 @@ export default function MobileScalping() {
           </div>
           {timeframeControl}
           <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              className={toolButton}
+              aria-pressed={armed}
+              onClick={() => setArmed((v) => !v)}
+            >
+              {armed ? 'One-Click: On' : 'One-Click: Off'}
+            </button>
+            <button
+              type="button"
+              className={toolButton}
+              disabled={!underlyingSym || !expiry || riskLocked}
+              onClick={() => {
+                setToolsOpen(false)
+                setSpotEntryOpen(true)
+              }}
+            >
+              {activeSpotEntries.length > 0
+                ? `Spot entry (${activeSpotEntries.length})`
+                : 'Spot entry'}
+            </button>
+            <button
+              type="button"
+              className={toolButton}
+              disabled={!underlyingSym || openPositionsCount === 0}
+              onClick={() => {
+                setToolsOpen(false)
+                setIndexTriggerOpen(true)
+              }}
+            >
+              {activeSpotTriggerItems.length > 0
+                ? `Spot SL (${activeSpotTriggerItems.length})`
+                : 'Spot SL/TP'}
+            </button>
             <button
               type="button"
               className={toolButton}
@@ -2219,6 +2208,32 @@ export default function MobileScalping() {
             >
               Risk rules
             </button>
+          </div>
+          <div className="flex gap-1.5">
+            {showIndexChart && (
+              <button
+                type="button"
+                className={toolButton}
+                onClick={() => {
+                  setToolsOpen(false)
+                  enterFullscreenPane('INDEX')
+                }}
+              >
+                Fullscreen Spot
+              </button>
+            )}
+            {showOptionChart && (
+              <button
+                type="button"
+                className={toolButton}
+                onClick={() => {
+                  setToolsOpen(false)
+                  enterFullscreenPane('OPTION')
+                }}
+              >
+                Fullscreen {activeOptSide}
+              </button>
+            )}
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
