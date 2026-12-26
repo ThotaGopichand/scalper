@@ -1,5 +1,24 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Ellipsis, Shield, TrendingUp, X } from 'lucide-react'
+import {
+  AlignHorizontalJustifyCenter,
+  ArrowUpRight,
+  CandlestickChart,
+  ChartNoAxesColumn,
+  ChevronDown,
+  Clock3,
+  Ellipsis,
+  Layers,
+  ListTree,
+  Maximize2,
+  Palette,
+  PanelsTopLeft,
+  ScanLine,
+  Shield,
+  ShieldCheck,
+  SlidersHorizontal,
+  TrendingUp,
+  X,
+} from 'lucide-react'
 import { createLinkGroup } from 'openalgo-charts'
 import {
   lazy,
@@ -14,7 +33,14 @@ import {
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
 import { ChartDrawToolbar } from '@/components/scalping/ChartDrawToolbar'
-import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
+import {
+  ActionRow,
+  LayoutPicker,
+  OneClickSetting,
+  SettingsSheet,
+  SettingSwitch,
+  ThemeGallery,
+} from '@/components/scalping/MobileSettings'
 import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
@@ -31,7 +57,6 @@ import {
   saveScalpFeedbackEnabled,
   triggerScalpCue,
 } from '@/lib/scalpingFeedback'
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
 import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
@@ -70,8 +95,6 @@ const ScalpChart = lazy(() =>
 )
 
 const DEFAULT_STRIKE_COUNT = 10
-const toolButton =
-  'min-h-10 flex-1 rounded-md bg-[#272F3A] px-1 font-semibold text-[#D6DFEB] active:bg-[#384457] aria-pressed:bg-[#134638] aria-pressed:text-[#6CEBC0] disabled:opacity-40'
 const MAX_LOTS = 20
 const ORDER_COOLDOWN_MS = 120
 const ARMED_STORAGE_KEY = 'scalping.armed'
@@ -221,6 +244,11 @@ export default function MobileScalping() {
   const orderPendingRef = useRef<Set<string>>(new Set())
   const [soundEnabled, setSoundEnabled] = useState<boolean>(loadScalpFeedbackEnabled)
   const [configOpen, setConfigOpen] = useState(false)
+  const [configSection, setConfigSection] = useState<'Contract' | 'Orders'>('Contract')
+  const openConfig = (section: 'Contract' | 'Orders' = 'Contract') => {
+    setConfigSection(section)
+    setConfigOpen(true)
+  }
 
   const [armed, setArmed] = useState<boolean>(() => loadBool(ARMED_STORAGE_KEY, false))
   const [lots, setLots] = useState(1)
@@ -1156,7 +1184,7 @@ export default function MobileScalping() {
       }
       if (!armed) {
         triggerScalpCue('error')
-        showToast.error('Open chart tools (•••) or settings to turn on One-Click Trading', 'orders')
+        showToast.error('Open ••• → Trading to enable one-click trading', 'orders')
         return
       }
       if (!leg) {
@@ -1451,15 +1479,9 @@ export default function MobileScalping() {
         : 'Offline'
   const sandbox = appMode === 'analyzer'
   const timeframeControl = (
-    <fieldset aria-label="Chart timeframe" className="flex gap-1.5">
+    <fieldset aria-label="Chart timeframe" className="ms-segments">
       {CHART_TIMEFRAMES.map((tf) => (
-        <button
-          key={tf}
-          type="button"
-          aria-pressed={tf === chartTf}
-          onClick={() => setChartTf(tf)}
-          className={toolButton}
-        >
+        <button key={tf} type="button" aria-pressed={tf === chartTf} onClick={() => setChartTf(tf)}>
           {tf}
         </button>
       ))}
@@ -1467,34 +1489,39 @@ export default function MobileScalping() {
   )
 
   // Render once, in the first visible pane. The order dock never changes with the chart layout.
-  const chartControls = (
-    <>
-      <button
-        type="button"
-        className="mc-symbol"
-        onClick={() => setConfigOpen(true)}
-        aria-label={`${underlying} ${expiry} ${product}, instrument settings and timeframe, feed ${feed}`}
-        title={`${underlying} · ${expiry} · ${product} · ${sandbox ? 'Sandbox' : 'Live'} · Feed: ${feed}`}
-      >
-        <span
-          aria-hidden="true"
-          className={`size-1.5 shrink-0 rounded-full ring-2 ring-white/10 ${feed === 'Connected' ? 'bg-[#10B981]' : feed === 'Offline' ? 'bg-[#FF7373]' : 'bg-[#FFB95F]'}`}
-        />
-        <strong className="truncate">{underlying}</strong>
-        <span className="mc-timeframe">{chartTf}</span>
-        <ChevronDown size={11} className="shrink-0" />
-      </button>
-      <button
-        type="button"
-        className="mc-tools"
-        aria-label="Chart tools"
-        aria-haspopup="dialog"
-        aria-expanded={toolsOpen}
-        onClick={() => setToolsOpen(true)}
-      >
-        <Ellipsis size={16} />
-      </button>
-    </>
+  const spotChange = underlyingTick?.change_percent
+  const withToolsClosed = (action: () => void) => () => {
+    setToolsOpen(false)
+    action()
+  }
+  const instrumentButton = (
+    <button
+      type="button"
+      className="mc-symbol"
+      onClick={() => openConfig()}
+      aria-label={`${underlying} ${expiry} ${product}, instrument settings and timeframe, feed ${feed}`}
+      title={`${underlying} · ${expiry} · ${product} · ${sandbox ? 'Sandbox' : 'Live'} · Feed: ${feed}`}
+    >
+      <span
+        aria-hidden="true"
+        className={`size-1.5 shrink-0 rounded-full ring-2 ring-white/10 ${feed === 'Connected' ? 'bg-[#10B981]' : feed === 'Offline' ? 'bg-[#FF7373]' : 'bg-[#FFB95F]'}`}
+      />
+      <strong className="truncate">{underlying}</strong>
+      <span className="mc-timeframe">{chartTf}</span>
+      <ChevronDown size={11} className="shrink-0" />
+    </button>
+  )
+  const toolsButton = (
+    <button
+      type="button"
+      className="mc-tools"
+      aria-label="Chart tools"
+      aria-haspopup="dialog"
+      aria-expanded={toolsOpen}
+      onClick={() => setToolsOpen(true)}
+    >
+      <Ellipsis size={16} />
+    </button>
   )
 
   return (
@@ -1607,8 +1634,11 @@ export default function MobileScalping() {
           <Suspense
             fallback={
               <div className="relative flex-1 bg-[#10141A]">
-                <div className="mc-overlay">
-                  <div className="mc-controls">{chartControls}</div>
+                <div className="mc-overlay mc-top">
+                  <div className="mc-controls">
+                    {instrumentButton}
+                    {toolsButton}
+                  </div>
                 </div>
               </div>
             }
@@ -1626,9 +1656,28 @@ export default function MobileScalping() {
                 }
               >
                 {maximizedPane !== 'INDEX' && (
-                  <div className="mc-overlay">
+                  <div className="mc-overlay mc-top">
                     <div className="mc-controls" data-chart-controls="spot">
-                      {chartControls}
+                      {instrumentButton}
+                      {underlyingTick?.ltp != null && (
+                        <span className="mc-quote">
+                          {underlyingTick.ltp.toFixed(spotDec)}
+                          {spotChange != null && (
+                            <span
+                              className={
+                                spotChange < 0
+                                  ? 'text-[#ff8995]'
+                                  : spotChange > 0
+                                    ? 'text-[#64e3bf]'
+                                    : ''
+                              }
+                            >
+                              {spotChange > 0 ? '+' : ''}
+                              {spotChange.toFixed(2)}%
+                            </span>
+                          )}
+                        </span>
+                      )}
                       {activeSpotEntries.length > 0 && (
                         <button
                           type="button"
@@ -1655,6 +1704,7 @@ export default function MobileScalping() {
                           <small>{activeSpotTriggerItems.length}</small>
                         </button>
                       )}
+                      {toolsButton}
                     </div>
                   </div>
                 )}
@@ -1777,14 +1827,14 @@ export default function MobileScalping() {
                 }
               >
                 {maximizedPane !== 'OPTION' && (
-                  <div className="mc-overlay">
+                  <div className={showIndexChart ? 'mc-overlay' : 'mc-overlay mc-top'}>
                     <div
                       className="mc-controls mc-option"
                       data-chart-controls="strike"
                       data-position={!!activeOptPos}
                       data-combined={!showIndexChart || undefined}
                     >
-                      {!showIndexChart && chartControls}
+                      {!showIndexChart && instrumentButton}
                       <div className="mc-stepper">
                         <button
                           type="button"
@@ -1850,6 +1900,7 @@ export default function MobileScalping() {
                           </small>
                         </button>
                       )}
+                      {!showIndexChart && toolsButton}
                     </div>
                   </div>
                 )}
@@ -2075,196 +2126,173 @@ export default function MobileScalping() {
         </footer>
       </div>
 
-      <Sheet open={toolsOpen} onOpenChange={setToolsOpen}>
-        <SheetContent
-          side="bottom"
-          className="mx-auto max-h-[90dvh] max-w-md gap-3 overflow-y-auto overscroll-contain border-[#303947] bg-[#181C22] p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-[#DFE2EB]"
-        >
-          <div className="pr-9">
-            <SheetTitle className="text-sm text-[#DFE2EB]">Chart tools</SheetTitle>
-            <SheetDescription className="mt-1 text-xs text-[#AFBDCE]">
-              {underlying} · {expiry} · {product} · {sandbox ? 'Sandbox' : 'Live'} · Feed: {feed}
-            </SheetDescription>
-          </div>
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              className={toolButton}
-              onClick={() => {
-                handleCycleLayout()
-                setToolsOpen(false)
-              }}
-            >
-              {splitMode ? 'Single chart' : 'Split charts'}
-            </button>
-            {(['INDEX', 'CE', 'PE'] as const).map((side) => (
-              <button
-                key={side}
-                type="button"
-                className={toolButton}
-                aria-pressed={side === activeSide}
-                onClick={() => {
-                  handleSelectSide(side)
-                  setToolsOpen(false)
-                }}
-              >
-                {side === 'INDEX' ? 'Spot' : side}
-              </button>
-            ))}
-          </div>
-          {timeframeControl}
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              className={toolButton}
-              aria-pressed={armed}
-              onClick={() => setArmed((v) => !v)}
-            >
-              {armed ? 'One-Click: On' : 'One-Click: Off'}
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              disabled={!underlyingSym || !expiry || riskLocked}
-              onClick={() => {
-                setToolsOpen(false)
-                setSpotEntryOpen(true)
-              }}
-            >
-              {activeSpotEntries.length > 0
-                ? `Spot entry (${activeSpotEntries.length})`
-                : 'Spot entry'}
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              disabled={!underlyingSym || openPositionsCount === 0}
-              onClick={() => {
-                setToolsOpen(false)
-                setIndexTriggerOpen(true)
-              }}
-            >
-              {activeSpotTriggerItems.length > 0
-                ? `Spot SL (${activeSpotTriggerItems.length})`
-                : 'Spot SL/TP'}
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              aria-pressed={showVolume}
-              onClick={() => setShowVolume((v) => !v)}
-            >
-              Volume
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              aria-pressed={showIndexLevels}
-              onClick={() => setShowIndexLevels((v) => !v)}
-            >
-              Index levels
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              aria-pressed={showOiProfile}
-              onClick={() => setShowOiProfile((v) => !v)}
-            >
-              Open interest
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              disabled={!splitMode}
-              onClick={() => {
-                setAlignNonce((n) => n + 1)
-                setToolsOpen(false)
-              }}
-            >
-              Align charts
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              aria-pressed={zenMode}
-              onClick={() => {
-                setZenMode((v) => !v)
-                setToolsOpen(false)
-              }}
-            >
-              Zen dock
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              onClick={() => {
-                setToolsOpen(false)
-                setGuideOpen(true)
-              }}
-            >
-              Risk rules
-            </button>
-          </div>
-          <div className="flex gap-1.5">
-            {showIndexChart && (
-              <button
-                type="button"
-                className={toolButton}
-                onClick={() => {
-                  setToolsOpen(false)
-                  enterFullscreenPane('INDEX')
-                }}
-              >
-                Fullscreen Spot
-              </button>
-            )}
-            {showOptionChart && (
-              <button
-                type="button"
-                className={toolButton}
-                onClick={() => {
-                  setToolsOpen(false)
-                  enterFullscreenPane('OPTION')
-                }}
-              >
-                Fullscreen {activeOptSide}
-              </button>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span>Chart theme</span>
-              <span className="font-mono text-[10px] text-[#86948A]">6 palettes</span>
-            </div>
-            <ChartThemePicker inline value={chartTheme} onChange={setChartTheme} />
-          </div>
-          <div className="flex gap-1.5">
-            <button
-              type="button"
-              className={toolButton}
-              onClick={() => {
-                setToolsOpen(false)
-                setConfigOpen(true)
-              }}
-            >
-              Instrument settings
-            </button>
-            <button
-              type="button"
-              className={toolButton}
-              onClick={() => {
-                setToolsOpen(false)
-                setChainOpen(true)
-              }}
-            >
-              Option chain
-            </button>
-          </div>
-          <p className="text-[11px] text-[#AFBDCE]">
-            Tap the strike to switch CE / PE. Hold it to open the chain.
-          </p>
-        </SheetContent>
-      </Sheet>
+      <SettingsSheet
+        open={toolsOpen}
+        onOpenChange={setToolsOpen}
+        title="Chart tools"
+        summary={
+          <>
+            <span>
+              {underlying} · {expiry} · {product}
+            </span>
+            <small>· {feed}</small>
+          </>
+        }
+        sandbox={sandbox}
+        sections={[
+          {
+            label: 'Charts',
+            icon: CandlestickChart,
+            content: (
+              <>
+                <LayoutPicker
+                  split={splitMode}
+                  theme={chartTheme}
+                  onToggle={withToolsClosed(handleCycleLayout)}
+                />
+                <div className="ms-row">
+                  <Layers aria-hidden="true" />
+                  <span className="flex-1">Chart</span>
+                  <fieldset className="ms-segments" aria-label="Active chart">
+                    {(['INDEX', 'CE', 'PE'] as const).map((side) => (
+                      <button
+                        type="button"
+                        key={side}
+                        aria-pressed={side === activeSide}
+                        onClick={withToolsClosed(() => handleSelectSide(side))}
+                      >
+                        {side === 'INDEX' ? 'Spot' : side}
+                      </button>
+                    ))}
+                  </fieldset>
+                </div>
+                <div className="ms-row">
+                  <Clock3 aria-hidden="true" />
+                  <span className="flex-1">Timeframe</span>
+                  {timeframeControl}
+                </div>
+                <div className="ms-row">
+                  <Maximize2 aria-hidden="true" />
+                  <span className="flex-1">Full screen</span>
+                  <div className="ms-expand">
+                    {showIndexChart && (
+                      <button
+                        type="button"
+                        aria-label="Fullscreen Spot"
+                        onClick={withToolsClosed(() => enterFullscreenPane('INDEX'))}
+                      >
+                        Spot <ArrowUpRight aria-hidden="true" />
+                      </button>
+                    )}
+                    {showOptionChart && (
+                      <button
+                        type="button"
+                        aria-label={`Fullscreen ${activeOptSide}`}
+                        onClick={withToolsClosed(() => enterFullscreenPane('OPTION'))}
+                      >
+                        {activeOptSide} <ArrowUpRight aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {splitMode && (
+                  <ActionRow
+                    icon={AlignHorizontalJustifyCenter}
+                    label="Align charts"
+                    onClick={withToolsClosed(() => setAlignNonce((n) => n + 1))}
+                  />
+                )}
+                <ActionRow
+                  icon={ListTree}
+                  label="Option chain"
+                  value={activeOptLeg && `${activeOptLeg.strike} ${activeOptSide}`}
+                  onClick={withToolsClosed(() => setChainOpen(true))}
+                />
+                <ActionRow
+                  icon={SlidersHorizontal}
+                  label="Instrument settings"
+                  onClick={withToolsClosed(() => openConfig())}
+                />
+              </>
+            ),
+          },
+          {
+            label: 'Display',
+            icon: Palette,
+            content: (
+              <>
+                <SettingSwitch
+                  icon={ChartNoAxesColumn}
+                  label="Volume"
+                  checked={showVolume}
+                  onChange={setShowVolume}
+                />
+                <SettingSwitch
+                  icon={ScanLine}
+                  label="Index levels"
+                  checked={showIndexLevels}
+                  onChange={setShowIndexLevels}
+                />
+                <SettingSwitch
+                  icon={Layers}
+                  label="Open interest"
+                  checked={showOiProfile}
+                  onChange={setShowOiProfile}
+                />
+                <SettingSwitch
+                  icon={PanelsTopLeft}
+                  label="Zen dock"
+                  checked={zenMode}
+                  onChange={setZenMode}
+                />
+                <ThemeGallery value={chartTheme} onChange={setChartTheme} />
+              </>
+            ),
+          },
+          {
+            label: 'Trading',
+            icon: ShieldCheck,
+            content: (
+              <>
+                <OneClickSetting armed={armed} onChange={setArmed} />
+                <h3 className="ms-subtitle">Spot triggers</h3>
+                <ActionRow
+                  icon={TrendingUp}
+                  label="Spot entry"
+                  hint={riskLocked ? 'Trading locked' : 'Set a level for automatic entry'}
+                  disabled={!underlyingSym || !expiry || riskLocked}
+                  value={activeSpotEntries.length || undefined}
+                  onClick={withToolsClosed(() => setSpotEntryOpen(true))}
+                />
+                <ActionRow
+                  icon={Shield}
+                  label="Spot SL/TP"
+                  hint={
+                    openPositionsCount
+                      ? 'Set a stop or target on an open position'
+                      : 'Requires an open position'
+                  }
+                  disabled={!underlyingSym || openPositionsCount === 0}
+                  value={activeSpotTriggerItems.length || undefined}
+                  onClick={withToolsClosed(() => setIndexTriggerOpen(true))}
+                />
+                <h3 className="ms-subtitle">Orders &amp; risk</h3>
+                <ActionRow
+                  icon={SlidersHorizontal}
+                  label="Order defaults"
+                  hint="Stop-loss, target and trailing step"
+                  onClick={withToolsClosed(() => openConfig('Orders'))}
+                />
+                <ActionRow
+                  icon={ShieldCheck}
+                  label="Risk rules"
+                  onClick={withToolsClosed(() => setGuideOpen(true))}
+                />
+              </>
+            ),
+          },
+        ]}
+      />
 
       <PositionDrawer
         open={drawerOpen}
@@ -2305,6 +2333,7 @@ export default function MobileScalping() {
       />
 
       <MobileConfigDialog
+        initialSection={configSection}
         open={configOpen}
         onOpenChange={setConfigOpen}
         exchange={exchange}

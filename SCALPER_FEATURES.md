@@ -53,13 +53,19 @@ The mobile previews use simulated market and position data.
 
 - **Installable Standalone App**: Configured via `frontend/public/m.webmanifest` (`display: standalone`, `display_override: ["fullscreen", "standalone"]`, safe-area inset handling).
 - **Charts start at the top of the screen.** The split view shows the spot index and the active option. Use **…** to switch to one full-height chart or pick Spot, CE, or PE.
-- **The slim bar** sits over the top chart. Its dot shows feed status. Tap the symbol to change the instrument, expiry, product, or timeframe.
-- **Tap …** to see the trading environment (Live or Sandbox) and check or change **One-Click**. The app remembers your setting.
-- **Tap the strike** to switch between CE and PE. Hold it for half a second to open the option chain, or choose **… → Option chain**. Use −, +, and ATM to change strikes.
-- **Open [Chart tools](./docs/images/scalper/mobile-chart-tools.png)** with **…** for chart layout, timeframe, volume, index levels, open interest, alignment, theme, Zen dock, and risk rules. Use **Spot entry** or **Spot SL/TP** here. Active counts also appear in the bar on the spot chart.
+- **Tap the symbol** in the full-width bar to search instruments or change exchange, product, expiry and timeframe. **Orders** holds the stop-loss, target and trailing step. **App** holds sound, haptics and chart colors.
+- **Tap the strike** to switch between CE and PE. Hold for half a second to open the option chain. Use −, +, and ATM to change strikes.
+- **Tap …** at the right end of the bar to open Chart tools. The heading shows the current contract, feed and trading environment. Settings take effect immediately.
+
+| [Charts](./docs/images/scalper/mobile-chart-tools.png) | [Display](./docs/images/scalper/mobile-display.png) | [Trading](./docs/images/scalper/mobile-trading.png) |
+| :---: | :---: | :---: |
+| <img src="./docs/images/scalper/mobile-chart-tools.png" alt="Chart layouts and timeframes" width="245" /> | <img src="./docs/images/scalper/mobile-display.png" alt="Chart layers and color previews" width="245" /> | <img src="./docs/images/scalper/mobile-trading.png" alt="One-click trading, spot triggers and order defaults" width="245" /> |
+| Choose a layout, timeframe or chart. Align both charts or open the option chain. | Toggle volume, index levels, open interest and Zen dock. Tap a candle preview to apply its colors. | Check one-click trading, configure spot entry and exits, or open order defaults and risk rules. |
+
+- **One-click trading** lets the Buy buttons send an order immediately. The app remembers your setting.
 - **Trading controls** stay at the bottom in portrait, with the original two large order buttons. Zen uses a single row. Landscape keeps the controls along the right edge.
 - **Horizontal Fullscreen Chart + Same Drawing Toolbar**:
-  - Choose **… → Fullscreen Spot**, **Fullscreen CE**, or **Fullscreen PE** for a visible chart.
+  - In **… → Charts**, tap **Spot**, **CE** or **PE** in the **Full screen** row.
   - Automatically requests native browser fullscreen (`requestFullscreen`) and `screen.orientation.lock('landscape')` so supported mobile browsers rotate horizontally with the exact same `ChartDrawToolbar`.
 
 ---

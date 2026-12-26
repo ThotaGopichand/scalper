@@ -1,5 +1,4 @@
-/* The chart consumes the full pane. Keep the 46px scale and the gaps between
-   controls available for chart gestures, including in split landscape. */
+/* Only buttons capture input. Leave the other areas available for panning. */
 .mc-overlay {
   position: absolute;
   inset: 4px 50px auto 4px;
@@ -53,12 +52,15 @@
   font-size: 11px;
 }
 
-/* Only the top row gets a surface. The split chart's strike row stays transparent. */
-.mc-controls:not(.mc-option),
-.mc-controls[data-combined="true"] {
+/* Span the first chart, leaving the separate option controls clear of the axis. */
+.mc-top {
+  right: 4px;
+}
+.mc-top .mc-controls {
+  width: 100%;
   padding-inline: 4px;
   border-radius: 9px;
-  background: linear-gradient(110deg, rgb(31 47 58 / 94%), rgb(19 26 36 / 91%));
+  background: linear-gradient(110deg, rgb(31 47 58 / 94%), #131a24 95%);
   box-shadow:
     inset 0 0 0 1px rgb(165 200 236 / 16%),
     0 2px 5px rgb(0 0 0 / 20%);
@@ -83,7 +85,8 @@
 }
 .mc-controls .mc-tools {
   position: relative;
-  min-width: 32px;
+  margin-left: auto;
+  min-width: 36px;
   padding-left: 8px;
 }
 .mc-tools::before {
@@ -95,6 +98,34 @@
   background: rgb(182 203 224 / 22%);
 }
 
+.mc-quote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-inline: 6px auto;
+  padding-left: 10px;
+  border-left: 1px solid #ffffff24;
+  font-size: 12px;
+  color: #e3edf8;
+  white-space: nowrap;
+}
+.mc-quote span {
+  font-size: 11px;
+}
+.mc-top .mc-stepper {
+  margin-left: auto;
+}
+@container (max-width: 320px) {
+  .mc-quote span {
+    display: none;
+  }
+}
+@container (max-width: 255px) {
+  .mc-quote {
+    display: none;
+  }
+}
 .mc-controls .mc-position {
   flex-direction: column;
   gap: 1px;
@@ -124,7 +155,7 @@
     display: none;
   }
 }
-@container (max-width: 365px) {
+@container (max-width: 411px) {
   .mc-option[data-position="true"] .mc-stop {
     display: none;
   }
@@ -138,7 +169,7 @@
     min-width: 20px;
   }
 }
-@container (max-width: 310px) {
+@container (max-width: 356px) {
   .mc-controls .mc-symbol {
     gap: 3px;
   }
@@ -158,7 +189,7 @@
   }
 }
 /* Keep BANKNIFTY and a 15m interval legible beside the strike on 320px phones. */
-@container (max-width: 292px) {
+@container (max-width: 310px) {
   .mc-controls[data-combined="true"] {
     gap: 0;
     padding-inline: 2px;

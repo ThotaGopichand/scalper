@@ -1,0 +1,352 @@
+/* The heading and tabs stay reachable when a short display needs to scroll. */
+.mobile-settings {
+  --ms-accent: #64e3bf;
+  --ms-rule: #283440;
+  --ms-muted: #9eadbf;
+  height: min(526px, 92dvh);
+  max-height: calc(100dvh - env(safe-area-inset-top) - 6px);
+  padding-bottom: env(safe-area-inset-bottom);
+  background: #131a23;
+  color: #e7eef6;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.mobile-settings [data-slot="sheet-close"] {
+  color: var(--ms-muted);
+}
+.ms-heading {
+  padding: 16px 45px 8px 18px;
+  background: linear-gradient(110deg, #1b2a36, #131a23 85%);
+}
+.ms-heading small {
+  color: #97a9bd;
+}
+.ms-sandbox,
+.ms-live {
+  font: 600 10px / 1.5 var(--font-mono, monospace);
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.ms-sandbox {
+  background: #ffbb4b18;
+  color: #ffca78;
+}
+.ms-live {
+  background: #fb71851c;
+  color: #ffa1ad;
+}
+.ms-panel {
+  padding: 4px 18px 14px;
+  scrollbar-width: thin;
+}
+.ms-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+  min-height: 46px;
+  border-bottom: 1px solid var(--ms-rule);
+  font-weight: 500;
+}
+button.ms-row:has(small) {
+  min-height: 58px;
+  padding-block: 6px;
+}
+.ms-row:last-child {
+  border-bottom: 0;
+}
+.ms-row small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ms-muted);
+  margin-top: 3px;
+}
+.ms-row > svg {
+  width: 17px;
+  height: 17px;
+  color: #9eb4cd;
+  flex-shrink: 0;
+}
+.ms-contract button[aria-pressed="true"] svg {
+  color: var(--ms-accent);
+}
+.ms-row > .ms-arrow {
+  width: 15px;
+  color: #8294ab;
+}
+.ms-value {
+  font: 500 11px var(--font-mono, monospace);
+  color: var(--ms-muted);
+}
+.ms-row:disabled {
+  opacity: 0.5;
+}
+.mobile-settings button:focus-visible {
+  outline: 2px solid var(--ms-accent);
+  outline-offset: -2px;
+}
+button.ms-row:active:not(:disabled) {
+  background: #ffffff08;
+}
+.ms-subtitle {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--ms-muted);
+  padding: 14px 0 9px;
+}
+.ms-layouts,
+.ms-themes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ms-layouts {
+  margin: 11px 0 5px;
+  gap: 12px;
+}
+.ms-layouts button,
+.ms-themes button {
+  background: #18222e;
+  border: 1px solid #303d4d;
+  border-radius: 10px;
+  color: #c9d4e2;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ms-layouts button {
+  padding: 6px;
+}
+.ms-layouts button[aria-pressed="true"],
+.ms-themes button[aria-pressed="true"] {
+  border-color: #4fd4b2;
+  background: #16322f;
+  color: var(--ms-accent);
+}
+.ms-illustration {
+  display: flex;
+  flex-direction: column;
+  height: 62px;
+  background: #35404e;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.ms-illustration svg {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.ms-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 4px 2px;
+}
+.ms-caption span {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #66768b;
+  border-radius: 50%;
+}
+[aria-pressed="true"] .ms-caption span {
+  color: #0e2420;
+  background: var(--ms-accent);
+  border-color: transparent;
+}
+.ms-themes button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  padding: 6px;
+  min-height: 50px;
+  font-size: 11px;
+}
+.ms-themes button svg:first-child {
+  width: 44px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 5px;
+}
+.ms-themes button span {
+  min-width: 0;
+  flex: 1;
+}
+.ms-themes button svg:last-child {
+  flex-shrink: 0;
+}
+.ms-segments {
+  display: flex;
+  flex-shrink: 0;
+  background: #0b1119;
+  border-radius: 9px;
+  gap: 2px;
+  padding: 3px;
+}
+.ms-segments button {
+  height: 30px;
+  flex: 1;
+  min-width: 48px;
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-muted);
+  border-radius: 6px;
+}
+.ms-segments button[aria-pressed="true"] {
+  color: var(--ms-accent);
+  background: #1b3b38;
+}
+.ms-segments button:active {
+  background: #283546;
+}
+.ms-expand {
+  display: flex;
+  gap: 12px;
+}
+.ms-expand button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  font-size: 12px;
+  color: #b3d6ef;
+}
+.ms-expand button svg {
+  width: 14px;
+  height: 14px;
+}
+.ms-track {
+  width: 32px;
+  height: 18px;
+  background: #3d4a5a;
+  border-radius: 10px;
+  padding: 3px;
+}
+.ms-track::after {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #d1dae5;
+}
+[aria-checked="true"] > .ms-track {
+  background: var(--ms-accent);
+}
+[aria-checked="true"] > .ms-track::after {
+  background: #10302a;
+  transform: translateX(14px);
+}
+.ms-arm {
+  margin: 8px 0 4px;
+  border: 1px solid #35414e;
+  padding: 12px;
+  border-radius: 10px;
+  background: #1b2530;
+}
+.ms-arm[data-armed="true"] {
+  border-color: #d3a15c88;
+  background: #30281e;
+}
+.ms-arm[data-armed="true"] > svg {
+  color: #ffbd62;
+}
+.ms-arm [role="switch"] {
+  position: relative;
+  background: #455467;
+  border-color: transparent;
+}
+.ms-arm [role="switch"]::before {
+  content: "";
+  position: absolute;
+  inset: -12px -7px;
+}
+.ms-arm [role="switch"] > span {
+  background: #e5ecf4;
+}
+.ms-arm [role="switch"][aria-checked="true"] {
+  background: #ffbd62;
+}
+.ms-arm [role="switch"][aria-checked="true"] > span {
+  background: #37240c;
+}
+.ms-contract [data-slot="select-trigger"] {
+  width: 100%;
+  height: 36px;
+  font-size: 12px;
+  color: #dce7f5;
+  background: #101620;
+  border-color: #324151;
+}
+.mobile-settings [data-slot="select-trigger"],
+.mobile-settings input {
+  color: #e6effa;
+}
+.mobile-settings input {
+  font-size: 16px;
+}
+.mobile-settings input::placeholder {
+  color: #93a7bd;
+}
+.mobile-settings [role="checkbox"] {
+  width: 20px;
+  height: 20px;
+  border-color: #597086;
+  background: #101720;
+}
+.mobile-settings [role="checkbox"][aria-checked="true"] {
+  background: var(--ms-accent);
+  border-color: transparent;
+  color: #0b2922;
+}
+.ms-contract input {
+  background: #101620;
+  border-color: #324151;
+}
+@media (orientation: landscape) {
+  .ms-illustration {
+    flex-direction: row;
+  }
+}
+@media (max-width: 360px) {
+  .ms-panel {
+    padding-inline: 12px;
+  }
+  .ms-row {
+    gap: 7px;
+    font-size: 12px;
+  }
+  .ms-row > svg {
+    width: 15px;
+  }
+  .ms-segments button {
+    min-width: 40px;
+    padding-inline: 5px;
+  }
+  .ms-themes button {
+    gap: 5px;
+    font-size: 10px;
+  }
+  .ms-themes button svg:first-child {
+    width: 35px;
+  }
+}
+@media (max-height: 480px) {
+  .ms-heading {
+    padding-block: 7px 4px;
+  }
+  .ms-illustration {
+    height: 40px;
+  }
+}
