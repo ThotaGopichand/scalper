@@ -52,12 +52,49 @@
 .mc-controls strong {
   font-size: 11px;
 }
+
+/* Only the top row gets a surface. The split chart's strike row stays transparent. */
+.mc-controls:not(.mc-option),
+.mc-controls[data-combined="true"] {
+  padding-inline: 4px;
+  border-radius: 9px;
+  background: linear-gradient(110deg, rgb(31 47 58 / 94%), rgb(19 26 36 / 91%));
+  box-shadow:
+    inset 0 0 0 1px rgb(165 200 236 / 16%),
+    0 2px 5px rgb(0 0 0 / 20%);
+}
 .mc-controls .mc-symbol {
-  max-width: 120px;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 164px;
+  gap: 6px;
 }
-.mc-symbol > span {
-  max-width: 100%;
+.mc-symbol strong {
+  color: #f2f7fc;
+  font-size: 12px;
+  letter-spacing: 0.025em;
 }
+.mc-timeframe {
+  flex-shrink: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgb(132 181 233 / 12%);
+  color: #b3d6ef;
+}
+.mc-controls .mc-tools {
+  position: relative;
+  min-width: 32px;
+  padding-left: 8px;
+}
+.mc-tools::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 14px;
+  background: rgb(182 203 224 / 22%);
+}
+
 .mc-controls .mc-position {
   flex-direction: column;
   gap: 1px;
@@ -99,6 +136,38 @@
   .mc-controls button {
     padding-inline: 3px;
     min-width: 20px;
+  }
+}
+@container (max-width: 310px) {
+  .mc-controls .mc-symbol {
+    gap: 3px;
+  }
+  .mc-symbol strong {
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .mc-timeframe {
+    padding-inline: 2px;
+  }
+  .mc-symbol svg {
+    display: none;
+  }
+  .mc-controls .mc-tools {
+    min-width: 26px;
+    padding-left: 6px;
+  }
+}
+/* Keep BANKNIFTY and a 15m interval legible beside the strike on 320px phones. */
+@container (max-width: 292px) {
+  .mc-controls[data-combined="true"] {
+    gap: 0;
+    padding-inline: 2px;
+  }
+  .mc-controls[data-combined="true"] button:not(.mc-tools) {
+    padding-inline: 1px;
+  }
+  .mc-controls[data-combined="true"] strong {
+    font-size: 10px;
   }
 }
 @container (max-width: 245px) {

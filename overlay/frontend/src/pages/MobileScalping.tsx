@@ -1476,18 +1476,17 @@ export default function MobileScalping() {
         aria-label={`${underlying} ${expiry} ${product}, instrument settings and timeframe, feed ${feed}`}
         title={`${underlying} · ${expiry} · ${product} · ${sandbox ? 'Sandbox' : 'Live'} · Feed: ${feed}`}
       >
-        <span className="flex items-center gap-1">
-          <span
-            aria-hidden="true"
-            className={`size-1.5 shrink-0 rounded-full ${feed === 'Connected' ? 'bg-[#10B981]' : feed === 'Offline' ? 'bg-[#FF7373]' : 'bg-[#FFB95F]'}`}
-          />
-          <strong className="truncate">{underlying}</strong>
-          <span className="text-[#B6C3D4]">{chartTf}</span>
-          <ChevronDown size={11} className="shrink-0" />
-        </span>
+        <span
+          aria-hidden="true"
+          className={`size-1.5 shrink-0 rounded-full ring-2 ring-white/10 ${feed === 'Connected' ? 'bg-[#10B981]' : feed === 'Offline' ? 'bg-[#FF7373]' : 'bg-[#FFB95F]'}`}
+        />
+        <strong className="truncate">{underlying}</strong>
+        <span className="mc-timeframe">{chartTf}</span>
+        <ChevronDown size={11} className="shrink-0" />
       </button>
       <button
         type="button"
+        className="mc-tools"
         aria-label="Chart tools"
         aria-haspopup="dialog"
         aria-expanded={toolsOpen}

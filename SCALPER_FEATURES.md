@@ -53,13 +53,13 @@ The mobile previews use simulated market and position data.
 
 - **Installable Standalone App**: Configured via `frontend/public/m.webmanifest` (`display: standalone`, `display_override: ["fullscreen", "standalone"]`, safe-area inset handling).
 - **Charts start at the top of the screen.** The split view shows the spot index and the active option. Use **…** to switch to one full-height chart or pick Spot, CE, or PE.
-- **Tap the symbol** to change the instrument, expiry, product, or timeframe. The dot shows feed connectivity. The badge shows the order environment (LIVE or SBX) and one-click trading state (SAFE or ARMED).
-- **Tap SAFE** to open settings and enable One-Click Trading. **Tap ARMED** to disarm immediately. The app remembers your setting.
+- **The slim bar** sits over the top chart. Its dot shows feed status. Tap the symbol to change the instrument, expiry, product, or timeframe.
+- **Tap …** to see the trading environment (Live or Sandbox) and check or change **One-Click**. The app remembers your setting.
 - **Tap the strike** to switch between CE and PE. Hold it for half a second to open the option chain, or choose **… → Option chain**. Use −, +, and ATM to change strikes.
-- **Open [Chart tools](./docs/images/scalper/mobile-chart-tools.png)** with **…** for chart layout, timeframe, volume, index levels, open interest, alignment, theme, Zen dock, and risk rules. Spot auto-entry and stop controls stay on the spot chart.
+- **Open [Chart tools](./docs/images/scalper/mobile-chart-tools.png)** with **…** for chart layout, timeframe, volume, index levels, open interest, alignment, theme, Zen dock, and risk rules. Use **Spot entry** or **Spot SL/TP** here. Active counts also appear in the bar on the spot chart.
 - **Trading controls** stay at the bottom in portrait, with the original two large order buttons. Zen uses a single row. Landscape keeps the controls along the right edge.
 - **Horizontal Fullscreen Chart + Same Drawing Toolbar**:
-  - Tap Maximize on the Index or Option chart to expand `fixed inset-0 z-50`.
+  - Choose **… → Fullscreen Spot**, **Fullscreen CE**, or **Fullscreen PE** for a visible chart.
   - Automatically requests native browser fullscreen (`requestFullscreen`) and `screen.orientation.lock('landscape')` so supported mobile browsers rotate horizontally with the exact same `ChartDrawToolbar`.
 
 ---
