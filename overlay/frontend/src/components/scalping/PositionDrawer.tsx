@@ -20,9 +20,12 @@ import {
 } from '@/lib/scalpingBooks'
 import {
   type BrokerageRate,
+  NET_MTM_UNAVAILABLE_REASON_TEXT,
+  type NetMtmSummary,
   computeMaxAffordable,
-  computeScalpingCharges,
-  defaultBrokeragePerOrder,
+  loadBrokerageRate,
+  saveBrokerageRate,
+  subscribeBrokerageRate,
 } from '@/lib/scalpingCharges'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import type { ScalpingPositionRow } from '@/types/scalping'
@@ -79,7 +82,7 @@ interface PositionDrawerProps {
   positionRows: ScalpingPositionRow[]
   orders: DrawerOrderRow[]
   trades: DrawerTradeRow[]
-  mtm: number
+  netMtm: NetMtmSummary
   onCloseRow: (row: ScalpingPositionRow) => void
   onCloseHalf?: (row: ScalpingPositionRow) => void
   onBreakevenSL?: (row: ScalpingPositionRow) => void
@@ -90,6 +93,7 @@ interface PositionDrawerProps {
   closingKeys?: Set<string>
   closingAll?: boolean
   brokerName?: string | null
+  onBrokerageRateChange?: (rate: BrokerageRate) => void
   appMode?: string
   funds?: CapitalFundsSnapshot | null
   fundsLoading?: boolean
@@ -216,18 +220,6 @@ function formatInr(value: number, decimals = 2): string {
   })}`
 }
 
-function loadBrokerageRate(brokerName?: string | null): BrokerageRate {
-  const key = `oa-scalp-brokerage:${(brokerName || 'default').trim().toLowerCase()}`
-  try {
-    const saved = localStorage.getItem(key)
-    if (saved === '0') return 0
-    if (saved === '20') return 20
-  } catch {
-    // ignore storage errors
-  }
-  return defaultBrokeragePerOrder(brokerName)
-}
-
 export function PositionDrawer({
   open,
   onClose,
@@ -236,7 +228,7 @@ export function PositionDrawer({
   positionRows,
   orders,
   trades,
-  mtm,
+  netMtm,
   onCloseRow,
   onCloseHalf,
   onBreakevenSL,
@@ -247,6 +239,7 @@ export function PositionDrawer({
   closingKeys,
   closingAll = false,
   brokerName,
+  onBrokerageRateChange,
   appMode,
   funds,
   fundsLoading = false,
@@ -268,16 +261,13 @@ export function PositionDrawer({
 
   useEffect(() => {
     setBrokerageRate(loadBrokerageRate(brokerName))
+    return subscribeBrokerageRate(brokerName, setBrokerageRate)
   }, [brokerName])
 
   const handleBrokerageChange = (rate: BrokerageRate) => {
     setBrokerageRate(rate)
-    const key = `oa-scalp-brokerage:${(brokerName || 'default').trim().toLowerCase()}`
-    try {
-      localStorage.setItem(key, String(rate))
-    } catch {
-      // ignore storage errors
-    }
+    saveBrokerageRate(brokerName, rate)
+    onBrokerageRateChange?.(rate)
   }
 
   useEffect(() => {
@@ -318,8 +308,23 @@ export function PositionDrawer({
 
   const totalRealized = positionRows.reduce((a, r) => a + r.realizedPnl, 0)
   const totalUnrealized = positionRows.reduce((a, r) => a + r.unrealizedPnl, 0)
-  const charges = computeScalpingCharges(trades, brokerageRate)
-  const netProfitAfterCharges = mtm - charges.totalCharges
+  const charges = netMtm.status === 'estimated' ? netMtm.charges : null
+  const displayGross = netMtm.grossMtm
+  const unavailableReason =
+    netMtm.status === 'unavailable'
+      ? NET_MTM_UNAVAILABLE_REASON_TEXT[netMtm.reason]
+      : null
+  const headerLabel =
+    netMtm.status === 'estimated'
+      ? 'Net MTM (est.):'
+      : netMtm.grossMtm !== null
+        ? 'Gross MTM (net unavailable):'
+        : 'MTM unavailable:'
+  const headerValue = netMtm.status === 'estimated' ? netMtm.netMtm : netMtm.grossMtm
+  const headerTitle =
+    netMtm.status === 'estimated'
+      ? `Gross MTM ${formatInrSigned(netMtm.grossMtm)} minus estimated charges ${formatInr(netMtm.charges.totalCharges)} (₹${netMtm.charges.brokeragePerOrder}/order assumed)`
+      : `Net MTM unavailable — ${unavailableReason}${netMtm.grossMtm !== null ? '. Showing gross MTM excluding charges.' : ''}`
   const availCash = funds?.availablecash ?? 0
   const usedCapital = funds?.utiliseddebits ?? 0
   const collateral = funds?.collateral ?? 0
@@ -338,19 +343,30 @@ export function PositionDrawer({
           <div>
             <h2 className="text-sm font-semibold text-[#DFE2EB]">Positions &amp; Books</h2>
             <div className="flex flex-wrap items-baseline gap-2 font-mono text-xs text-[#86948A]">
-              <span>
-                MTM:{' '}
-                <span
-                  className={mtm >= 0 ? 'font-bold text-[#4EDEA3]' : 'font-bold text-[#EF4444]'}
-                >
-                  {formatInrSigned(mtm)}
-                </span>
+              <span title={headerTitle}>
+                {headerLabel}{' '}
+                {headerValue !== null ? (
+                  <span
+                    className={
+                      headerValue >= 0 ? 'font-bold text-[#4EDEA3]' : 'font-bold text-[#EF4444]'
+                    }
+                  >
+                    {formatInrSigned(headerValue)}
+                  </span>
+                ) : (
+                  <span className="font-bold text-[#86948A]">—</span>
+                )}
               </span>
-              {(totalRealized !== 0 || totalUnrealized !== 0) && (
-                <span className="text-[10px]">
-                  (R {formatInrSigned(totalRealized)} · U {formatInrSigned(totalUnrealized)})
-                </span>
-              )}
+              {displayGross !== null &&
+                (totalRealized !== 0 || totalUnrealized !== 0) && (
+                  <span
+                    className="text-[10px]"
+                    title="Gross realized and unrealized P&L before charges"
+                  >
+                    (Gross R {formatInrSigned(totalRealized)} · Gross U{' '}
+                    {formatInrSigned(totalUnrealized)})
+                  </span>
+                )}
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -775,13 +791,23 @@ export function PositionDrawer({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[#86948A]">Best</div>
+                    <div
+                      className="text-[#86948A]"
+                      title="Best closed-trade P&L before charges"
+                    >
+                      Best
+                    </div>
                     <div className="font-semibold text-[#4EDEA3] tabular-nums">
                       {formatInrSigned(scorecard.bestTradePnl)}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="text-[#86948A]">Net</div>
+                    <div
+                      className="text-[#86948A]"
+                      title="Closed-trade P&L before brokerage and statutory charges"
+                    >
+                      Gross P&amp;L
+                    </div>
                     <div
                       className={`font-semibold tabular-nums ${
                         scorecard.netPnl >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
@@ -1238,71 +1264,100 @@ export function PositionDrawer({
 
                 <div className="grid grid-cols-3 gap-1.5">
                   <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
-                    <div className="font-mono text-[9px] uppercase text-[#86948A]">Gross MTM</div>
+                    <div className="font-mono text-[9px] uppercase text-[#86948A]">
+                      Gross MTM{displayGross === null ? ' (unavailable)' : ''}
+                    </div>
                     <div
                       className={`font-mono text-xs font-bold tabular-nums ${
-                        mtm >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                        displayGross === null
+                          ? 'text-[#86948A]'
+                          : displayGross >= 0
+                            ? 'text-[#4EDEA3]'
+                            : 'text-[#EF4444]'
                       }`}
                     >
-                      {formatInrSigned(mtm)}
+                      {displayGross !== null ? formatInrSigned(displayGross) : '—'}
                     </div>
                   </div>
                   <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
-                    <div className="font-mono text-[9px] uppercase text-[#FFB95F]">
-                      Charges ({charges.executedOrders})
+                    <div
+                      className={`font-mono text-[9px] uppercase ${
+                        charges ? 'text-[#FFB95F]' : 'text-[#86948A]'
+                      }`}
+                    >
+                      {charges
+                        ? `Est. Charges (${charges.executedOrders})`
+                        : 'Charges (unavailable)'}
                     </div>
-                    <div className="font-mono text-xs font-bold tabular-nums text-[#FFB95F]">
-                      −{formatInr(charges.totalCharges)}
+                    <div
+                      className={`font-mono text-xs font-bold tabular-nums ${
+                        charges ? 'text-[#FFB95F]' : 'text-[#86948A]'
+                      }`}
+                    >
+                      {charges ? `−${formatInr(charges.totalCharges)}` : '—'}
                     </div>
                   </div>
                   <div className="rounded border border-[#2D3137]/80 bg-[#10141A] px-2 py-1.5">
                     <div className="font-mono text-[9px] uppercase text-[#86948A]">
-                      Net Profit
+                      {netMtm.status === 'estimated' ? 'Est. Net MTM' : 'Net MTM'}
                     </div>
                     <div
                       className={`font-mono text-xs font-bold tabular-nums ${
-                        netProfitAfterCharges >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
+                        netMtm.status === 'unavailable'
+                          ? 'text-[#86948A]'
+                          : netMtm.netMtm >= 0
+                            ? 'text-[#4EDEA3]'
+                            : 'text-[#EF4444]'
                       }`}
                     >
-                      {formatInrSigned(netProfitAfterCharges)}
+                      {netMtm.status === 'estimated' ? formatInrSigned(netMtm.netMtm) : '—'}
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-1 rounded border border-[#2D3137]/70 bg-[#10141A] px-2.5 py-2 font-mono text-[11px]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#86948A]">
-                      Brokerage ({charges.executedOrders} orders × ₹{brokerageRate})
-                    </span>
-                    <span className="tabular-nums text-[#DFE2EB]">
-                      {formatInr(charges.brokerage)}
-                    </span>
+                {charges ? (
+                  <div className="space-y-1 rounded border border-[#2D3137]/70 bg-[#10141A] px-2.5 py-2 font-mono text-[11px]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#86948A]">
+                        {`Brokerage (${charges.executedOrders} orders × ₹${charges.brokeragePerOrder})`}
+                      </span>
+                      <span className="tabular-nums text-[#DFE2EB]">
+                        {formatInr(charges.brokerage)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#86948A]">STT (Sell leg)</span>
+                      <span className="tabular-nums text-[#DFE2EB]">{formatInr(charges.stt)}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#86948A]">Exchange Txn + SEBI</span>
+                      <span className="tabular-nums text-[#DFE2EB]">
+                        {formatInr(charges.exchangeAndSebi)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#86948A]">Stamp Duty (Buy leg)</span>
+                      <span className="tabular-nums text-[#DFE2EB]">
+                        {formatInr(charges.stampDuty)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[#86948A]">GST (18%)</span>
+                      <span className="tabular-nums text-[#DFE2EB]">{formatInr(charges.gst)}</span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-[#2D3137] pt-1 text-[10px] text-[#86948A]">
+                      <span>Turnover: {formatInr(charges.totalTurnover, 0)}</span>
+                      <span>Est. statutory rates</span>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#86948A]">STT (Sell leg)</span>
-                    <span className="tabular-nums text-[#DFE2EB]">{formatInr(charges.stt)}</span>
+                ) : (
+                  <div className="rounded border border-[#FFB95F]/30 bg-[#10141A] px-2.5 py-2 font-mono text-[11px] text-[#FFB95F]">
+                    Net MTM unavailable — {unavailableReason}.
+                    {netMtm.status === 'unavailable' && netMtm.grossMtm !== null
+                      ? ' Showing gross MTM only; charges are not included.'
+                      : ' Gross MTM and charges are not shown.'}
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#86948A]">Exchange Txn + SEBI</span>
-                    <span className="tabular-nums text-[#DFE2EB]">
-                      {formatInr(charges.exchangeAndSebi)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#86948A]">Stamp Duty (Buy leg)</span>
-                    <span className="tabular-nums text-[#DFE2EB]">
-                      {formatInr(charges.stampDuty)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[#86948A]">GST (18%)</span>
-                    <span className="tabular-nums text-[#DFE2EB]">{formatInr(charges.gst)}</span>
-                  </div>
-                  <div className="flex items-center justify-between border-t border-[#2D3137] pt-1 text-[10px] text-[#86948A]">
-                    <span>Turnover: {formatInr(charges.totalTurnover, 0)}</span>
-                    <span>Est. statutory rates</span>
-                  </div>
-                </div>
+                )}
               </section>
             </div>
           )}

@@ -31,6 +31,7 @@ import { CostEstimate } from '@/components/scalping/CostEstimate'
 import { QuoteDetails } from '@/components/scalping/QuoteDetails'
 import { GamepadConfigDialog } from '@/components/scalping/GamepadConfigDialog'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
+import { NetMtmBadge } from '@/components/scalping/NetMtmBadge'
 import {
   type CapitalBuyLeg,
   type DrawerTab,
@@ -79,8 +80,16 @@ import {
   saveControllerArmed,
   saveGamepadBindings,
 } from '@/lib/scalpingGamepad'
+import { isBookTimestampToday } from '@/lib/scalpingBooks'
+import {
+  type BrokerageRate,
+  loadBrokerageRate,
+  subscribeBrokerageRate,
+} from '@/lib/scalpingCharges'
+import { buildScalpingDisplayMtm } from '@/lib/scalpingMtm'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
+import { buildScalpingScopeKeySet, isInScalpingScope } from '@/lib/scalpingScope'
 import {
   buildPredefinedSLState,
   buildUpdatedSLFromDrag,
@@ -130,15 +139,6 @@ const DEFAULT_UNDERLYING: Record<string, string> = {
 }
 
 const isEquityExchange = (e: ScalpingExchange) => e === 'NSE' || e === 'BSE'
-
-const isTodayTs = (ts?: string): boolean => {
-  if (!ts) return true
-  const todayKey = new Date().toLocaleDateString('en-CA')
-  if (/^\d{4}-\d{2}-\d{2}/.test(ts)) return ts.slice(0, 10) === todayKey
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return true
-  return d.toLocaleDateString('en-CA') === todayKey
-}
 
 const BOOK_EVENTS = [
   'order_event',
@@ -200,13 +200,6 @@ function apiErrorMessage(e: unknown): string {
   return err.response?.data?.message || err.message || 'Order failed'
 }
 
-function formatInr(amount: number): string {
-  return `₹${amount.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`
-}
-
 function buildLeg(
   row: OptionChainRow | undefined,
   type: 'ce' | 'pe',
@@ -230,6 +223,14 @@ export default function Scalping() {
   const brokerName = useAuthStore((s) => s.user?.broker)
   const appMode = useThemeStore((s) => s.appMode)
   const queryClient = useQueryClient()
+  const [brokerageRate, setBrokerageRate] = useState<BrokerageRate>(() =>
+    loadBrokerageRate(brokerName)
+  )
+
+  useEffect(() => {
+    setBrokerageRate(loadBrokerageRate(brokerName))
+    return subscribeBrokerageRate(brokerName, setBrokerageRate)
+  }, [brokerName])
 
   const [exchange, setExchange] = useState<ScalpingExchange>('NFO')
   const [segment, setSegment] = useState<Segment>('OPTIONS')
@@ -459,7 +460,11 @@ export default function Scalping() {
     [optionsMode, instrument]
   )
 
-  const { data: posResp, dataUpdatedAt: posUpdatedAt } = useQuery({
+  const {
+    data: posResp,
+    dataUpdatedAt: posUpdatedAt,
+    isSuccess: posLoaded,
+  } = useQuery({
     queryKey: ['scalping', 'positions', appMode],
     queryFn: () => tradingApi.getPositions(apiKey ?? ''),
     enabled: !!apiKey,
@@ -471,13 +476,13 @@ export default function Scalping() {
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
-  const { data: trdResp } = useQuery({
+  const { data: trdResp, isSuccess: trdLoaded } = useQuery({
     queryKey: ['scalping', 'trades', appMode],
     queryFn: () => tradingApi.getTrades(apiKey ?? ''),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
-  const { data: trackedResp } = useQuery({
+  const { data: trackedResp, isSuccess: trackedLoaded } = useQuery({
     queryKey: ['scalping', 'tracked', appMode],
     queryFn: () => scalpingApi.getTracked(),
   })
@@ -485,28 +490,18 @@ export default function Scalping() {
   const positions = useMemo(() => posResp?.data ?? [], [posResp])
   const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
   const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
-  const trackedKeys = useMemo(
-    () => new Set((trackedResp?.data ?? []).map((t) => `${t.exchange}:${t.symbol}:${t.product}`)),
+  const trackedScope = useMemo(
+    () => buildScalpingScopeKeySet(trackedResp?.data ?? []),
     [trackedResp]
   )
+  const trackedKeys = trackedScope.keys
 
   const scopedOrders = useMemo(
     () =>
       orders.filter(
-        (o) =>
-          isTodayTs(o.timestamp) &&
-          trackedKeys.has(`${o.exchange}:${o.symbol}:${(o.product || '').toUpperCase()}`)
+        (o) => isBookTimestampToday(o.timestamp) && isInScalpingScope(o, trackedKeys)
       ),
     [orders, trackedKeys]
-  )
-  const scopedTrades = useMemo(
-    () =>
-      trades.filter(
-        (t) =>
-          isTodayTs(t.timestamp) &&
-          trackedKeys.has(`${t.exchange}:${t.symbol}:${(t.product || '').toUpperCase()}`)
-      ),
-    [trades, trackedKeys]
   )
 
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -776,7 +771,39 @@ export default function Scalping() {
   const openPositionRows = useMemo(() => positionRows.filter((r) => r.netQty !== 0), [positionRows])
   const openPositionsCount = openPositionRows.length
   const netQty = positionRows.reduce((a, r) => a + r.netQty, 0)
-  const mtm = positionRows.reduce((a, r) => a + r.totalPnl, 0)
+  const sourcesReady = Boolean(
+    apiKey &&
+      posLoaded &&
+      trdLoaded &&
+      trackedLoaded &&
+      posResp?.status === 'success' &&
+      trdResp?.status === 'success' &&
+      trackedResp?.status === 'success'
+  )
+  const displayMtm = useMemo(
+    () =>
+      buildScalpingDisplayMtm({
+        positions,
+        trades,
+        trackedKeys,
+        trackedScope,
+        slMap,
+        liveLtp,
+        brokeragePerOrder: brokerageRate,
+        sourcesReady,
+        isToday: isBookTimestampToday,
+      }),
+    [
+      positions,
+      trades,
+      trackedKeys,
+      trackedScope,
+      slMap,
+      liveLtp,
+      brokerageRate,
+      sourcesReady,
+    ]
+  )
 
   const [slDialogTarget, setSlDialogTarget] = useState<SLTarget | null>(null)
   const slDialogOpen = slDialogTarget !== null
@@ -3065,15 +3092,10 @@ export default function Scalping() {
           )}
 
           <div className="flex items-center gap-2 border-l border-[#2D3137] pl-3 font-mono">
-            <span className="text-[10px] font-semibold text-[#86948A]">MTM</span>
-            <span
-              className={`text-sm font-bold tabular-nums ${
-                mtm >= 0 ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
-              }`}
-            >
-              {mtm >= 0 ? '+' : ''}
-              {formatInr(mtm)}
-            </span>
+            <NetMtmBadge
+              netMtm={displayMtm.netMtm}
+              brokerageRate={brokerageRate}
+            />
             {netQty !== 0 && (
               <span className="text-[11px] text-[#86948A]">
                 ({netQty > 0 ? `+${netQty}` : netQty})
@@ -3226,13 +3248,14 @@ export default function Scalping() {
         onClose={() => setDrawerOpen(false)}
         activeTab={drawerTab}
         onTabChange={setDrawerTab}
-        positionRows={positionRows}
+        positionRows={displayMtm.displayPositionRows}
         orders={scopedOrders}
-        trades={scopedTrades}
-        mtm={mtm}
+        trades={displayMtm.scopedTrades}
+        netMtm={displayMtm.netMtm}
         closingKeys={closingKeys}
         closingAll={closingAll}
         brokerName={brokerName}
+        onBrokerageRateChange={setBrokerageRate}
         appMode={appMode}
         funds={fundsQuery.data ?? null}
         fundsLoading={fundsQuery.isFetching}

@@ -11,6 +11,7 @@
  * P&L stays visible until the session/day resets.
  */
 import { findLegSL, type SLState } from '@/hooks/useTrailingSL'
+import { normalizeScalpingScopePart, scalpingScopeKey } from '@/lib/scalpingScope'
 import type { ScalpingPositionRow, ScalpingProduct } from '@/types/scalping'
 import type { Position, Trade } from '@/types/trading'
 
@@ -27,7 +28,7 @@ interface Agg {
   posAvg?: number
 }
 
-const keyOf = (s: string, e: string, p: string) => `${e}:${s}:${p}`
+const keyOf = (s: string, e: string, p: string) => scalpingScopeKey(s, e, p)
 
 export function buildPositionRows(
   positions: Position[],
@@ -36,7 +37,7 @@ export function buildPositionRows(
   liveLtp?: (symbol: string, exchange: string) => number | undefined,
   // When provided, only instruments in the scalping list (exchange:symbol:product)
   // are included — scopes the book to the scalping strategy, not the whole account.
-  trackedKeys?: Set<string>
+  trackedKeys?: ReadonlySet<string>
 ): ScalpingPositionRow[] {
   const map = new Map<string, Agg>()
 
@@ -52,7 +53,7 @@ export function buildPositionRows(
 
   // Aggregate today's trades into buy/sell qty + value (for weighted averages).
   for (const t of trades) {
-    const product = (t.product || '').toUpperCase()
+    const product = normalizeScalpingScopePart(t.product)
     const rec = ensure(t.symbol, t.exchange, product)
     // Coerce broker numeric fields: live brokers can return these as strings.
     const qty = Math.abs(Number(t.quantity) || 0)
@@ -68,7 +69,7 @@ export function buildPositionRows(
 
   // Merge open positions (authoritative net qty, live LTP, broker avg).
   for (const p of positions) {
-    const product = (p.product || '').toUpperCase()
+    const product = normalizeScalpingScopePart(p.product)
     const rec = ensure(p.symbol, p.exchange, product)
     // Coerce broker numeric fields. The PositionBook API contract returns these
     // as strings (e.g. "83.74") for live brokers, which previously left

@@ -125,6 +125,17 @@ export function parseBookTimestampMs(ts?: string): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+export function isBookTimestampToday(ts?: string, now: Date = new Date()): boolean {
+  const ms = parseBookTimestampMs(ts)
+  if (!ms) return false
+  const date = new Date(ms)
+  return (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  )
+}
+
 function compareOrderId(a: string, b: string): number {
   const na = Number(a)
   const nb = Number(b)

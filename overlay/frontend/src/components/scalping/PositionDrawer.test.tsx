@@ -1,7 +1,23 @@
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  BROKERAGE_RATE_CHANGE_EVENT,
+  type BrokerageRate,
+  type ChargeTradeFill,
+  type ChargesBreakdown,
+  computeScalpingCharges,
+  type NetMtmSummary,
+  type NetMtmUnavailableReason,
+  brokerageStorageKey,
+} from '@/lib/scalpingCharges'
 import type { ScalpingPositionRow } from '@/types/scalping'
-import { normalizeOrderCategory, PositionDrawer, parseContractLabel } from './PositionDrawer'
+import {
+  type DrawerTradeRow,
+  normalizeOrderCategory,
+  PositionDrawer,
+  parseContractLabel,
+} from './PositionDrawer'
 
 const openCeRow: ScalpingPositionRow = {
   symbol: 'NIFTY15DEC2625800CE',
@@ -43,7 +59,77 @@ const closedPeRow: ScalpingPositionRow = {
   sellAvg: 100,
 }
 
+const matchedCeRow: ScalpingPositionRow = {
+  symbol: 'NIFTY15DEC2625800CE',
+  exchange: 'NFO',
+  product: 'NRML',
+  side: '-',
+  netQty: 0,
+  ltp: 120,
+  sl: null,
+  target: null,
+  trailingStep: null,
+  realizedPnl: 1300,
+  unrealizedPnl: 0,
+  totalPnl: 1300,
+  avgPrice: 0,
+  buyQty: 65,
+  buyAvg: 100,
+  sellQty: 65,
+  sellAvg: 120,
+}
+
+const zeroCharges = (): ChargesBreakdown => ({
+  executedOrders: 0,
+  buyTurnover: 0,
+  sellTurnover: 0,
+  totalTurnover: 0,
+  brokeragePerOrder: 0,
+  brokerage: 0,
+  stt: 0,
+  exchangeAndSebi: 0,
+  stampDuty: 0,
+  gst: 0,
+  totalCharges: 0,
+})
+
+const estimated = (grossMtm: number, totalCharges = 0): NetMtmSummary => ({
+  status: 'estimated',
+  grossMtm,
+  charges: { ...zeroCharges(), totalCharges },
+  netMtm: grossMtm - totalCharges,
+})
+
+const estimatedFromTrades = (
+  grossMtm: number,
+  trades: readonly ChargeTradeFill[],
+  rate: BrokerageRate
+): NetMtmSummary => {
+  const charges = computeScalpingCharges(trades, rate)
+  return {
+    status: 'estimated',
+    grossMtm,
+    charges,
+    netMtm: grossMtm - charges.totalCharges,
+  }
+}
+
+const unavailable = (
+  reason: NetMtmUnavailableReason,
+  grossMtm: number | null = null
+): NetMtmSummary => ({
+  status: 'unavailable',
+  grossMtm,
+  charges: null,
+  netMtm: null,
+  reason,
+})
+
 describe('PositionDrawer formatting and tabs', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
   it('parses option strike/side labels and normalizes order categories', () => {
     expect(parseContractLabel('NIFTY15DEC2625800CE')).toEqual({
       kind: 'CE',
@@ -104,7 +190,7 @@ describe('PositionDrawer formatting and tabs', () => {
             timestamp: '2026-12-11 10:05:12',
           },
         ]}
-        mtm={2600}
+        netMtm={estimated(2600)}
         onCloseRow={vi.fn()}
         onEditSL={vi.fn()}
         onCancelAll={vi.fn()}
@@ -235,7 +321,7 @@ describe('PositionDrawer formatting and tabs', () => {
             timestamp: '15-Dec-2026 11:10:00',
           },
         ]}
-        mtm={1950}
+        netMtm={estimated(1950)}
         onCloseRow={vi.fn()}
         onEditSL={vi.fn()}
         onCancelAll={vi.fn()}
@@ -267,7 +353,7 @@ describe('PositionDrawer formatting and tabs', () => {
         positionRows={[openCeRow]}
         orders={[]}
         trades={[]}
-        mtm={1950}
+        netMtm={estimated(1950)}
         onCloseRow={onCloseRow}
         onEditSL={vi.fn()}
         onCancelAll={vi.fn()}
@@ -314,7 +400,7 @@ describe('PositionDrawer formatting and tabs', () => {
             timestamp: '15-Dec-2026 09:30:00',
           },
         ]}
-        mtm={2600}
+        netMtm={estimated(2600)}
         onCloseRow={vi.fn()}
         onCloseHalf={onCloseHalf}
         onBreakevenSL={onBreakevenSL}
@@ -335,55 +421,221 @@ describe('PositionDrawer formatting and tabs', () => {
     const scorecard = screen.getByLabelText('Session Scorecard')
     expect(scorecard.textContent).toContain('1W/0L')
     expect(scorecard.textContent).toContain('100%')
+    expect(scorecard.textContent).toContain('Gross P&L')
+    expect(scorecard.textContent).not.toContain('Net')
   })
 
   it('renders Capital & Charges tab with margin left, max lots affordable, and 0/20 brokerage toggle', () => {
     const onRefreshFunds = vi.fn()
+    const onBrokerageRateChange = vi.fn()
+    const trades: DrawerTradeRow[] = [
+      {
+        orderid: 'B1',
+        symbol: 'NIFTY15DEC2625800CE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'BUY',
+        quantity: 65,
+        average_price: 100,
+      },
+      {
+        orderid: 'S1',
+        symbol: 'NIFTY15DEC2625800CE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'SELL',
+        quantity: 65,
+        average_price: 120,
+      },
+    ]
+
+    function CapitalHarness() {
+      const [rate, setRate] = useState<BrokerageRate>(20)
+      return (
+        <PositionDrawer
+          open
+          onClose={vi.fn()}
+          positionRows={[matchedCeRow]}
+          orders={[]}
+          trades={trades}
+          netMtm={estimatedFromTrades(1300, trades, rate)}
+          brokerName="estimate-test-broker"
+          onBrokerageRateChange={(next) => {
+            onBrokerageRateChange(next)
+            setRate(next)
+          }}
+          funds={{
+            availablecash: 45000,
+            utiliseddebits: 15000,
+            collateral: 0,
+          }}
+          onRefreshFunds={onRefreshFunds}
+          capitalBuyLegs={[
+            {
+              label: '25800 CE',
+              side: 'CE',
+              symbol: 'NIFTY15DEC2625800CE',
+              exchange: 'NFO',
+              ltp: 150,
+              lotsize: 65,
+              selectedUnits: 2,
+            },
+          ]}
+          onCloseRow={vi.fn()}
+          onEditSL={vi.fn()}
+          onCancelAll={vi.fn()}
+          onCloseAll={vi.fn()}
+        />
+      )
+    }
+
+    render(<CapitalHarness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Capital' }))
+    expect(onRefreshFunds).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Used (25%)')).toBeTruthy()
+    expect(screen.getByText('4L (260 qty)')).toBeTruthy()
+    expect(screen.getByText('Est. Net MTM')).toBeTruthy()
+    expect(screen.getAllByText('+₹1,234.79').length).toBeGreaterThan(0)
+    expect(screen.getByText('Brokerage (2 orders × ₹20)')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '₹0' }))
+    expect(onBrokerageRateChange).toHaveBeenCalledWith(0)
+    expect(window.localStorage.getItem(brokerageStorageKey('estimate-test-broker'))).toBe('0')
+    expect(screen.getByText('Brokerage (2 orders × ₹0)')).toBeTruthy()
+    expect(screen.getAllByText('+₹1,281.99').length).toBeGreaterThan(0)
+  })
+
+  it('labels estimated net MTM and gross R/U components before charges', () => {
+    const trades: DrawerTradeRow[] = [
+      {
+        orderid: 'B1',
+        symbol: 'NIFTY15DEC2625800CE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'BUY',
+        quantity: 65,
+        average_price: 100,
+      },
+      {
+        orderid: 'S1',
+        symbol: 'NIFTY15DEC2625800CE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'SELL',
+        quantity: 65,
+        average_price: 120,
+      },
+    ]
+
+    render(
+      <PositionDrawer
+        open
+        onClose={vi.fn()}
+        positionRows={[matchedCeRow]}
+        orders={[]}
+        trades={trades}
+        netMtm={estimatedFromTrades(1300, trades, 20)}
+        brokerName="estimate-test-broker"
+        onCloseRow={vi.fn()}
+        onEditSL={vi.fn()}
+        onCancelAll={vi.fn()}
+        onCloseAll={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(/Net MTM \(est\.\)/)).toBeTruthy()
+    expect(screen.getByText('+₹1,234.79')).toBeTruthy()
+    expect(screen.getByText(/Gross R \+₹1,300\.00/)).toBeTruthy()
+    expect(screen.getByText(/Gross U \+₹0\.00/)).toBeTruthy()
+  })
+
+  it('shows only labeled gross MTM when carried-forward fills are missing', () => {
     render(
       <PositionDrawer
         open
         onClose={vi.fn()}
         positionRows={[openCeRow]}
         orders={[]}
-        trades={[
-          {
-            orderid: 'B1',
-            symbol: 'NIFTY15DEC2625800CE',
-            exchange: 'NFO',
-            product: 'NRML',
-            action: 'BUY',
-            quantity: 65,
-            average_price: 100,
-          },
-          {
-            orderid: 'S1',
-            symbol: 'NIFTY15DEC2625800CE',
-            exchange: 'NFO',
-            product: 'NRML',
-            action: 'SELL',
-            quantity: 65,
-            average_price: 120,
-          },
-        ]}
-        mtm={1300}
-        brokerName="zerodha"
-        funds={{
-          availablecash: 45000,
-          utiliseddebits: 15000,
-          collateral: 0,
-        }}
-        onRefreshFunds={onRefreshFunds}
-        capitalBuyLegs={[
-          {
-            label: '25800 CE',
-            side: 'CE',
-            symbol: 'NIFTY15DEC2625800CE',
-            exchange: 'NFO',
-            ltp: 150,
-            lotsize: 65,
-            selectedUnits: 2,
-          },
-        ]}
+        trades={[]}
+        netMtm={unavailable('incomplete-position-fills', 1950)}
+        brokerName="incomplete-test-broker"
+        onCloseRow={vi.fn()}
+        onEditSL={vi.fn()}
+        onCancelAll={vi.fn()}
+        onCloseAll={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(/Gross MTM \(net unavailable\):/)).toBeTruthy()
+    expect(screen.getAllByText('+₹1,950.00').length).toBeGreaterThan(0)
+    expect(screen.queryByText('+₹1,300.00')).toBeNull()
+    expect(screen.queryByText(/Net MTM \(est\.\)/)).toBeNull()
+    expect(screen.getByText(/Gross R \+₹0\.00/)).toBeTruthy()
+    expect(screen.getByText(/Gross U \+₹1,950\.00/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Capital' }))
+    expect(screen.getByText('Net MTM')).toBeTruthy()
+    expect(screen.getByText('Charges (unavailable)')).toBeTruthy()
+    expect(screen.queryByText('Est. Net MTM')).toBeNull()
+    expect(
+      screen.getByText(
+        /Net MTM unavailable — open or carried-forward positions are missing matching fills/
+      )
+    ).toBeTruthy()
+  })
+
+  it('shows an explicit unavailable state without gross or net when book sources are not ready', () => {
+    render(
+      <PositionDrawer
+        open
+        onClose={vi.fn()}
+        positionRows={[openCeRow]}
+        orders={[]}
+        trades={[]}
+        netMtm={unavailable('sources-unavailable')}
+        brokerName="unavailable-test-broker"
+        onCloseRow={vi.fn()}
+        onEditSL={vi.fn()}
+        onCancelAll={vi.fn()}
+        onCloseAll={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText(/MTM unavailable:/)).toBeTruthy()
+    expect(screen.queryByText(/Gross MTM \(net unavailable\)/)).toBeNull()
+    expect(screen.queryByText(/Net MTM \(est\.\)/)).toBeNull()
+    expect(screen.queryByText(/Gross R/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Capital' }))
+    expect(screen.getByText('Gross MTM (unavailable)')).toBeTruthy()
+    expect(screen.getByText('Charges (unavailable)')).toBeTruthy()
+    expect(screen.queryByText('Est. Net MTM')).toBeNull()
+    expect(screen.getByText(/still loading or unavailable/)).toBeTruthy()
+  })
+
+  it('synchronizes brokerage rate changes from storage and same-window events while open', () => {
+    const brokerName = 'sync-test-broker'
+    const trades: DrawerTradeRow[] = [
+      {
+        orderid: 'B1',
+        symbol: 'NIFTY15DEC2625800CE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'BUY',
+        quantity: 65,
+        average_price: 100,
+      },
+    ]
+
+    render(
+      <PositionDrawer
+        open
+        onClose={vi.fn()}
+        positionRows={[matchedCeRow]}
+        orders={[]}
+        trades={trades}
+        netMtm={estimatedFromTrades(1300, trades, 20)}
+        brokerName={brokerName}
         onCloseRow={vi.fn()}
         onEditSL={vi.fn()}
         onCancelAll={vi.fn()}
@@ -392,12 +644,24 @@ describe('PositionDrawer formatting and tabs', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Capital' }))
-    expect(onRefreshFunds).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('Used (25%)')).toBeTruthy()
-    expect(screen.getByText('4L (260 qty)')).toBeTruthy()
-    expect(screen.getByText('Brokerage (2 orders × ₹20)')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '₹20' }).getAttribute('aria-pressed')).toBe('true')
 
-    fireEvent.click(screen.getByRole('button', { name: '₹0' }))
-    expect(screen.getByText('Brokerage (2 orders × ₹0)')).toBeTruthy()
+    const key = brokerageStorageKey(brokerName)
+    act(() => {
+      const event = new Event('storage')
+      Object.defineProperty(event, 'key', { value: key })
+      Object.defineProperty(event, 'newValue', { value: '0' })
+      window.dispatchEvent(event)
+    })
+    expect(screen.getByRole('button', { name: '₹0' }).getAttribute('aria-pressed')).toBe('true')
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(BROKERAGE_RATE_CHANGE_EVENT, {
+          detail: { key, rate: 20 },
+        })
+      )
+    })
+    expect(screen.getByRole('button', { name: '₹20' }).getAttribute('aria-pressed')).toBe('true')
   })
 })

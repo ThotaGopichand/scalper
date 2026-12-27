@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildTradeSessions,
   computeSessionScorecard,
+  isBookTimestampToday,
   parseBookTimestampMs,
   sortOrdersByTimeDesc,
   sortTradesByTimeAsc,
@@ -26,6 +27,16 @@ describe('scalpingBooks', () => {
 
     expect(parseBookTimestampMs('')).toBe(0)
     expect(parseBookTimestampMs('not-a-date')).toBe(0)
+  })
+
+  it('treats missing, invalid, and prior-day timestamps as not today', () => {
+    const now = new Date(2026, 11, 15, 12, 0, 0)
+    expect(isBookTimestampToday('2026-12-15 10:00:00', now)).toBe(true)
+    expect(isBookTimestampToday('15-Dec-2026 10:00:00', now)).toBe(true)
+    expect(isBookTimestampToday('2026-12-14 23:59:59', now)).toBe(false)
+    expect(isBookTimestampToday('', now)).toBe(false)
+    expect(isBookTimestampToday(undefined, now)).toBe(false)
+    expect(isBookTimestampToday('not-a-date', now)).toBe(false)
   })
 
   it('sorts orders newest-first with orderid tie-breaker without mutating input', () => {

@@ -60,14 +60,22 @@ import { useOIProfile } from '@/hooks/useOIProfile'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
+import { isBookTimestampToday } from '@/lib/scalpingBooks'
+import {
+  type BrokerageRate,
+  loadBrokerageRate,
+  subscribeBrokerageRate,
+} from '@/lib/scalpingCharges'
 import type { ScalpDrawTool } from '@/lib/scalpingDrawings'
 import {
   loadScalpFeedbackEnabled,
   saveScalpFeedbackEnabled,
   triggerScalpCue,
 } from '@/lib/scalpingFeedback'
+import { buildScalpingDisplayMtm } from '@/lib/scalpingMtm'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
+import { buildScalpingScopeKeySet, isInScalpingScope } from '@/lib/scalpingScope'
 import {
   buildPredefinedSLState,
   buildUpdatedSLFromDrag,
@@ -148,15 +156,6 @@ interface SLTarget {
   optionType: OptionType
 }
 
-const isTodayTs = (ts?: string): boolean => {
-  if (!ts) return true
-  const todayKey = new Date().toLocaleDateString('en-CA')
-  if (/^\d{4}-\d{2}-\d{2}/.test(ts)) return ts.slice(0, 10) === todayKey
-  const d = new Date(ts)
-  if (Number.isNaN(d.getTime())) return true
-  return d.toLocaleDateString('en-CA') === todayKey
-}
-
 function loadBool(key: string, fallback: boolean): boolean {
   try {
     const v = localStorage.getItem(key)
@@ -204,6 +203,14 @@ export default function MobileScalping() {
   const brokerName = useAuthStore((s) => s.user?.broker)
   const appMode = useThemeStore((s) => s.appMode)
   const queryClient = useQueryClient()
+  const [brokerageRate, setBrokerageRate] = useState<BrokerageRate>(() =>
+    loadBrokerageRate(brokerName)
+  )
+
+  useEffect(() => {
+    setBrokerageRate(loadBrokerageRate(brokerName))
+    return subscribeBrokerageRate(brokerName, setBrokerageRate)
+  }, [brokerName])
 
   const [exchange, setExchange] = useState<MobileExchange>('NFO')
   const [underlying, setUnderlying] = useState<string>(DEFAULT_UNDERLYING.NFO)
@@ -509,7 +516,11 @@ export default function MobileScalping() {
 
   const activeOptLeg = activeOptSide === 'PE' ? peLeg : ceLeg
 
-  const { data: posResp, dataUpdatedAt: posUpdatedAt } = useQuery({
+  const {
+    data: posResp,
+    dataUpdatedAt: posUpdatedAt,
+    isSuccess: posLoaded,
+  } = useQuery({
     queryKey: ['scalping', 'positions', appMode],
     queryFn: () => tradingApi.getPositions(apiKey ?? ''),
     enabled: !!apiKey,
@@ -521,13 +532,13 @@ export default function MobileScalping() {
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
-  const { data: trdResp } = useQuery({
+  const { data: trdResp, isSuccess: trdLoaded } = useQuery({
     queryKey: ['scalping', 'trades', appMode],
     queryFn: () => tradingApi.getTrades(apiKey ?? ''),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
-  const { data: trackedResp } = useQuery({
+  const { data: trackedResp, isSuccess: trackedLoaded } = useQuery({
     queryKey: ['scalping', 'tracked', appMode],
     queryFn: () => scalpingApi.getTracked(),
   })
@@ -535,28 +546,18 @@ export default function MobileScalping() {
   const positions = useMemo(() => posResp?.data ?? [], [posResp])
   const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
   const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
-  const trackedKeys = useMemo(
-    () => new Set((trackedResp?.data ?? []).map((t) => `${t.exchange}:${t.symbol}:${t.product}`)),
+  const trackedScope = useMemo(
+    () => buildScalpingScopeKeySet(trackedResp?.data ?? []),
     [trackedResp]
   )
+  const trackedKeys = trackedScope.keys
 
   const scopedOrders = useMemo(
     () =>
       orders.filter(
-        (o) =>
-          isTodayTs(o.timestamp) &&
-          trackedKeys.has(`${o.exchange}:${o.symbol}:${(o.product || '').toUpperCase()}`)
+        (o) => isBookTimestampToday(o.timestamp) && isInScalpingScope(o, trackedKeys)
       ),
     [orders, trackedKeys]
-  )
-  const scopedTrades = useMemo(
-    () =>
-      trades.filter(
-        (t) =>
-          isTodayTs(t.timestamp) &&
-          trackedKeys.has(`${t.exchange}:${t.symbol}:${(t.product || '').toUpperCase()}`)
-      ),
-    [trades, trackedKeys]
   )
 
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -793,7 +794,39 @@ export default function MobileScalping() {
   )
   const openPositionRows = useMemo(() => positionRows.filter((r) => r.netQty !== 0), [positionRows])
   const openPositionsCount = openPositionRows.length
-  const mtm = positionRows.reduce((a, r) => a + r.totalPnl, 0)
+  const sourcesReady = Boolean(
+    apiKey &&
+      posLoaded &&
+      trdLoaded &&
+      trackedLoaded &&
+      posResp?.status === 'success' &&
+      trdResp?.status === 'success' &&
+      trackedResp?.status === 'success'
+  )
+  const displayMtm = useMemo(
+    () =>
+      buildScalpingDisplayMtm({
+        positions,
+        trades,
+        trackedKeys,
+        trackedScope,
+        slMap,
+        liveLtp,
+        brokeragePerOrder: brokerageRate,
+        sourcesReady,
+        isToday: isBookTimestampToday,
+      }),
+    [
+      positions,
+      trades,
+      trackedKeys,
+      trackedScope,
+      slMap,
+      liveLtp,
+      brokerageRate,
+      sourcesReady,
+    ]
+  )
 
   const [slDialogTarget, setSlDialogTarget] = useState<SLTarget | null>(null)
   const slDialogOpen = slDialogTarget !== null
@@ -2327,13 +2360,14 @@ export default function MobileScalping() {
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        positionRows={positionRows}
+        positionRows={displayMtm.displayPositionRows}
         orders={scopedOrders}
-        trades={scopedTrades}
-        mtm={mtm}
+        trades={displayMtm.scopedTrades}
+        netMtm={displayMtm.netMtm}
         closingKeys={closingKeys}
         closingAll={closingAll}
         brokerName={brokerName}
+        onBrokerageRateChange={setBrokerageRate}
         appMode={appMode}
         funds={fundsQuery.data ?? null}
         fundsLoading={fundsQuery.isFetching}
