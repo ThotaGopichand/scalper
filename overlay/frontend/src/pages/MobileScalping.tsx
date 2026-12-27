@@ -33,17 +33,18 @@ import {
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
 import { ChartDrawToolbar } from '@/components/scalping/ChartDrawToolbar'
+import { CostEstimate } from '@/components/scalping/CostEstimate'
+import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
+import { type ActiveChartSide, MobileChartSwitch } from '@/components/scalping/MobileChartSwitch'
+import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
 import {
   ActionRow,
   LayoutPicker,
   OneClickSetting,
-  SettingsSheet,
   SettingSwitch,
+  SettingsSheet,
   ThemeGallery,
 } from '@/components/scalping/MobileSettings'
-import { CostEstimate } from '@/components/scalping/CostEstimate'
-import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
-import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
 import { MobileStrikeButton } from '@/components/scalping/MobileStrikeButton'
 import '@/components/scalping/mobile-chart-controls.css'
 import { type CapitalBuyLeg, PositionDrawer } from '@/components/scalping/PositionDrawer'
@@ -52,11 +53,6 @@ import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scal
 import { ScalpingGuideDialog } from '@/components/scalping/ScalpingGuideDialog'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { newEntryId, SpotEntryDialog } from '@/components/scalping/SpotEntryDialog'
-import {
-  loadScalpFeedbackEnabled,
-  saveScalpFeedbackEnabled,
-  triggerScalpCue,
-} from '@/lib/scalpingFeedback'
 import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
@@ -65,6 +61,11 @@ import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
 import type { ScalpDrawTool } from '@/lib/scalpingDrawings'
+import {
+  loadScalpFeedbackEnabled,
+  saveScalpFeedbackEnabled,
+  triggerScalpCue,
+} from '@/lib/scalpingFeedback'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import {
@@ -139,8 +140,6 @@ const BOOK_EVENTS = [
 
 const TICK_STALE_MS = 5000
 const REFRESH_THROTTLE_MS = 400
-
-type ActiveChartSide = 'INDEX' | 'CE' | 'PE'
 
 interface SLTarget {
   symbol: string
@@ -405,7 +404,9 @@ export default function MobileScalping() {
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (armedEntryPick) {
+      if (chainOpen) {
+        setChainOpen(false)
+      } else if (armedEntryPick) {
         setArmedEntryPick(null)
       } else if (drawTool) {
         setDrawTool(null)
@@ -419,7 +420,7 @@ export default function MobileScalping() {
       document.removeEventListener('fullscreenchange', onFsChange)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [maximizedPane, drawTool, armedEntryPick, exitFullscreenPane])
+  }, [maximizedPane, drawTool, armedEntryPick, chainOpen, exitFullscreenPane])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -1429,11 +1430,20 @@ export default function MobileScalping() {
     saveScalpFeedbackEnabled(on)
   }, [])
 
+  // In split view a maximized Spot chart still has an option selected underneath.
+  const visibleSide = maximizedPane === 'INDEX' ? 'INDEX' : activeSide
   const handleSelectSide = (side: ActiveChartSide) => {
-    setActiveSide(side)
-    if (side === 'INDEX' && layoutMode !== 'single') {
+    setChainOpen(false)
+    if (side === visibleSide) return
+    setDrawTool(null)
+    setArmedEntryPick(null)
+    if (maximizedPane) {
+      setMaximizedPane(side === 'INDEX' ? 'INDEX' : 'OPTION')
+      if (side === 'INDEX' && layoutMode === 'split') return
+    } else if (side === 'INDEX') {
       setLayoutMode('single')
     }
+    setActiveSide(side)
   }
 
   const handleCycleLayout = () => {
@@ -1498,7 +1508,11 @@ export default function MobileScalping() {
     <button
       type="button"
       className="mc-symbol"
-      onClick={() => openConfig()}
+      data-long={underlying.length > 6 || undefined}
+      onClick={() => {
+        setChainOpen(false)
+        openConfig()
+      }}
       aria-label={`${underlying} ${expiry} ${product}, instrument settings and timeframe, feed ${feed}`}
       title={`${underlying} · ${expiry} · ${product} · ${sandbox ? 'Sandbox' : 'Live'} · Feed: ${feed}`}
     >
@@ -1511,6 +1525,14 @@ export default function MobileScalping() {
       <ChevronDown size={11} className="shrink-0" />
     </button>
   )
+  const chartSwitch = (
+    <MobileChartSwitch
+      active={visibleSide}
+      onSelect={handleSelectSide}
+      chainOpen={chainOpen}
+      onToggleChain={() => setChainOpen((open) => !open)}
+    />
+  )
   const toolsButton = (
     <button
       type="button"
@@ -1518,7 +1540,10 @@ export default function MobileScalping() {
       aria-label="Chart tools"
       aria-haspopup="dialog"
       aria-expanded={toolsOpen}
-      onClick={() => setToolsOpen(true)}
+      onClick={() => {
+        setChainOpen(false)
+        setToolsOpen(true)
+      }}
     >
       <Ellipsis size={16} />
     </button>
@@ -1538,8 +1563,13 @@ export default function MobileScalping() {
         >
           {chainOpen && (
             <section
+              id="mobile-option-chain"
               aria-label="Option chain strike and LTP"
-              className="absolute inset-x-1.5 top-9 z-20 flex max-h-[72%] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#181C22] shadow-2xl"
+              className={`flex max-h-[72%] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#181C22] shadow-2xl ${
+                maximizedPane
+                  ? 'fixed inset-x-1.5 top-[calc(env(safe-area-inset-top)+38px)] z-[60]'
+                  : 'absolute inset-x-1.5 top-9 z-20'
+              }`}
             >
               <div className="grid grid-cols-3 items-center border-b border-[#2D3137] bg-[#1C2026] px-1 py-1 text-center">
                 <span className="text-[11px] font-semibold text-[#4EDEA3]">CALL LTP</span>
@@ -1584,8 +1614,7 @@ export default function MobileScalping() {
                         aria-label={`Select ${r.strike} CE`}
                         onClick={() => {
                           setCeStrike(String(r.strike))
-                          setActiveSide('CE')
-                          setChainOpen(false)
+                          handleSelectSide('CE')
                         }}
                         className={`py-2 font-mono text-xs tabular-nums transition-colors ${
                           isSelectedCe
@@ -1608,8 +1637,7 @@ export default function MobileScalping() {
                         aria-label={`Select ${r.strike} PE`}
                         onClick={() => {
                           setPeStrike(String(r.strike))
-                          setActiveSide('PE')
-                          setChainOpen(false)
+                          handleSelectSide('PE')
                         }}
                         className={`py-2 font-mono text-xs tabular-nums transition-colors ${
                           isSelectedPe
@@ -1637,6 +1665,7 @@ export default function MobileScalping() {
                 <div className="mc-overlay mc-top">
                   <div className="mc-controls">
                     {instrumentButton}
+                    {chartSwitch}
                     {toolsButton}
                   </div>
                 </div>
@@ -1655,10 +1684,17 @@ export default function MobileScalping() {
                       }`
                 }
               >
-                {maximizedPane !== 'INDEX' && (
+                {!maximizedPane && (
                   <div className="mc-overlay mc-top">
-                    <div className="mc-controls" data-chart-controls="spot">
+                    <div
+                      className="mc-controls"
+                      data-chart-controls="spot"
+                      data-alerts={
+                        activeSpotEntries.length + activeSpotTriggerItems.length > 0 || undefined
+                      }
+                    >
                       {instrumentButton}
+                      {chartSwitch}
                       {underlyingTick?.ltp != null && (
                         <span className="mc-quote">
                           {underlyingTick.ltp.toFixed(spotDec)}
@@ -1710,49 +1746,54 @@ export default function MobileScalping() {
                 )}
                 <div className="relative flex-1 min-h-0">
                   {maximizedPane === 'INDEX' && (
-                    <ChartDrawToolbar
-                      title={underlying || 'INDEX'}
-                      ltpText={
-                        underlyingTick?.ltp != null
-                          ? underlyingTick.ltp.toFixed(spotDec)
-                          : undefined
-                      }
-                      activeTool={drawTool}
-                      onSelectTool={(t) => {
-                        setArmedEntryPick(null)
-                        setDrawTool(t)
-                      }}
-                      onUndo={() => indexDrawApiRef.current?.undo()}
-                      onClearDrawings={() => indexDrawApiRef.current?.clearAll()}
-                      onExitMaximize={exitFullscreenPane}
-                      compact
-                      isIndexPane
-                      armedEntryOption={armedEntryPick?.optionType ?? null}
-                      onToggleArmEntry={(opt) => {
-                        setDrawTool(null)
-                        setArmedEntryPick((cur) =>
-                          cur?.optionType === opt ? null : { optionType: opt, slPts: 25, tpPts: 50 }
-                        )
-                      }}
-                      onOpenEntryDialog={() => {
-                        if (riskLocked) {
-                          showToast.error(
-                            `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
-                            'orders'
-                          )
-                          return
+                    <div className="mc-full">
+                      <div className="mc-controls">{chartSwitch}</div>
+                      <ChartDrawToolbar
+                        title={underlying || 'INDEX'}
+                        ltpText={
+                          underlyingTick?.ltp != null
+                            ? underlyingTick.ltp.toFixed(spotDec)
+                            : undefined
                         }
-                        setSpotEntryOpen(true)
-                      }}
-                      onOpenSpotTriggers={() => setIndexTriggerOpen(true)}
-                      hasOpenPositions={openPositionsCount > 0}
-                      pendingEntriesCount={activeSpotEntries.length}
-                      activeSpotTriggersCount={activeSpotTriggerItems.length}
-                      showIndexLevels={showIndexLevels}
-                      onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
-                      showOiProfile={showOiProfile}
-                      onToggleOiProfile={() => setShowOiProfile((v) => !v)}
-                    />
+                        activeTool={drawTool}
+                        onSelectTool={(t) => {
+                          setArmedEntryPick(null)
+                          setDrawTool(t)
+                        }}
+                        onUndo={() => indexDrawApiRef.current?.undo()}
+                        onClearDrawings={() => indexDrawApiRef.current?.clearAll()}
+                        onExitMaximize={exitFullscreenPane}
+                        compact
+                        isIndexPane
+                        armedEntryOption={armedEntryPick?.optionType ?? null}
+                        onToggleArmEntry={(opt) => {
+                          setDrawTool(null)
+                          setArmedEntryPick((cur) =>
+                            cur?.optionType === opt
+                              ? null
+                              : { optionType: opt, slPts: 25, tpPts: 50 }
+                          )
+                        }}
+                        onOpenEntryDialog={() => {
+                          if (riskLocked) {
+                            showToast.error(
+                              `Account locked for today: ${riskLockReason || 'Daily risk limit reached'}`,
+                              'orders'
+                            )
+                            return
+                          }
+                          setSpotEntryOpen(true)
+                        }}
+                        onOpenSpotTriggers={() => setIndexTriggerOpen(true)}
+                        hasOpenPositions={openPositionsCount > 0}
+                        pendingEntriesCount={activeSpotEntries.length}
+                        activeSpotTriggersCount={activeSpotTriggerItems.length}
+                        showIndexLevels={showIndexLevels}
+                        onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
+                        showOiProfile={showOiProfile}
+                        onToggleOiProfile={() => setShowOiProfile((v) => !v)}
+                      />
+                    </div>
                   )}
                   {maximizedPane === 'INDEX' && !isLandscape && (
                     <div className="pointer-events-none absolute bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#2D3137] bg-[#10141A]/85 px-2.5 py-0.5 font-mono text-[10px] text-[#86948A] backdrop-blur-sm">
@@ -1826,7 +1867,7 @@ export default function MobileScalping() {
                       } ${splitMode ? 'flex-[58] landscape:flex-none' : 'flex-1'}`
                 }
               >
-                {maximizedPane !== 'OPTION' && (
+                {!maximizedPane && (
                   <div className={showIndexChart ? 'mc-overlay' : 'mc-overlay mc-top'}>
                     <div
                       className="mc-controls mc-option"
@@ -1835,6 +1876,7 @@ export default function MobileScalping() {
                       data-combined={!showIndexChart || undefined}
                     >
                       {!showIndexChart && instrumentButton}
+                      {!showIndexChart && chartSwitch}
                       <div className="mc-stepper">
                         <button
                           type="button"
@@ -1847,7 +1889,7 @@ export default function MobileScalping() {
                         <MobileStrikeButton
                           side={activeOptSide}
                           strike={activeOptLeg?.strike}
-                          onFlip={() => setActiveSide(activeOptSide === 'CE' ? 'PE' : 'CE')}
+                          onFlip={() => handleSelectSide(activeOptSide === 'CE' ? 'PE' : 'CE')}
                           onOpenChain={() => setChainOpen(true)}
                         />
                         <button
@@ -1863,6 +1905,7 @@ export default function MobileScalping() {
                         type="button"
                         onClick={snapActiveToAtm}
                         disabled={chainResp?.atm_strike == null}
+                        className="mc-atm"
                         title="Snap to ATM"
                       >
                         ATM
@@ -1877,7 +1920,7 @@ export default function MobileScalping() {
                               activeOptPos?.product as ScalpingProduct | undefined
                             )
                           }
-                          className={activeOptEffectiveSL ? 'text-[#FFB4AB]' : ''}
+                          className={activeOptEffectiveSL ? 'mc-sl text-[#FFB4AB]' : 'mc-sl'}
                         >
                           <span className="mc-stop">{formatSLBadge(activeOptEffectiveSL)}</span>
                           <span className="mc-stop-short">SL</span>
@@ -1906,21 +1949,24 @@ export default function MobileScalping() {
                 )}
                 <div className="relative flex-1 min-h-0">
                   {maximizedPane === 'OPTION' && (
-                    <ChartDrawToolbar
-                      title={`${activeOptLeg?.strike ?? ''} ${activeOptSide}`}
-                      ltpText={
-                        activeOptTick?.ltp != null ? activeOptTick.ltp.toFixed(optDec) : undefined
-                      }
-                      activeTool={drawTool}
-                      onSelectTool={(t) => {
-                        setArmedEntryPick(null)
-                        setDrawTool(t)
-                      }}
-                      onUndo={() => optionDrawApiRef.current?.undo()}
-                      onClearDrawings={() => optionDrawApiRef.current?.clearAll()}
-                      onExitMaximize={exitFullscreenPane}
-                      compact
-                    />
+                    <div className="mc-full">
+                      <div className="mc-controls">{chartSwitch}</div>
+                      <ChartDrawToolbar
+                        title={`${activeOptLeg?.strike ?? ''} ${activeOptSide}`}
+                        ltpText={
+                          activeOptTick?.ltp != null ? activeOptTick.ltp.toFixed(optDec) : undefined
+                        }
+                        activeTool={drawTool}
+                        onSelectTool={(t) => {
+                          setArmedEntryPick(null)
+                          setDrawTool(t)
+                        }}
+                        onUndo={() => optionDrawApiRef.current?.undo()}
+                        onClearDrawings={() => optionDrawApiRef.current?.clearAll()}
+                        onExitMaximize={exitFullscreenPane}
+                        compact
+                      />
+                    </div>
                   )}
                   {maximizedPane === 'OPTION' && !isLandscape && (
                     <div className="pointer-events-none absolute bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#2D3137] bg-[#10141A]/85 px-2.5 py-0.5 font-mono text-[10px] text-[#86948A] backdrop-blur-sm">
@@ -2150,22 +2196,6 @@ export default function MobileScalping() {
                   theme={chartTheme}
                   onToggle={withToolsClosed(handleCycleLayout)}
                 />
-                <div className="ms-row">
-                  <Layers aria-hidden="true" />
-                  <span className="flex-1">Chart</span>
-                  <fieldset className="ms-segments" aria-label="Active chart">
-                    {(['INDEX', 'CE', 'PE'] as const).map((side) => (
-                      <button
-                        type="button"
-                        key={side}
-                        aria-pressed={side === activeSide}
-                        onClick={withToolsClosed(() => handleSelectSide(side))}
-                      >
-                        {side === 'INDEX' ? 'Spot' : side}
-                      </button>
-                    ))}
-                  </fieldset>
-                </div>
                 <div className="ms-row">
                   <Clock3 aria-hidden="true" />
                   <span className="flex-1">Timeframe</span>

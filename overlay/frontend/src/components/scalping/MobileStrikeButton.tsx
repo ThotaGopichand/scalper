@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type PointerEvent } from 'react'
+import { type PointerEvent, useCallback, useEffect, useRef } from 'react'
 import type { OptionType } from '@/types/scalping'
 
 interface MobileStrikeButtonProps {
@@ -76,7 +76,8 @@ export function MobileStrikeButton({ side, strike, onFlip, onOpenChain }: Mobile
       }}
       className={`h-7 touch-none select-none whitespace-nowrap rounded bg-transparent px-1 font-mono text-[11px] font-bold active:bg-white/10 [-webkit-touch-callout:none] ${side === 'CE' ? 'text-[#4EDEA3]' : 'text-[#93C5FD]'}`}
     >
-      {strike ?? '—'} {side}
+      {strike ?? '—'}
+      <span className="mc-strike-side">&nbsp;{side}</span>
     </button>
   )
 }

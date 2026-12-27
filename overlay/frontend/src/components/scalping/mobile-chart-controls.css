@@ -98,14 +98,93 @@
   background: rgb(182 203 224 / 22%);
 }
 
-.mc-quote {
+/* The switch stays at the same end of the bar while the chart changes. */
+.mc-sides {
+  display: flex;
+  flex: none;
+  margin-inline: 2px;
+  align-items: center;
+  background: #0b141e;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px #aacfee18;
+}
+.mc-controls .mc-sides button {
+  min-width: 30px;
+  min-height: 24px;
+  padding-inline: 6px;
+  color: #adc0d0;
+  font: 600 11px / 1 var(--font-sans, sans-serif);
+  border-radius: 6px;
+}
+.mc-sides button[aria-pressed="true"] {
+  background: #344759;
+  color: #f2f8ff;
+}
+.mc-sides button[data-side="CE"][aria-pressed="true"] {
+  background: #164538;
+  color: #77f0c2;
+}
+.mc-sides button[data-side="PE"][aria-pressed="true"] {
+  background: #1d3d68;
+  color: #a8d2ff;
+}
+.mc-controls .mc-chain {
+  gap: 3px;
+  min-width: 28px;
+  min-height: 24px;
+  color: #c4dff4;
+  background: #91c6fa14;
+  box-shadow: inset 0 0 0 1px #91c6fa29;
+  font: 600 11px / 1 var(--font-sans, sans-serif);
+  border-radius: 6px;
+}
+.mc-chain[aria-expanded="true"] {
+  background: #295477;
+  color: white;
+}
+.mc-chain abbr {
+  text-decoration: none;
+  display: none;
+}
+.mc-full {
+  position: absolute;
+  inset: 4px 6px auto;
+  z-index: 30;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-  margin-inline: 6px auto;
-  padding-left: 10px;
-  border-left: 1px solid #ffffff24;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+  container-type: inline-size;
+}
+.mc-full .mc-controls {
+  flex: none;
+  min-height: 28px;
+  background: #10141ae6;
+  border-radius: 6px;
+}
+/* Keep the drawing toolbar scrollable without ever scrolling the chart selector. */
+.mc-full > :last-child {
+  position: static;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mc-full > :last-child > div:last-child {
+  position: sticky;
+  right: 0;
+  background: #10141a;
+  box-shadow: -4px 0 4px #10141a;
+}
+.mc-quote {
+  container: quote / inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 64px;
+  gap: 6px;
   font-size: 12px;
   color: #e3edf8;
   white-space: nowrap;
@@ -113,19 +192,15 @@
 .mc-quote span {
   font-size: 11px;
 }
-.mc-top .mc-stepper {
-  margin-left: auto;
-}
-@container (max-width: 320px) {
+@container quote (max-width: 117px) {
   .mc-quote span {
     display: none;
   }
 }
-@container (max-width: 255px) {
-  .mc-quote {
-    display: none;
-  }
+.mc-top .mc-stepper {
+  margin-left: auto;
 }
+
 .mc-controls .mc-position {
   flex-direction: column;
   gap: 1px;
@@ -143,7 +218,7 @@
 
 /* The chart's editable target/stop labels are on the left edge of an open leg. */
 .mc-option[data-position="true"]:not([data-combined="true"]) {
-  max-width: max(125px, calc(100% - 120px));
+  max-width: min(100%, max(150px, calc(100% - 120px)));
   justify-self: end;
   justify-content: flex-end;
 }
@@ -163,46 +238,130 @@
     display: block;
   }
 }
-@container (max-width: 343px) {
-  .mc-controls button {
-    padding-inline: 3px;
-    min-width: 20px;
-  }
-}
-@container (max-width: 356px) {
+/* Keep the switch, strike and menu in the same 28px bar on small phones. */
+@container (max-width: 550px) {
   .mc-controls .mc-symbol {
     gap: 3px;
   }
+  .mc-symbol svg,
+  .mc-top .mc-strike-side,
+  .mc-top .mc-stop,
+  .mc-top .mc-position {
+    display: none;
+  }
+  .mc-top .mc-stop-short {
+    display: block;
+  }
+  .mc-controls .mc-tools {
+    min-width: 28px;
+    padding-left: 6px;
+  }
+}
+@container (max-width: 450px) {
+  .mc-top .mc-controls {
+    padding-inline: 3px;
+    gap: 1px;
+  }
+  .mc-controls .mc-sides button {
+    min-width: 27px;
+    padding-inline: 5px;
+  }
+  .mc-chain svg {
+    display: none;
+  }
+  .mc-top .mc-stepper button,
+  .mc-top .mc-timeframe,
+  .mc-top .mc-atm {
+    padding-inline: 2px;
+  }
+  .mc-top .mc-stepper button {
+    min-width: 20px;
+  }
+  .mc-symbol[data-long] strong {
+    font: 700 11px / 1 var(--font-sans, sans-serif);
+    letter-spacing: -0.035em;
+  }
+}
+@container (max-width: 416px) {
+  .mc-top .mc-controls button:not(.mc-chain, [data-side]) {
+    padding-inline: 2px;
+  }
+  .mc-top .mc-tools {
+    min-width: 24px;
+  }
+  .mc-controls[data-combined] .mc-symbol[data-long] .mc-timeframe {
+    display: none;
+  }
+}
+@container (max-width: 369px) {
   .mc-symbol strong {
     font-size: 11px;
     letter-spacing: 0;
   }
-  .mc-timeframe {
-    padding-inline: 2px;
-  }
-  .mc-symbol svg {
+  .mc-chain span,
+  .mc-controls[data-alerts] .mc-quote {
     display: none;
   }
-  .mc-controls .mc-tools {
-    min-width: 26px;
-    padding-left: 6px;
+  .mc-chain abbr {
+    display: inline;
   }
-}
-/* Keep BANKNIFTY and a 15m interval legible beside the strike on 320px phones. */
-@container (max-width: 310px) {
-  .mc-controls[data-combined="true"] {
+  .mc-top .mc-controls {
     gap: 0;
     padding-inline: 2px;
   }
-  .mc-controls[data-combined="true"] button:not(.mc-tools) {
+  .mc-controls .mc-sides button {
+    min-width: 24px;
+    padding-inline: 3px;
+  }
+  .mc-controls .mc-chain {
+    min-width: 25px;
+  }
+  .mc-quote {
+    min-width: 56px;
+    font-size: 11px;
+  }
+}
+@container (max-width: 339px) {
+  .mc-top .mc-controls .mc-stepper button {
+    min-width: 18px;
     padding-inline: 1px;
   }
-  .mc-controls[data-combined="true"] strong {
+  .mc-top .mc-controls .mc-stepper button:nth-child(2) {
+    font-size: 10px;
+  }
+  .mc-top .mc-controls button:is(.mc-atm, .mc-sl) {
+    min-width: 18px;
+    padding-inline: 1px;
+  }
+  .mc-controls[data-combined] .mc-timeframe,
+  .mc-controls[data-combined] .mc-symbol[data-long] > span:first-child {
+    display: none;
+  }
+  .mc-controls[data-combined] .mc-symbol[data-long] strong {
     font-size: 10px;
   }
 }
-@container (max-width: 245px) {
+@container (max-width: 303px) {
+  .mc-controls:has(.mc-chain) .mc-quote {
+    display: none;
+  }
+  .mc-controls .mc-symbol {
+    margin-right: auto;
+  }
+}
+@container (max-width: 234px) {
+  .mc-timeframe,
+  .mc-quote,
+  .mc-symbol > span:first-child {
+    display: none;
+  }
+}
+@container (max-width: 269px) {
   .mc-option[data-position="true"]:not([data-combined="true"]) {
     margin-top: 32px;
+  }
+  .mc-option:not([data-combined]) button {
+    min-width: 18px;
+    padding-inline: 2px;
   }
 }
