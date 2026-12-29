@@ -1760,17 +1760,25 @@ export default function MobileScalping() {
                           <small>{activeSpotEntries.length}</small>
                         </button>
                       )}
-                      {activeSpotTriggerItems.length > 0 && (
+                      {(activeSpotTriggerItems.length > 0 || openPositionsCount > 0) && (
                         <button
                           type="button"
                           onClick={() => setIndexTriggerOpen(true)}
                           disabled={!underlyingSym || openPositionsCount === 0}
                           aria-label="Spot SL/TP"
-                          title="Set Spot SL/TP for open positions"
-                          className="gap-1 text-[#4EDEA3]"
+                          title={
+                            activeSpotTriggerItems.length > 0
+                              ? 'Spot SL/TP active — tap to adjust'
+                              : 'Set Spot SL/TP for open positions'
+                          }
+                          className={`gap-1 ${
+                            activeSpotTriggerItems.length > 0 ? 'text-[#4EDEA3]' : 'text-[#FFB95F]'
+                          }`}
                         >
                           <Shield size={13} />
-                          <small>{activeSpotTriggerItems.length}</small>
+                          {activeSpotTriggerItems.length > 0 && (
+                            <small>{activeSpotTriggerItems.length}</small>
+                          )}
                         </button>
                       )}
                       {toolsButton}
@@ -2068,18 +2076,6 @@ export default function MobileScalping() {
               <button
                 type="button"
                 disabled={
-                  !ceLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
-                }
-                onClick={() => void submitOrder(ceLeg, 'BUY')}
-                className="flex-1 truncate rounded bg-[#10B981] px-1.5 py-1.5 text-xs font-bold text-[#002113] active:scale-95 disabled:opacity-50"
-              >
-                ↑ {ceStrike || '—'} CE
-              </button>
-              <button
-                type="button"
-                disabled={
                   !peLeg ||
                   riskLocked ||
                   pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
@@ -2088,6 +2084,18 @@ export default function MobileScalping() {
                 className="flex-1 truncate rounded bg-[#17479B] px-1.5 py-1.5 text-xs font-bold text-[#E6F2FF] active:scale-95 disabled:opacity-50"
               >
                 → {peStrike || '—'} PE
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !ceLeg ||
+                  riskLocked ||
+                  pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
+                }
+                onClick={() => void submitOrder(ceLeg, 'BUY')}
+                className="flex-1 truncate rounded bg-[#10B981] px-1.5 py-1.5 text-xs font-bold text-[#002113] active:scale-95 disabled:opacity-50"
+              >
+                ↑ {ceStrike || '—'} CE
               </button>
               <button
                 type="button"
@@ -2152,31 +2160,8 @@ export default function MobileScalping() {
                 </div>
               </div>
 
-              {/* Row 2 (or Bottom of Landscape Rail): Buy Call + Buy Put with Live Cost */}
+              {/* Row 2 (or Bottom of Landscape Rail): Buy Put (left) + Buy Call (right) with Live Cost */}
               <div className="grid grid-cols-2 gap-1.5 landscape:grid-cols-1">
-                <div className="flex flex-col items-center gap-0.5">
-                  <button
-                    type="button"
-                    disabled={
-                      !ceLeg ||
-                      riskLocked ||
-                      pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
-                    }
-                    onClick={() => void submitOrder(ceLeg, 'BUY')}
-                    className="w-full rounded bg-[#10B981] py-2 text-xs font-bold text-[#002113] transition-transform hover:bg-[#4EDEA3] active:scale-95 disabled:opacity-50 sm:text-sm"
-                  >
-                    ↑ Buy {ceStrike || '—'} CE
-                  </button>
-                  <CostEstimate
-                    symbol={ceLeg?.symbol}
-                    exchange={ceLeg?.exchange}
-                    qty={ceQty}
-                    switchKey={`${activeSide}:${underlying}:${ceStrike}:${expiry}`}
-                    decimals={0}
-                    className="text-[11px]"
-                  />
-                </div>
-
                 <div className="flex flex-col items-center gap-0.5">
                   <button
                     type="button"
@@ -2195,6 +2180,29 @@ export default function MobileScalping() {
                     exchange={peLeg?.exchange}
                     qty={peQty}
                     switchKey={`${activeSide}:${underlying}:${peStrike}:${expiry}`}
+                    decimals={0}
+                    className="text-[11px]"
+                  />
+                </div>
+
+                <div className="flex flex-col items-center gap-0.5">
+                  <button
+                    type="button"
+                    disabled={
+                      !ceLeg ||
+                      riskLocked ||
+                      pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
+                    }
+                    onClick={() => void submitOrder(ceLeg, 'BUY')}
+                    className="w-full rounded bg-[#10B981] py-2 text-xs font-bold text-[#002113] transition-transform hover:bg-[#4EDEA3] active:scale-95 disabled:opacity-50 sm:text-sm"
+                  >
+                    ↑ Buy {ceStrike || '—'} CE
+                  </button>
+                  <CostEstimate
+                    symbol={ceLeg?.symbol}
+                    exchange={ceLeg?.exchange}
+                    qty={ceQty}
+                    switchKey={`${activeSide}:${underlying}:${ceStrike}:${expiry}`}
                     decimals={0}
                     className="text-[11px]"
                   />

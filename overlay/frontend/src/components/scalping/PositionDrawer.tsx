@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { DailyJournal } from '@/components/scalping/DailyJournal'
 import {
   buildTradeSessions,
   computeSessionScorecard,
@@ -70,7 +71,7 @@ export interface CapitalBuyLeg {
   isFutures?: boolean
 }
 
-export type DrawerTab = 'positions' | 'orders' | 'trades' | 'capital'
+export type DrawerTab = 'positions' | 'orders' | 'trades' | 'journal' | 'capital'
 type OrdersFilter = 'all' | 'complete' | 'issues'
 type TradesView = 'trades' | 'summary' | 'fills'
 
@@ -290,7 +291,11 @@ export function PositionDrawer({
   )
   const sortedOrders = sortOrdersByTimeDesc(orders)
   const sortedFills = sortOrdersByTimeDesc(trades)
-  const tradeSessions = buildTradeSessions(trades, positionRows)
+  // Sessions carry per-trade estimated charges + netPnl so the scorecard and
+  // journal judge every round trip on net P&L (after estimated charges).
+  const tradeSessions = buildTradeSessions(trades, positionRows, {
+    brokeragePerOrder: brokerageRate,
+  })
   const scorecard = computeSessionScorecard(tradeSessions)
   const completeOrdersCount = sortedOrders.filter(
     (o) => normalizeOrderCategory(o.order_status) === 'complete'
@@ -400,7 +405,7 @@ export function PositionDrawer({
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
+        <div className="grid grid-cols-5 gap-1 border-b border-[#2D3137] bg-[#10141A] p-1.5">
           <button
             type="button"
             onClick={() => selectTab('positions')}
@@ -433,6 +438,17 @@ export function PositionDrawer({
             }`}
           >
             Trades ({tradeSessions.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => selectTab('journal')}
+            className={`rounded px-1 py-1 text-[11px] font-semibold transition-colors ${
+              tab === 'journal'
+                ? 'bg-[#262A31] text-[#4EDEA3]'
+                : 'text-[#86948A] hover:text-[#DFE2EB]'
+            }`}
+          >
+            Journal
           </button>
           <button
             type="button"
@@ -793,7 +809,11 @@ export function PositionDrawer({
                   <div>
                     <div
                       className="text-[#86948A]"
-                      title="Best closed-trade P&L before charges"
+                      title={
+                        scorecard.basis === 'net'
+                          ? 'Best closed-trade net P&L after estimated charges'
+                          : 'Best closed-trade P&L before charges'
+                      }
                     >
                       Best
                     </div>
@@ -804,9 +824,13 @@ export function PositionDrawer({
                   <div className="text-right">
                     <div
                       className="text-[#86948A]"
-                      title="Closed-trade P&L before brokerage and statutory charges"
+                      title={
+                        scorecard.basis === 'net'
+                          ? 'Closed-trade P&L after estimated brokerage and statutory charges'
+                          : 'Closed-trade P&L before brokerage and statutory charges'
+                      }
                     >
-                      Gross P&amp;L
+                      {scorecard.basis === 'net' ? 'Net P&L (est.)' : 'Gross P&L'}
                     </div>
                     <div
                       className={`font-semibold tabular-nums ${
@@ -824,7 +848,10 @@ export function PositionDrawer({
                   tradeSessions.map((s) => {
                     const dec = priceDecimals(s.exchange)
                     const parsed = parseContractLabel(s.symbol)
-                    const isUp = s.totalPnl >= 0
+                    // Net P&L (after this trade's estimated charges) is the
+                    // headline; gross + charges stay visible underneath.
+                    const tradeNet = s.netPnl !== null ? s.netPnl : s.totalPnl
+                    const isUp = tradeNet >= 0
                     const startStr = formatShortTime(s.startTimestamp)
                     const endStr = formatShortTime(s.endTimestamp)
                     const timeSpan =
@@ -875,9 +902,20 @@ export function PositionDrawer({
                               className={`font-mono text-xs font-bold tabular-nums ${
                                 isUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
                               }`}
+                              title={
+                                s.charges
+                                  ? `Net ${formatInrSigned(tradeNet)} = Gross ${formatInrSigned(s.totalPnl)} minus estimated charges ${formatInr(s.charges.totalCharges)}`
+                                  : undefined
+                              }
                             >
-                              {formatInrSigned(s.totalPnl)}
+                              {formatInrSigned(tradeNet)}
                             </div>
+                            {s.charges ? (
+                              <div className="font-mono text-[10px] text-[#86948A] tabular-nums">
+                                Gross {formatInrSigned(s.totalPnl)} · Chg{' '}
+                                {formatInr(s.charges.totalCharges)}
+                              </div>
+                            ) : null}
                             {s.spreadPts !== null && (
                               <div
                                 className={`font-mono text-[10px] tabular-nums ${
@@ -1047,6 +1085,17 @@ export function PositionDrawer({
                 <div className="py-10 text-center text-xs text-[#86948A]">No fills today</div>
               )}
             </>
+          )}
+
+          {/* JOURNAL TAB (Daily net-P&L snapshot + notes, persisted server-side) */}
+          {tab === 'journal' && (
+            <DailyJournal
+              netMtm={netMtm}
+              scorecard={scorecard}
+              tradeSessions={tradeSessions}
+              appMode={appMode}
+              brokerName={brokerName}
+            />
           )}
 
           {/* CAPITAL & CHARGES TAB */}

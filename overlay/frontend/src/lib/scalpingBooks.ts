@@ -2,6 +2,11 @@
  * Pure sorting and round-trip trade reconstruction helpers for the Scalping
  * Positions & Books drawer (Orders time sort + per-trade round-trip splitting).
  */
+import {
+  type BrokerageRate,
+  type ChargesBreakdown,
+  computeScalpingCharges,
+} from '@/lib/scalpingCharges'
 import type { ScalpingPositionRow } from '@/types/scalping'
 
 export interface BookOrderLike {
@@ -46,6 +51,12 @@ export interface TradeSessionRow {
   endTimestamp?: string
   sortMs: number
   fillsCount: number
+  /** Raw fills that made up this round trip (in time order). */
+  fills: BookTradeLike[]
+  /** Estimated charges for this session's own fills (null when no brokerage rate given). */
+  charges: ChargesBreakdown | null
+  /** totalPnl minus `charges.totalCharges` (null when no brokerage rate given). */
+  netPnl: number | null
 }
 
 const MONTHS: Record<string, number> = {
@@ -165,6 +176,15 @@ export function sortTradesByTimeAsc<T extends { timestamp?: string; orderid: str
   })
 }
 
+export interface BuildTradeSessionsOptions {
+  /**
+   * Brokerage per executed order. When provided, every session also carries the
+   * estimated charges for its own fills plus a netPnl (totalPnl - charges), so
+   * win/loss statistics can be judged on net P&L instead of gross.
+   */
+  brokeragePerOrder?: BrokerageRate
+}
+
 /**
  * Reconstruct individual round-trip trades (entry -> scale -> flat = 1 trade)
  * from today's execution fills so taking 3 trades on the same option strike
@@ -172,7 +192,8 @@ export function sortTradesByTimeAsc<T extends { timestamp?: string; orderid: str
  */
 export function buildTradeSessions(
   trades: readonly BookTradeLike[],
-  positionRows: readonly ScalpingPositionRow[]
+  positionRows: readonly ScalpingPositionRow[],
+  options: BuildTradeSessionsOptions = {}
 ): TradeSessionRow[] {
   const posByExact = new Map<string, ScalpingPositionRow>()
   const posBySym = new Map<string, ScalpingPositionRow>()
@@ -224,6 +245,7 @@ export function buildTradeSessions(
       startTs?: string
       endTs?: string
       fillsCount: number
+      fills: BookTradeLike[]
     }
 
     let cur: Accum | null = null
@@ -251,6 +273,17 @@ export function buildTradeSessions(
               : sellAvg - ltp
             : null
 
+      // Per-trade charge estimate from this session's own fills. A fill that
+      // flips the position across zero feeds two sessions, so its order's
+      // brokerage can be counted twice here (rare; only skews the estimate up).
+      // Carry-forward positions (fillsCount 0) get no estimate at all because
+      // their entry fills are not part of today's book.
+      const charges =
+        options.brokeragePerOrder !== undefined && acc.fills.length > 0
+          ? computeScalpingCharges(acc.fills, options.brokeragePerOrder)
+          : null
+      const netPnl = charges !== null ? totalPnl - charges.totalCharges : null
+
       const endMs = parseBookTimestampMs(acc.endTs)
       sessions.push({
         id: `${key}#${tradeIdx}`,
@@ -272,6 +305,9 @@ export function buildTradeSessions(
         endTimestamp: acc.endTs,
         sortMs: endMs,
         fillsCount: acc.fillsCount,
+        fills: acc.fills,
+        charges,
+        netPnl,
       })
     }
 
@@ -291,6 +327,7 @@ export function buildTradeSessions(
           startTs: f.timestamp,
           endTs: f.timestamp,
           fillsCount: 0,
+          fills: [],
         }
       }
       const signed = action === 'SELL' ? -qty : qty
@@ -312,6 +349,7 @@ export function buildTradeSessions(
         cur.netQty = 0
         cur.endTs = f.timestamp
         cur.fillsCount += 1
+        cur.fills.push(f)
         finalize(cur, false)
         cur = {
           side: action,
@@ -323,6 +361,7 @@ export function buildTradeSessions(
           startTs: f.timestamp,
           endTs: f.timestamp,
           fillsCount: 1,
+          fills: [f],
         }
         continue
       }
@@ -338,6 +377,7 @@ export function buildTradeSessions(
       }
       cur.endTs = f.timestamp
       cur.fillsCount += 1
+      cur.fills.push(f)
 
       if (cur.netQty === 0) {
         finalize(cur, false)
@@ -388,6 +428,10 @@ export function buildTradeSessions(
       ltp: r.ltp,
       sortMs: Date.now(),
       fillsCount: 0,
+      // Entry fills predate today's book, so no trustworthy charge estimate.
+      fills: [],
+      charges: null,
+      netPnl: null,
     })
   }
 
@@ -406,6 +450,11 @@ export interface SessionScorecard {
   netPnl: number
   bestTradePnl: number
   worstTradePnl: number
+  /**
+   * 'net' when at least one closed trade carries a charge estimate (P&L judged
+   * after estimated charges); 'gross' when falling back to raw trade P&L.
+   */
+  basis: 'net' | 'gross'
 }
 
 export function computeSessionScorecard(
@@ -421,19 +470,25 @@ export function computeSessionScorecard(
       netPnl: 0,
       bestTradePnl: 0,
       worstTradePnl: 0,
+      basis: 'gross',
     }
   }
+  // Net P&L (after estimated charges) decides wins/losses; sessions built
+  // without a brokerage rate fall back to gross trade P&L.
+  const pnl = (s: TradeSessionRow) => (s.netPnl !== null ? s.netPnl : s.totalPnl)
+  const basis: 'net' | 'gross' = closed.some((s) => s.netPnl !== null) ? 'net' : 'gross'
   let wins = 0
   let losses = 0
   let netPnl = 0
-  let bestTradePnl = closed[0].totalPnl
-  let worstTradePnl = closed[0].totalPnl
+  let bestTradePnl = pnl(closed[0])
+  let worstTradePnl = pnl(closed[0])
   for (const s of closed) {
-    if (s.totalPnl > 0) wins += 1
-    else if (s.totalPnl < 0) losses += 1
-    netPnl += s.totalPnl
-    if (s.totalPnl > bestTradePnl) bestTradePnl = s.totalPnl
-    if (s.totalPnl < worstTradePnl) worstTradePnl = s.totalPnl
+    const tradePnl = pnl(s)
+    if (tradePnl > 0) wins += 1
+    else if (tradePnl < 0) losses += 1
+    netPnl += tradePnl
+    if (tradePnl > bestTradePnl) bestTradePnl = tradePnl
+    if (tradePnl < worstTradePnl) worstTradePnl = tradePnl
   }
   const winRatePct = Math.round((wins / closed.length) * 100)
   return {
@@ -444,6 +499,7 @@ export function computeSessionScorecard(
     netPnl,
     bestTradePnl,
     worstTradePnl,
+    basis,
   }
 }
 

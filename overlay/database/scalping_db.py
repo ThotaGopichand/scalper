@@ -9,6 +9,7 @@ persists each active leg's SL config so it survives a page reload — keyed by
 - scoped_session registered in app.py teardown_appcontext for FD hygiene
 """
 
+import json
 import logging
 from datetime import datetime, timezone, timedelta
 
@@ -19,6 +20,7 @@ from sqlalchemy import (
     Float,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.exc import IntegrityError
@@ -183,6 +185,29 @@ class ScalpingDailyRiskState(Base):
     lock_reason = Column(String(255), nullable=True)
     locked_at = Column(DateTime(timezone=True), nullable=True)
     ignored_before_sec = Column(Float, nullable=False, default=0.0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ScalpingJournalDay(Base):
+    """One journal row per (IST trade date, mode) for the Daily Journal tab.
+
+    The terminal auto-saves the day's net-P&L stats snapshot (a JSON blob built
+    in the browser from the charge-validated books) plus free-form notes. The
+    snapshot and notes are upserted independently, so saving notes for a past
+    day never clobbers its stored snapshot and vice-versa.
+    """
+
+    __tablename__ = "scalping_journal_day"
+    __table_args__ = (
+        UniqueConstraint("trade_date", "mode", name="uq_scalping_journal_day"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    trade_date = Column(String(10), nullable=False)  # YYYY-MM-DD (IST)
+    mode = Column(String(10), nullable=False, default="analyze")
+    notes = Column(Text, nullable=True)
+    snapshot_json = Column(Text, nullable=True)  # day's net-P&L stats snapshot
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -992,3 +1017,104 @@ def unlock_daily_risk_state_admin(mode: str, trade_date: str | None = None) -> b
         logger.exception(f"Error admin-unlocking scalping risk state: {e}")
         db_session.rollback()
         return False
+
+
+def _journal_day_to_dict(row: "ScalpingJournalDay") -> dict:
+    snapshot = None
+    if row.snapshot_json:
+        try:
+            snapshot = json.loads(row.snapshot_json)
+        except (TypeError, ValueError):
+            snapshot = None
+    return {
+        "date": row.trade_date,
+        "mode": row.mode,
+        "notes": row.notes or "",
+        "snapshot": snapshot,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def upsert_journal_day(
+    mode: str,
+    trade_date: str,
+    notes: str | None = None,
+    snapshot_json: str | None = None,
+) -> dict | None:
+    """Create or update the journal row for (trade_date, mode).
+
+    Only the fields explicitly provided (not None) are written, so saving a
+    past day's notes never clobbers its stored snapshot and vice-versa.
+    """
+    try:
+        row = (
+            db_session.query(ScalpingJournalDay)
+            .filter_by(trade_date=trade_date, mode=mode)
+            .first()
+        )
+        if row is None:
+            row = ScalpingJournalDay(trade_date=trade_date, mode=mode)
+            db_session.add(row)
+        if notes is not None:
+            row.notes = notes
+        if snapshot_json is not None:
+            row.snapshot_json = snapshot_json
+        db_session.commit()
+        return _journal_day_to_dict(row)
+    except IntegrityError:
+        # Raced another request creating the same day: re-fetch and re-apply.
+        db_session.rollback()
+        try:
+            row = (
+                db_session.query(ScalpingJournalDay)
+                .filter_by(trade_date=trade_date, mode=mode)
+                .first()
+            )
+            if row is None:
+                return None
+            if notes is not None:
+                row.notes = notes
+            if snapshot_json is not None:
+                row.snapshot_json = snapshot_json
+            db_session.commit()
+            return _journal_day_to_dict(row)
+        except Exception as e:
+            logger.exception(f"Error upserting scalping journal day (retry): {e}")
+            db_session.rollback()
+            return None
+    except Exception as e:
+        logger.exception(f"Error upserting scalping journal day: {e}")
+        db_session.rollback()
+        return None
+
+
+def get_journal_day(mode: str, trade_date: str) -> dict | None:
+    """Return one journal day (snapshot + notes) for the mode, if saved."""
+    try:
+        row = (
+            db_session.query(ScalpingJournalDay)
+            .filter_by(trade_date=trade_date, mode=mode)
+            .first()
+        )
+        return _journal_day_to_dict(row) if row is not None else None
+    except Exception as e:
+        logger.exception(f"Error fetching scalping journal day: {e}")
+        db_session.rollback()
+        return None
+
+
+def list_journal_days(mode: str, limit: int = 60) -> list[dict]:
+    """Return recent journal days (newest first), scoped to the trading mode."""
+    try:
+        rows = (
+            db_session.query(ScalpingJournalDay)
+            .filter_by(mode=mode)
+            .order_by(ScalpingJournalDay.trade_date.desc())
+            .limit(max(1, min(int(limit), 366)))
+            .all()
+        )
+        return [_journal_day_to_dict(r) for r in rows]
+    except Exception as e:
+        logger.exception(f"Error listing scalping journal days: {e}")
+        db_session.rollback()
+        return []

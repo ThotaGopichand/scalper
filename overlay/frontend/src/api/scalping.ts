@@ -2,6 +2,9 @@ import type {
   ExpiryResponse,
   IndexEntriesResponse,
   IndexTriggersResponse,
+  JournalListResponse,
+  JournalSavePayload,
+  JournalSaveResponse,
   OIProfileResponse,
   OptionChainResponse,
   RiskGuardResponse,
@@ -234,6 +237,21 @@ export const scalpingApi = {
     const response = await webClient.get<OIProfileResponse>('/scalping/api/oi_profile', {
       params: { underlying, exchange, expiry, strike_count: strikeCount },
     })
+    return response.data
+  },
+
+  // Daily journal: recent days (auto-saved snapshots + notes), newest first.
+  getJournal: async (days = 60): Promise<JournalListResponse> => {
+    const response = await webClient.get<JournalListResponse>('/scalping/api/journal', {
+      params: { days },
+    })
+    return response.data
+  },
+
+  // Upsert one journal day. snapshot is only written for today (live stats);
+  // saving a past day's notes never clobbers its stored snapshot.
+  saveJournal: async (payload: JournalSavePayload): Promise<JournalSaveResponse> => {
+    const response = await webClient.post<JournalSaveResponse>('/scalping/api/journal', payload)
     return response.data
   },
 }

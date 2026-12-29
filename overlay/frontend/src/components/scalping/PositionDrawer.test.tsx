@@ -1,6 +1,15 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// The Journal tab fetches saved days through scalpingApi; keep the drawer
+// tests offline with a hermetic stub (only DailyJournal uses it here).
+vi.mock('@/api/scalping', () => ({
+  scalpingApi: {
+    getJournal: vi.fn().mockResolvedValue({ status: 'success', data: [] }),
+    saveJournal: vi.fn().mockResolvedValue({ status: 'success', data: null }),
+  },
+}))
 import {
   BROKERAGE_RATE_CHANGE_EVENT,
   type BrokerageRate,
@@ -421,8 +430,58 @@ describe('PositionDrawer formatting and tabs', () => {
     const scorecard = screen.getByLabelText('Session Scorecard')
     expect(scorecard.textContent).toContain('1W/0L')
     expect(scorecard.textContent).toContain('100%')
-    expect(scorecard.textContent).toContain('Gross P&L')
-    expect(scorecard.textContent).not.toContain('Net')
+    // Scorecard is judged on NET P&L: gross +₹650.00 minus ₹62.39 estimated
+    // charges (2 orders × ₹20 brokerage + statutory) = +₹587.61.
+    expect(scorecard.textContent).toContain('Net P&L (est.)')
+    expect(scorecard.textContent).toContain('+₹587.61')
+    expect(scorecard.textContent).not.toContain('Gross')
+  })
+
+  it('opens the Journal tab with today net P&L summary and notes', async () => {
+    const trades: DrawerTradeRow[] = [
+      {
+        orderid: 'B1',
+        symbol: 'NIFTY15DEC2625700PE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'BUY',
+        quantity: 65,
+        average_price: 90,
+        timestamp: '15-Dec-2026 09:20:00',
+      },
+      {
+        orderid: 'S1',
+        symbol: 'NIFTY15DEC2625700PE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'SELL',
+        quantity: 65,
+        average_price: 100,
+        timestamp: '15-Dec-2026 09:30:00',
+      },
+    ]
+
+    render(
+      <PositionDrawer
+        open
+        onClose={vi.fn()}
+        positionRows={[closedPeRow]}
+        orders={[]}
+        trades={trades}
+        netMtm={estimatedFromTrades(650, trades, 20)}
+        brokerName="journal-test-broker"
+        onCloseRow={vi.fn()}
+        onEditSL={vi.fn()}
+        onCancelAll={vi.fn()}
+        onCloseAll={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Journal' }))
+    expect(await screen.findByText('Daily Journal')).toBeTruthy()
+    expect(await screen.findByText('Net P&L (est.)')).toBeTruthy()
+    expect(screen.getAllByText('+₹587.61').length).toBeGreaterThan(0)
+    expect(screen.getByLabelText('Journal notes')).toBeTruthy()
   })
 
   it('renders Capital & Charges tab with margin left, max lots affordable, and 0/20 brokerage toggle', () => {

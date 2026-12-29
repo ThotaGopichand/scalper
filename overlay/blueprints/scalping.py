@@ -13,6 +13,7 @@ Order constants (docs/prompt/order-constants.md):
 - Action              : BUY, SELL
 """
 
+import json
 import math
 import re
 import threading
@@ -2109,3 +2110,77 @@ def get_risk_guard_route():
         auto_exit_on_daily_breach=True,
     )
     return jsonify({"status": "success", "data": state})
+
+
+# ── Daily Journal ─────────────────────────────────────────────────────────────
+# One auto-saved row per IST trade date (net-P&L stats snapshot + notes).
+
+_JOURNAL_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_JOURNAL_MAX_NOTES = 8000
+_JOURNAL_MAX_SNAPSHOT_JSON = 20000
+
+
+@scalping_bp.route("/scalping/api/journal", methods=["GET"])
+@check_session_validity
+def journal_list():
+    """Return recent journal days (auto-saved snapshots + notes), newest first."""
+    from database.scalping_db import list_journal_days
+
+    raw_days = request.args.get("days", "60")
+    try:
+        days = int(raw_days)
+    except ValueError:
+        days = 60
+    days = max(1, min(days, 120))
+    return jsonify(
+        {"status": "success", "data": list_journal_days(mode=_current_mode(), limit=days)}
+    )
+
+
+@scalping_bp.route("/scalping/api/journal", methods=["POST"])
+@check_session_validity
+def journal_save():
+    """Create or update one journal day (notes and/or the stats snapshot).
+
+    The client auto-saves today's snapshot alongside its notes; a past day is
+    only ever re-saved with notes, and the stored snapshot is preserved.
+    """
+    from database.scalping_db import upsert_journal_day
+
+    data = request.get_json(silent=True) or {}
+    trade_date = str(data.get("date") or "").strip()
+    if not _JOURNAL_DATE_RE.match(trade_date):
+        return jsonify({"status": "error", "message": "date must be YYYY-MM-DD"}), 400
+    if trade_date > datetime.now(IST).strftime("%Y-%m-%d"):
+        return jsonify({"status": "error", "message": "date cannot be in the future"}), 400
+
+    notes = data.get("notes")
+    if notes is not None and not isinstance(notes, str):
+        return jsonify({"status": "error", "message": "notes must be a string"}), 400
+    if notes is not None:
+        notes = notes[:_JOURNAL_MAX_NOTES]
+
+    snapshot = data.get("snapshot")
+    snapshot_json = None
+    if snapshot is not None:
+        if not isinstance(snapshot, dict):
+            return jsonify({"status": "error", "message": "snapshot must be an object"}), 400
+        try:
+            snapshot_json = json.dumps(snapshot)
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "message": "snapshot is not serializable"}), 400
+        if len(snapshot_json) > _JOURNAL_MAX_SNAPSHOT_JSON:
+            return jsonify({"status": "error", "message": "snapshot is too large"}), 400
+
+    if notes is None and snapshot_json is None:
+        return jsonify({"status": "error", "message": "nothing to save"}), 400
+
+    day = upsert_journal_day(
+        mode=_current_mode(),
+        trade_date=trade_date,
+        notes=notes,
+        snapshot_json=snapshot_json,
+    )
+    if day is None:
+        return jsonify({"status": "error", "message": "Failed to save journal day"}), 500
+    return jsonify({"status": "success", "data": day})

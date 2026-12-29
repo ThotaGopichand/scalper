@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { computeScalpingCharges } from '@/lib/scalpingCharges'
 import {
   buildTradeSessions,
   computeSessionScorecard,
@@ -279,5 +280,116 @@ describe('scalpingBooks', () => {
     })
     expect(scorecard.netPnl).toBeGreaterThan(0)
     expect(scorecard.bestTradePnl).toBeGreaterThan(0)
+  })
+
+  it('attaches per-trade estimated charges and netPnl when a brokerage rate is given', () => {
+    const fills = [
+      {
+        orderid: 'B1',
+        symbol: 'NIFTY15DEC2625700PE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'BUY',
+        quantity: 65,
+        average_price: 100,
+        timestamp: '15-Dec-2026 09:20:00',
+      },
+      {
+        orderid: 'S1',
+        symbol: 'NIFTY15DEC2625700PE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'SELL',
+        quantity: 65,
+        average_price: 110,
+        timestamp: '15-Dec-2026 09:30:00',
+      },
+    ]
+
+    const sessions = buildTradeSessions(fills, [], { brokeragePerOrder: 20 })
+    expect(sessions).toHaveLength(1)
+    const s = sessions[0]
+    expect(s.totalPnl).toBe(650)
+    expect(s.fills).toHaveLength(2)
+    expect(s.charges).not.toBeNull()
+    expect(s.charges?.executedOrders).toBe(2)
+    // Same charge engine as the daily estimate, applied to this trade's fills.
+    expect(s.charges?.totalCharges).toBe(computeScalpingCharges(fills, 20).totalCharges)
+    expect(s.netPnl).toBeCloseTo(s.totalPnl - (s.charges?.totalCharges ?? 0), 6)
+    expect(s.netPnl).toBeLessThan(s.totalPnl) // charges are strictly positive
+  })
+
+  it('judges win/loss on net P&L: a tiny gross winner becomes a net loser', () => {
+    const fills = [
+      {
+        orderid: 'B1',
+        symbol: 'NIFTY15DEC2626000CE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'BUY',
+        quantity: 1,
+        average_price: 100,
+        timestamp: '15-Dec-2026 09:20:00',
+      },
+      {
+        orderid: 'S1',
+        symbol: 'NIFTY15DEC2626000CE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'SELL',
+        quantity: 1,
+        average_price: 130,
+        timestamp: '15-Dec-2026 09:30:00',
+      },
+    ]
+
+    const sessions = buildTradeSessions(fills, [], { brokeragePerOrder: 20 })
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0].totalPnl).toBe(30) // gross +₹30 …
+    // … but 2 orders × ₹20 brokerage + statutory charges exceed the gross win.
+    const scorecard = computeSessionScorecard(sessions)
+    expect(scorecard.basis).toBe('net')
+    expect(scorecard.wins).toBe(0)
+    expect(scorecard.losses).toBe(1)
+    expect(scorecard.winRatePct).toBe(0)
+    expect(scorecard.netPnl).toBeLessThan(0)
+    expect(scorecard.bestTradePnl).toBe(scorecard.netPnl)
+    expect(scorecard.worstTradePnl).toBe(scorecard.netPnl)
+  })
+
+  it('falls back to gross basis when sessions carry no charge estimate', () => {
+    const fills = [
+      {
+        orderid: 'B1',
+        symbol: 'NIFTY15DEC2625700PE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'BUY',
+        quantity: 65,
+        average_price: 90,
+        timestamp: '15-Dec-2026 09:20:00',
+      },
+      {
+        orderid: 'S1',
+        symbol: 'NIFTY15DEC2625700PE',
+        exchange: 'NFO',
+        product: 'NRML',
+        action: 'SELL',
+        quantity: 65,
+        average_price: 100,
+        timestamp: '15-Dec-2026 09:30:00',
+      },
+    ]
+
+    const sessions = buildTradeSessions(fills, [])
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0].charges).toBeNull()
+    expect(sessions[0].netPnl).toBeNull()
+
+    const scorecard = computeSessionScorecard(sessions)
+    expect(scorecard.basis).toBe('gross')
+    expect(scorecard.wins).toBe(1)
+    expect(scorecard.losses).toBe(0)
+    expect(scorecard.netPnl).toBe(sessions[0].totalPnl)
   })
 })

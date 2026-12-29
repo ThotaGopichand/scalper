@@ -224,3 +224,64 @@ export interface ScalpingPositionRow {
   sellQty: number
   sellAvg: number
 }
+
+// -- Daily Journal ------------------------------------------------------------
+// One journal row per IST trading day, auto-saved from the scalping terminal:
+// the day's net-P&L stats snapshot plus free-form trader notes. Persisted by
+// blueprints/scalping.py -> /scalping/api/journal (SQLite via scalping_db.py).
+
+export interface JournalChargesBreakdown {
+  executedOrders: number
+  brokerage: number
+  stt: number
+  exchangeAndSebi: number
+  stampDuty: number
+  gst: number
+  totalCharges: number
+  brokeragePerOrder: number
+}
+
+export interface JournalSnapshot {
+  version: number
+  // Day-level P&L (gross MTM before charges; net after estimated charges).
+  // netMtm/charges are null when the day's net estimate was unavailable.
+  grossMtm: number | null
+  netMtm: number | null
+  chargesTotal: number | null
+  charges: JournalChargesBreakdown | null
+  // Net-based session scorecard (closed round trips only).
+  closedTrades: number
+  wins: number
+  losses: number
+  winRatePct: number
+  bestTradePnl: number
+  worstTradePnl: number
+  scorecardBasis: 'net' | 'gross'
+  openTrades: number
+  totalTrades: number
+}
+
+export interface JournalDay {
+  date: string // YYYY-MM-DD (IST)
+  mode: string // 'analyze' (sandbox) | 'live'
+  notes: string
+  snapshot: JournalSnapshot | null
+  updated_at: string | null
+}
+
+export interface JournalListResponse {
+  status: string
+  data: JournalDay[]
+}
+
+export interface JournalSavePayload {
+  date: string // YYYY-MM-DD (IST)
+  notes?: string
+  snapshot?: JournalSnapshot
+}
+
+export interface JournalSaveResponse {
+  status: string
+  data?: JournalDay
+  message?: string
+}
