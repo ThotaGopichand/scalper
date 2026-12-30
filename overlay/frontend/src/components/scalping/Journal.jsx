@@ -355,22 +355,27 @@ export function Journal(props) {
             <section key={date}>
               <small>{live ? 'CURRENT SESSION' : 'DAILY REVIEW'}</small>
               <h3>{label(date, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
-              <div className="jrow">
-                <span>{live ? 'Estimated net' : 'Saved net estimate'}</span>
-                <h2 className={color(stats?.netMtm)}>{money(stats?.netMtm)}</h2>
+              <div className="j-pnl">
+                <div>
+                  Gross P&amp;L
+                  <strong className={color(stats?.grossMtm)}>{money(stats?.grossMtm)}</strong>
+                </div>
+                <div>
+                  Net P&amp;L{stats && stats.source !== 'sandbox-ledger' ? ' (est.)' : ''}
+                  <strong className={color(stats?.netMtm)}>{money(stats?.netMtm)}</strong>
+                </div>
               </div>
               <DayFees stats={stats} />
               {stats?.source === 'sandbox-ledger' ? (
                 <p>
-                  Sandbox fills · {stats.charges.executedOrders} orders · Gross{' '}
-                  {money(stats.grossMtm)}.{' '}
+                  Sandbox fills · {stats.charges.executedOrders} orders.{' '}
                   {stats.netMtm == null
                     ? 'Net unavailable for carried positions without closing valuations.'
                     : 'Net uses recorded fees.'}
                 </p>
               ) : stats ? (
                 <p>
-                  Gross {money(stats.grossMtm)}　·　{stats.wins} wins / {stats.losses} losses　·　
+                  {stats.wins} wins / {stats.losses} losses　·　
                   {stats.openTrades} open · {stats.closedTrades} closed
                 </p>
               ) : (

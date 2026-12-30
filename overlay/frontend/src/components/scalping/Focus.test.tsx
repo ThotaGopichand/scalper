@@ -50,6 +50,7 @@ it('keeps position controls scoped to the expanded leg and disables duplicate ex
     netQty: 130,
     avgPrice: 120,
     ltp: 129,
+    unrealizedPnl: 1170,
   } as ScalpingPositionRow
   const actions = {
     onEditSL: vi.fn(),
@@ -60,6 +61,7 @@ it('keeps position controls scoped to the expanded leg and disables duplicate ex
   }
   const props = { actions, books: vi.fn(), shield: vi.fn(), enabled: true, count: 0, rows: [row] }
   const view = render(<TradeGuard {...props} />)
+  expect(screen.getByText('Open P&L +₹1,170.00')).toBeTruthy()
   expect(screen.queryByText('Square Off')).toBeNull()
   fireEvent.click(screen.getByText(row.symbol))
   fireEvent.click(screen.getByText('Set SL/TP'))
@@ -74,4 +76,11 @@ it('keeps position controls scoped to the expanded leg and disables duplicate ex
   view.rerender(<TradeGuard {...props} rows={[{ ...row, netQty: 65, ltp: 100 }]} />)
   expect(screen.queryByTitle('Exit half of open lots')).toBeNull()
   expect(screen.queryByText('BE')).toBeNull()
+  view.rerender(
+    <TradeGuard {...props} rows={[row, { ...row, symbol: 'PE', unrealizedPnl: -1300 }]} />
+  )
+  expect(screen.getByText('Open P&L -₹130.00')).toBeTruthy()
+  expect(screen.getByText('Open P&L -₹1,300.00')).toBeTruthy()
+  view.rerender(<TradeGuard {...props} rows={[{ ...row, ltp: 0 }]} />)
+  expect(screen.getAllByText('Open P&L —')).toHaveLength(2)
 })

@@ -90,3 +90,6 @@ body:not(:has([data-terminal=mobile])){
 #jcal section+section summary{color:var(--mint)}
 #jcal section+section input:focus,#jcal section+section textarea:focus{scroll-margin-block:56px}
 body:has([data-terminal=mobile]) #jcal nav[data-review=true] button:not(.jt-review){color:var(--muted);border-color:transparent}
+
+#jcal .j-pnl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;color:var(--muted);font-size:12px}
+#jcal .j-pnl strong{font-size:clamp(16px,4.6vw,20px);margin-top:3px}

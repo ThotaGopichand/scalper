@@ -72,6 +72,43 @@ export function TicketCost({
   )
 }
 
+export function OpenPnl({
+  rows,
+  compact = false,
+}: {
+  rows: ScalpingPositionRow[]
+  compact?: boolean
+}) {
+  if (!rows.length) return null
+  const valid = rows.every((r) => r.ltp > 0 && r.avgPrice > 0 && Number.isFinite(r.unrealizedPnl))
+  const value = rows.reduce((sum, r) => sum + r.unrealizedPnl, 0)
+  const full = valid
+    ? value.toLocaleString('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        signDisplay: 'exceptZero',
+      })
+    : '—'
+  const short = valid
+    ? value.toLocaleString('en-IN', {
+        signDisplay: 'exceptZero',
+        maximumFractionDigits: Math.abs(value) < 1 ? 2 : 0,
+        ...(Math.abs(value) >= 10000
+          ? { notation: 'compact' as const, maximumFractionDigits: 1 }
+          : {}),
+      })
+    : '—'
+  return (
+    <strong
+      className="open-pnl"
+      title={'Open P&L before fees: ' + full}
+      style={{ color: !valid || value === 0 ? '#c1ccda' : value < 0 ? '#ff989c' : '#73e4c1' }}
+    >
+      {compact ? short : 'Open P&L ' + full}
+    </strong>
+  )
+}
+
 export function TradeGuard({
   compact = false,
   actions,
@@ -110,6 +147,7 @@ export function TradeGuard({
                 {row.netQty} × {price(row.avgPrice)}
               </span>
             )}
+            <OpenPnl rows={rows} />
             <button disabled={!enabled} onClick={shield}>
               <Shield size={14} />
               Index SL/TP {count > 0 ? '· ' + count : ''}
@@ -132,6 +170,7 @@ export function TradeGuard({
                 Premium SL {price(r.sl)} · TP {price(r.target)}{' '}
                 {r.trailingStep ? '· Trail ' + r.trailingStep : ''}
               </span>
+              <OpenPnl rows={[r]} />
               <div>
                 <GuardButtons r={r} {...actions} />
               </div>

@@ -138,3 +138,7 @@ body:has([data-terminal=mobile]) dialog#mobile-option-chain[open]{inset:0;width:
 [data-terminal=desktop] .book-overlay aside>div:first-child>div:last-child{flex-shrink:0}
 [data-terminal=desktop] dialog.dx-dialog{height:100dvh;max-height:100dvh;scrollbar-gutter:stable}
 [data-terminal] .book-overlay aside>div:first-child span[title]>span{white-space:nowrap}
+
+.open-pnl{white-space:nowrap;font-variant-numeric:tabular-nums}
+[data-terminal=mobile] footer button[aria-label="Positions and books"]:has(.open-pnl){line-height:1.1;padding-block:2px}
+[data-terminal=mobile] footer .open-pnl{display:block;font-size:11px;line-height:1.2}

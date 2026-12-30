@@ -122,6 +122,9 @@ export function analyze(rows: Round[]) {
     }
   }
   return {
+    gross: trades.every((t) => Number.isFinite(t.gross))
+      ? trades.reduce((sum, t) => sum + t.gross, 0)
+      : null,
     count: trades.length,
     equity,
     curve,

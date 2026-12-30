@@ -479,7 +479,8 @@ describe('PositionDrawer formatting and tabs', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Journal' }))
     expect(await screen.findByRole('dialog', { name: 'Trading journal' })).toBeTruthy()
-    expect(await screen.findByText('Estimated net')).toBeTruthy()
+    expect(await screen.findByText('Gross P&L')).toBeTruthy()
+    expect(screen.getByText('Net P&L (est.)')).toBeTruthy()
     expect(screen.getAllByText('+₹587.61').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Session notes')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Trend' }))

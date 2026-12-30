@@ -1,4 +1,4 @@
-import { StrikeBook, TradeGuard, TicketCost } from '@/components/scalping/Focus'
+import { StrikeBook, TradeGuard, TicketCost, OpenPnl } from '@/components/scalping/Focus'
 import { sandboxExpired, expiredMessage } from '@/lib/scalpingExpiry'
 import { useScalpingBookRefresh } from '@/hooks/useScalpingBookRefresh'
 import { Desk, useDesk } from '@/components/scalping/Desk'
@@ -2170,6 +2170,7 @@ export default function MobileScalping() {
                 className="shrink-0 rounded bg-[#262A31] px-2 py-1.5 font-mono text-[11px] font-semibold text-[#DFE2EB]"
               >
                 {openPositionsCount}
+                <OpenPnl rows={openPositionRows} compact />
               </button>
               <button
                 type="button"
@@ -2260,6 +2261,7 @@ export default function MobileScalping() {
                     className="rounded bg-[#262A31] px-2.5 py-1 text-[11px] font-semibold text-[#DFE2EB] hover:bg-[#353940]"
                   >
                     Pos ({openPositionsCount})
+                    <OpenPnl rows={openPositionRows} compact />
                   </button>
 
                   <button

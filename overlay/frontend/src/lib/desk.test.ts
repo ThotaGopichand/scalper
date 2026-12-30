@@ -43,3 +43,9 @@ it('groups 1m history without mutating or looking past the bucket', () => {
     ]
   )
 })
+
+it('reports gross and net for the same completed trades', () => {
+  const closed = { symbol: 'CE', net: 90, gross: 100, fees: 10, open: false } as Round
+  const a = analyze([closed, { ...closed, open: true }, { ...closed, gross: -25, net: -35 }])
+  expect([a.gross, a.equity, a.fees]).toEqual([75, 55, 20])
+})

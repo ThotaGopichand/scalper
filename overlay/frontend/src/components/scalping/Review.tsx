@@ -147,9 +147,12 @@ export function Review({
         <>
           <div className="dx-hero">
             <small>
-              Net after fees · {a.count} {a.count === 1 ? 'trade' : 'trades'}
+              Net P&L after fees · {a.count} {a.count === 1 ? 'trade' : 'trades'}
             </small>
             <h2>{cash(a.equity)}</h2>
+            <div>
+              Gross P&L {cash(a.gross)} · Fees {cash(a.fees)}
+            </div>
             <Curve data={a.curve} />
           </div>
           <div className="dx-stats">
@@ -236,7 +239,10 @@ export function Review({
               {t.date} · {t.qty} units · {t.open ? 'Open' : 'Replay ›'}
             </small>
           </span>
-          <b>{cash(t.net)}</b>
+          <span style={{ textAlign: 'right' }}>
+            <b>Net {cash(t.net)}</b>
+            <small>Gross {cash(t.gross)}</small>
+          </span>
         </button>
       ))}
     </>
@@ -311,6 +317,11 @@ function Replay({ trade: t, rate, back }: { trade: Saved; rate: BrokerageRate; b
       <h3>
         {t.symbol} · {t.date}
       </h3>
+      {t.id && (
+        <p>
+          Gross P&L {cash(t.gross)} · Net P&L {cash(t.net)}
+        </p>
+      )}
       {t.start && (
         <p>
           {t.start} · Buy {cash(t.buy)}
