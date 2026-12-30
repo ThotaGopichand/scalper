@@ -22,14 +22,10 @@ export function DayFees({ stats }) {
         <span>
           Total charges <b>{rupee(fee)}</b>
         </span>
-        <span>
-          Brokerage <b>{rupee(broker)}</b>
-        </span>
-        <span>
-          Other charges <b>{rupee(valid(fee) && valid(broker) ? fee - broker : null)}</b>
-        </span>
-        <small>View breakdown</small>
+        <span>Brokerage <b>{rupee(broker)}</b></span>
+        <small>Fee breakdown</small>
       </summary>
+      <div>Other charges <b>{rupee(valid(fee) && valid(broker) ? fee - broker : null)}</b></div>
       {Object.entries({
         STT: c?.stt,
         'Exchange + SEBI': c?.exchangeAndSebi,

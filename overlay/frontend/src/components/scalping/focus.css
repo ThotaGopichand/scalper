@@ -77,8 +77,6 @@ body:has([data-terminal=mobile]) dialog#mobile-option-chain[open]{inset:0;width:
 #jcal .focus-curve{background:#102034;border:1px solid #293e56;border-radius:14px;padding:14px;margin:10px 0 16px}
 #jcal .focus-curve>div{display:flex;align-items:center;justify-content:space-between;font-weight:600}
 #jcal .focus-curve svg{display:block;width:100%;height:auto;max-height:140px}
-body [data-terminal] #jcal{background:#031427}
-body [data-terminal] #jcal :is(.jbar,.jkpi>div){background:#102034}
 @media(min-width:980px){
  [data-terminal=desktop] .book-overlay aside{max-width:650px}
  [data-terminal=desktop] dialog.dx-dialog{width:600px}

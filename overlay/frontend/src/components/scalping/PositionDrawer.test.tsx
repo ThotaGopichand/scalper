@@ -478,10 +478,14 @@ describe('PositionDrawer formatting and tabs', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Journal' }))
-    expect(await screen.findByText('Trading journal')).toBeTruthy()
-    expect(await screen.findByText('Current estimated net')).toBeTruthy()
+    expect(await screen.findByRole('dialog', { name: 'Trading journal' })).toBeTruthy()
+    expect(await screen.findByText('Estimated net')).toBeTruthy()
     expect(screen.getAllByText('+₹587.61').length).toBeGreaterThan(0)
     expect(screen.getByLabelText('Session notes')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Trend' }))
+    expect(screen.getByRole('button', { name: 'Cumulative' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'History' }))
+    expect(screen.getByRole('searchbox', { name: 'Search journal' })).toBeTruthy()
   })
 
   it('renders Capital & Charges tab with margin left, max lots affordable, and 0/20 brokerage toggle', () => {

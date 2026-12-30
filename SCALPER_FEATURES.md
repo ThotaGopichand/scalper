@@ -6,7 +6,7 @@
 - **Mobile** — Maximize from a chart header, return to a balanced portrait split, and use the compact order bar with PE on the left and CE on the right.
 - **Estimates** — Selecting a strike or changing lots refreshes the estimated premium. Click the estimate to request a fresh quote. Prices can change before execution.
 - **Market context** — The footer shows PCR. Directional open-interest levels and maximum-OI mode offer different views of the option chain.
-- **Review** — Inspect daily net, recorded brokerage, fees and the monthly trend in Journal. The review archive and saved workspace profiles use your signed-in account. See [installation and data storage](README.md#journal-data-and-privacy).
+- **Journal** — Calendar opens first. Select a date to review the session beside the calendar on desktop or in Review on mobile. Expand Fee breakdown for individual charges. Trend switches between daily net, cumulative net and charges. History lists daily totals and searches loaded dates, setups and notes. Export downloads all loaded days as JSON. The review archive and saved workspace profiles use your signed-in account. See [installation and data storage](README.md#journal-data-and-privacy).
 
 Earlier screenshots and control locations below refer to the original layout.
 
