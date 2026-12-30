@@ -84,6 +84,10 @@ interface PositionDrawerProps {
   activeTab?: DrawerTab
   onTabChange?: (tab: DrawerTab) => void
   bookUnavailable?: boolean
+  outsidePositions?: readonly Pick<
+    import('@/types/trading').Position,
+    'symbol' | 'exchange' | 'product' | 'quantity'
+  >[]
   onRefreshBooks?: () => void
   positionRows: ScalpingPositionRow[]
   orders: DrawerOrderRow[]
@@ -236,6 +240,7 @@ export function PositionDrawer({
   onTabChange,
   positionRows,
   bookUnavailable,
+  outsidePositions = [],
   onRefreshBooks,
   orders,
   trades,
@@ -346,6 +351,27 @@ export function PositionDrawer({
   const collateral = funds?.collateral ?? 0
   const baseTotal = Math.max(0, availCash + usedCapital)
   const usedPct = baseTotal > 0 ? Math.min(100, Math.max(0, (usedCapital / baseTotal) * 100)) : 0
+  const accountCount = openRows.length + outsidePositions.length
+  const accountNotice =
+    outsidePositions.length > 0 ? (
+      <div
+        role="status"
+        className="rounded border border-amber-400/30 bg-amber-400/5 p-2 text-xs text-amber-200"
+      >
+        <strong>
+          {accountCount} open in account · {openRows.length} tracked by Scalper
+        </strong>
+        <p className="my-1">
+          Outside Scalper · read only. Manage these in OpenAlgo Positions. Scalper exits exclude
+          them.
+        </p>
+        {outsidePositions.map((p, i) => (
+          <div key={i} className="break-all font-mono">
+            {p.symbol} · {p.exchange} {p.product} · Qty {p.quantity}
+          </div>
+        ))}
+      </div>
+    ) : null
   const brokerBadge = (brokerName || 'BROKER').toUpperCase()
 
   return (
@@ -429,7 +455,7 @@ export function PositionDrawer({
                 : 'text-[#86948A] hover:text-[#DFE2EB]'
             }`}
           >
-            Positions ({openRows.length})
+            Positions ({bookUnavailable ? '—' : accountCount})
           </button>
           <button
             type="button"
@@ -478,6 +504,7 @@ export function PositionDrawer({
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto p-3">
+          {tab === 'positions' && accountNotice}
           {tab === 'positions' && onRefreshBooks && (
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className={bookUnavailable ? 'text-[#ffbf66]' : 'text-[#9eafbf]'} role="status">
@@ -605,7 +632,7 @@ export function PositionDrawer({
               })
             ) : (
               <div className="space-y-2 py-10 text-center text-xs text-[#86948A]">
-                {!bookUnavailable && <div>No open positions</div>}
+                {!bookUnavailable && !accountCount && <div>No open positions</div>}
                 {tradeSummaryRows.length > 0 && (
                   <button
                     type="button"
@@ -1115,7 +1142,7 @@ export function PositionDrawer({
                       Capital Overview
                     </span>
                     <span className="rounded bg-[#262A31] px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase text-[#9CA3AF]">
-                      {appMode === 'analyze' ? 'SANDBOX' : brokerBadge}
+                      {appMode === 'analyzer' || appMode === 'analyze' ? 'SANDBOX' : brokerBadge}
                     </span>
                   </div>
                   {onRefreshFunds && (
@@ -1134,6 +1161,15 @@ export function PositionDrawer({
                   )}
                 </div>
 
+                {accountNotice}
+                <div className="text-xs text-[#a7bbcc]" role="status">
+                  {bookUnavailable
+                    ? 'Position data incomplete. Refresh or check OpenAlgo Positions.'
+                    : !accountCount && usedCapital > 0
+                      ? 'No open positions reported. Margin is still reserved. Check pending orders and refresh.'
+                      : !accountNotice &&
+                        `Account · ${accountCount} open · ${openRows.length} tracked by Scalper`}
+                </div>
                 {funds ? (
                   <>
                     <div className="grid grid-cols-3 gap-1.5">

@@ -729,3 +729,36 @@ describe('PositionDrawer formatting and tabs', () => {
     expect(screen.getByRole('button', { name: '₹20' }).getAttribute('aria-pressed')).toBe('true')
   })
 })
+
+it('shows outside account positions without attaching Scalper exits to them', () => {
+  const props = {
+    open: true,
+    onClose: vi.fn(),
+    positionRows: [],
+    orders: [],
+    trades: [],
+    netMtm: estimated(0),
+    appMode: 'analyzer',
+    brokerName: 'demo',
+    funds: { availablecash: 100, utiliseddebits: 500, collateral: 0 },
+    onCloseRow: vi.fn(),
+    onEditSL: vi.fn(),
+    onCancelAll: vi.fn(),
+    onCloseAll: vi.fn(),
+  }
+  const view = render(
+    <PositionDrawer
+      {...props}
+      outsidePositions={[{ symbol: 'EXAMPLECE', exchange: 'NFO', product: 'NRML', quantity: 65 }]}
+    />
+  )
+  expect(screen.getByText(/1 open in account/)).toBeTruthy()
+  expect(screen.getByText(/EXAMPLECE/)).toBeTruthy()
+  expect(screen.queryByText('No open positions')).toBeNull()
+  expect(screen.queryByText('Square Off')).toBeNull()
+  fireEvent.click(screen.getByText('Capital'))
+  expect(screen.getByText('SANDBOX')).toBeTruthy()
+  expect(screen.getByText(/EXAMPLECE/)).toBeTruthy()
+  view.rerender(<PositionDrawer {...props} />)
+  expect(screen.getByText(/Margin is still reserved/)).toBeTruthy()
+})

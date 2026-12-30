@@ -83,7 +83,7 @@ import {
 import { buildScalpingDisplayMtm } from '@/lib/scalpingMtm'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
-import { buildScalpingScopeKeySet, isInScalpingScope } from '@/lib/scalpingScope'
+import { accountPositions, buildScalpingScopeKeySet, isInScalpingScope } from '@/lib/scalpingScope'
 import {
   buildPredefinedSLState,
   buildUpdatedSLFromDrag,
@@ -540,6 +540,7 @@ export default function MobileScalping() {
     isSuccess: posLoaded,
   } = useQuery({
     queryKey: ['scalping', 'positions', appMode],
+    refetchInterval: drawerOpen ? false : 20_000,
     queryFn: () => tradingApi.getPositions(apiKey ?? ''),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
@@ -558,7 +559,9 @@ export default function MobileScalping() {
   })
   const { data: trackedResp, isSuccess: trackedLoaded } = useQuery({
     queryKey: ['scalping', 'tracked', appMode],
+    refetchInterval: drawerOpen ? false : 20_000,
     queryFn: () => scalpingApi.getTracked(),
+    refetchOnWindowFocus: true,
   })
 
   const positions = useMemo(() => posResp?.data ?? [], [posResp])
@@ -569,6 +572,18 @@ export default function MobileScalping() {
     [trackedResp]
   )
   const trackedKeys = trackedScope.keys
+  const account = useMemo(
+    () =>
+      accountPositions(
+        positions,
+        trackedKeys,
+        posLoaded && trackedLoaded &&
+          posResp?.status === 'success' && Array.isArray(posResp.data) &&
+          trackedResp?.status === 'success' && Array.isArray(trackedResp.data) &&
+          !trackedScope.hasMalformedRow && !trackedScope.hasUnknownExchange
+      ),
+    [positions, trackedKeys, posLoaded, trackedLoaded, posResp, trackedResp, trackedScope]
+  )
 
   const scopedOrders = useMemo(
     () =>
@@ -585,6 +600,7 @@ export default function MobileScalping() {
       queryClient.invalidateQueries({ queryKey: ['scalping', 'orders'] })
       queryClient.invalidateQueries({ queryKey: ['scalping', 'trades'] })
       queryClient.invalidateQueries({ queryKey: ['scalping', 'tracked'] })
+      queryClient.invalidateQueries({ queryKey: ['scalping', 'funds'] })
     }
     const since = Date.now() - lastRefreshRef.current
     if (since >= REFRESH_THROTTLE_MS) {
@@ -2169,7 +2185,7 @@ export default function MobileScalping() {
                 onClick={() => setDrawerOpen((v) => !v)}
                 className="shrink-0 rounded bg-[#262A31] px-2 py-1.5 font-mono text-[11px] font-semibold text-[#DFE2EB]"
               >
-                {openPositionsCount}
+                {account.label}
                 <OpenPnl rows={openPositionRows} compact />
               </button>
               <button
@@ -2260,7 +2276,7 @@ export default function MobileScalping() {
                     onClick={() => setDrawerOpen((v) => !v)}
                     className="rounded bg-[#262A31] px-2.5 py-1 text-[11px] font-semibold text-[#DFE2EB] hover:bg-[#353940]"
                   >
-                    Pos ({openPositionsCount})
+                    Pos ({account.label})
                     <OpenPnl rows={openPositionRows} compact />
                   </button>
 
@@ -2529,13 +2545,8 @@ export default function MobileScalping() {
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
-        bookUnavailable={
-          !posLoaded ||
-          !trackedLoaded ||
-          posResp?.status !== 'success' ||
-          trackedResp?.status !== 'success' ||
-          displayMtm.scopeIssue === 'malformed-position'
-        }
+        bookUnavailable={account.incomplete || displayMtm.scopeIssue === 'malformed-position'}
+        outsidePositions={account.outside}
         onRefreshBooks={refreshBooks}
         positionRows={displayMtm.displayPositionRows}
         orders={scopedOrders}
@@ -2546,9 +2557,9 @@ export default function MobileScalping() {
         brokerName={brokerName}
         onBrokerageRateChange={setBrokerageRate}
         appMode={appMode}
-        funds={fundsQuery.data ?? null}
+        funds={fundsQuery.isError ? null : fundsQuery.data ?? null}
         fundsLoading={fundsQuery.isFetching}
-        onRefreshFunds={() => void fundsQuery.refetch()}
+        onRefreshFunds={refreshBooks}
         capitalBuyLegs={capitalBuyLegs}
         {...guardActions}
         onCancelAll={doCancelAll}

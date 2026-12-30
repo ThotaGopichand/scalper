@@ -92,7 +92,7 @@ import {
 import { buildScalpingDisplayMtm } from '@/lib/scalpingMtm'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
-import { buildScalpingScopeKeySet, isInScalpingScope } from '@/lib/scalpingScope'
+import { accountPositions, buildScalpingScopeKeySet, isInScalpingScope } from '@/lib/scalpingScope'
 import {
   buildPredefinedSLState,
   buildUpdatedSLFromDrag,
@@ -474,6 +474,7 @@ export default function Scalping() {
     isSuccess: posLoaded,
   } = useQuery({
     queryKey: ['scalping', 'positions', appMode],
+    refetchInterval: drawerOpen ? false : 20_000,
     queryFn: () => tradingApi.getPositions(apiKey ?? ''),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
@@ -492,7 +493,9 @@ export default function Scalping() {
   })
   const { data: trackedResp, isSuccess: trackedLoaded } = useQuery({
     queryKey: ['scalping', 'tracked', appMode],
+    refetchInterval: drawerOpen ? false : 20_000,
     queryFn: () => scalpingApi.getTracked(),
+    refetchOnWindowFocus: true,
   })
 
   const positions = useMemo(() => posResp?.data ?? [], [posResp])
@@ -503,6 +506,18 @@ export default function Scalping() {
     [trackedResp]
   )
   const trackedKeys = trackedScope.keys
+  const account = useMemo(
+    () =>
+      accountPositions(
+        positions,
+        trackedKeys,
+        posLoaded && trackedLoaded &&
+          posResp?.status === 'success' && Array.isArray(posResp.data) &&
+          trackedResp?.status === 'success' && Array.isArray(trackedResp.data) &&
+          !trackedScope.hasMalformedRow && !trackedScope.hasUnknownExchange
+      ),
+    [positions, trackedKeys, posLoaded, trackedLoaded, posResp, trackedResp, trackedScope]
+  )
 
   const scopedOrders = useMemo(
     () =>
@@ -519,6 +534,7 @@ export default function Scalping() {
       queryClient.invalidateQueries({ queryKey: ['scalping', 'orders'] })
       queryClient.invalidateQueries({ queryKey: ['scalping', 'trades'] })
       queryClient.invalidateQueries({ queryKey: ['scalping', 'tracked'] })
+      queryClient.invalidateQueries({ queryKey: ['scalping', 'funds'] })
     }
     const since = Date.now() - lastRefreshRef.current
     if (since >= REFRESH_THROTTLE_MS) {
@@ -3468,7 +3484,7 @@ export default function Scalping() {
             className="h-8 gap-1.5 bg-[#262A31] px-3 text-xs font-semibold text-[#DFE2EB] hover:bg-[#353940]"
           >
             <ListChecks className="h-3.5 w-3.5 text-[#4EDEA3]" />
-            Positions ({openPositionsCount})
+            Positions ({account.label})
           </Button>
 
           <Button
@@ -3488,13 +3504,8 @@ export default function Scalping() {
         onClose={() => setDrawerOpen(false)}
         activeTab={drawerTab}
         onTabChange={setDrawerTab}
-        bookUnavailable={
-          !posLoaded ||
-          !trackedLoaded ||
-          posResp?.status !== 'success' ||
-          trackedResp?.status !== 'success' ||
-          displayMtm.scopeIssue === 'malformed-position'
-        }
+        bookUnavailable={account.incomplete || displayMtm.scopeIssue === 'malformed-position'}
+        outsidePositions={account.outside}
         onRefreshBooks={refreshBooks}
         positionRows={displayMtm.displayPositionRows}
         orders={scopedOrders}
@@ -3505,9 +3516,9 @@ export default function Scalping() {
         brokerName={brokerName}
         onBrokerageRateChange={setBrokerageRate}
         appMode={appMode}
-        funds={fundsQuery.data ?? null}
+        funds={fundsQuery.isError ? null : fundsQuery.data ?? null}
         fundsLoading={fundsQuery.isFetching}
-        onRefreshFunds={() => void fundsQuery.refetch()}
+        onRefreshFunds={refreshBooks}
         capitalBuyLegs={capitalBuyLegs}
         sessionStats={{ peak: desk.peak, net: desk.net, trades: desk.sessions.length }}
         {...guardActions}

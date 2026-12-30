@@ -79,3 +79,30 @@ export function buildScalpingScopeKeySet(
 
   return { keys, hasMalformedRow, hasUnknownExchange }
 }
+
+// Count the account book independently. An unmatched position is visible but
+// must never become an exit target just because it shares the underlying.
+export function accountPositions<T extends ScalpingScopeIdentity & { quantity: unknown }>(
+  positions: readonly T[],
+  tracked: ReadonlySet<string>,
+  ready: boolean
+) {
+  let incomplete = !ready
+  const outside: T[] = []
+  let count = 0
+  for (const p of positions) {
+    const qty = p?.quantity
+    if (
+      (typeof qty !== 'number' && !(typeof qty === 'string' && qty.trim())) ||
+      !Number.isFinite(Number(qty))
+    ) {
+      incomplete = true
+      continue
+    }
+    if (Number(qty) === 0) continue
+    count++
+    if (!isInScalpingScope(p, tracked)) outside.push(p)
+  }
+  const label = incomplete ? '—' : String(count) + (outside.length ? '!' : '')
+  return { outside, incomplete, label }
+}

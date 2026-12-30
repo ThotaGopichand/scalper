@@ -72,14 +72,10 @@ _exit_leg_locks: dict[tuple[str, str, str, str], threading.Lock] = {}
 _recent_full_exits: dict[tuple[str, str, str, str], float] = {}
 _close_all_lock = threading.Lock()
 
-# Hot-path caches for intraday static symbol metadata (lotsize, freeze_qty)
-# and today's tracked/first-trade SQLite flags so repeat scalps avoid DB commits.
+# Cache static contract metadata only. Trade ownership can change during a session.
 _SYM_META_TTL_SEC = 300.0
 _sym_meta_guard = threading.Lock()
 _sym_meta_cache: dict[tuple[str, str], tuple[float, int, int]] = {}
-_post_fill_guard = threading.Lock()
-_tracked_today_mem: set[tuple[str, str, str, str, str]] = set()
-_first_trade_today_mem: set[tuple[str, str]] = set()
 
 
 def _get_exit_leg_lock(mode: str, symbol: str, exchange: str, product: str) -> threading.Lock:
@@ -1190,20 +1186,12 @@ def order():
     if success:
         with _exit_locks_guard:
             _recent_full_exits.pop((mode, exchange, symbol, product), None)
-        today_ist = datetime.now(IST).strftime("%Y-%m-%d")
-        t_key = (mode, today_ist, exchange, symbol, product)
-        f_key = (mode, today_ist)
-        with _post_fill_guard:
-            need_track = t_key not in _tracked_today_mem
-            need_first = f_key not in _first_trade_today_mem
-        if need_track:
-            if track_symbol(symbol, exchange, product, mode=mode):
-                with _post_fill_guard:
-                    _tracked_today_mem.add(t_key)
-        if need_first:
-            if mark_first_trade_placed(mode=mode) is not None:
-                with _post_fill_guard:
-                    _first_trade_today_mem.add(f_key)
+        # Idempotent database check on every acknowledgement, even after a
+        # same-day reset or a write in a different worker.
+        if not track_symbol(symbol, exchange, product, mode=mode):
+            logger.error("Order accepted but Scalper tracking failed. Check account positions.")
+        if not risk_state.get("first_trade_placed"):
+            mark_first_trade_placed(mode=mode)
         try:
             from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
@@ -1624,13 +1612,55 @@ def cancel_all():
     return jsonify(response), status_code
 
 
+def _recover_sandbox_positions(user, tracked_rows):
+    """Only adopt open legs fully explained by the signed-in user's Scalper fills."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from database.sandbox_db import SandboxPositions as P, SandboxTrades as T, engine
+    from database.scalping_db import track_symbol
+
+    known = {(r["symbol"], r["exchange"], r["product"]) for r in tracked_rows}
+    with Session(engine) as db:
+        positions = db.execute(
+            select(P.symbol, P.exchange, P.product, P.quantity)
+            .where(P.user_id == user, P.quantity != 0)
+        ).all()
+        for symbol, exchange, product, quantity in positions:
+            if (symbol, exchange, product) in known:
+                continue
+            fills = db.execute(
+                select(T.strategy, T.action, T.quantity).where(
+                    T.user_id == user, T.symbol == symbol, T.exchange == exchange,
+                    T.product == product
+                )
+            ).all()
+            if not fills or any(
+                strategy != SCALPING_STRATEGY or action not in ("BUY", "SELL") or qty <= 0
+                for strategy, action, qty in fills
+            ):
+                continue
+            signed = sum(qty if action == "BUY" else -qty for _, action, qty in fills)
+            if signed != quantity:
+                continue
+            if track_symbol(symbol, exchange, product, mode="analyze"):
+                tracked_rows.append(dict(symbol=symbol, exchange=exchange, product=product, mode="analyze"))
+
+
 @scalping_bp.route("/scalping/api/tracked", methods=["GET"])
 @check_session_validity
 def tracked():
-    """Return the scalping list (instruments the terminal has traded) for scoping."""
+    """Report the authoritative list and reconcile proven missing sandbox legs."""
     from database.scalping_db import get_tracked_symbols
 
-    return jsonify({"status": "success", "data": get_tracked_symbols(mode=_current_mode())})
+    mode = _current_mode()
+    rows = get_tracked_symbols(mode=mode)
+    if mode == "analyze" and session.get("user"):
+        try:
+            _recover_sandbox_positions(session["user"], rows)
+        except Exception:
+            logger.exception("Sandbox position reconciliation failed")
+    return jsonify({"status": "success", "data": rows}), 200, {"Cache-Control": "no-store"}
 
 
 @scalping_bp.route("/scalping/api/tracked", methods=["DELETE"])
@@ -1640,9 +1670,6 @@ def reset_tracked():
     from database.scalping_db import clear_tracked_symbols
 
     mode = _current_mode()
-    with _post_fill_guard:
-        for k in [k for k in _tracked_today_mem if k[0] == mode]:
-            _tracked_today_mem.discard(k)
     return jsonify({"status": "success", "cleared": clear_tracked_symbols(mode=mode)})
 
 

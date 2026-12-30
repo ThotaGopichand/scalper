@@ -2,6 +2,9 @@
 
 ## Current workspace
 
+- **Positions and Capital** — Both desktop and mobile count open account positions. A ! beside the count flags positions outside Scalper. The drawer lists those contracts separately with quantities and no Scalper exit controls. A dash means the book is incomplete. Used capital is account-wide reserved margin. Refresh updates positions, tracking and funds together.
+- **Tracking after resets** — The server checks persistent tracking for every accepted order. Sandbox recovery requires matching user, contract, exchange, product and signed quantity, with all fills tagged Scalping. Mixed or uncertain positions stay outside automatic recovery. Live positions are never adopted based on quantity alone.
+
 - **Desktop** — Drag a chart grip onto another panel or focus the grip and press an arrow key. The Spot width follows the index. In a two-chart layout, selecting CE or PE in Chain replaces the premium chart in place and leaves the index visible. Selecting a strike does not submit an order. In horizontal and stacked two-chart layouts, an accepted buy from ↑, → or a bottom Buy button also shows the purchased side in the premium pane. This follows order acceptance, which can precede a fill. Use Workspace → Charts → Reset chart order to restore the current preset.
 - **Mobile** — Maximize from a chart header, return to a balanced portrait split, and use the compact order bar with PE on the left and CE on the right.
 - **Estimates** — Selecting a strike or changing lots refreshes the estimated premium. Click the estimate to request a fresh quote. Prices can change before execution.
