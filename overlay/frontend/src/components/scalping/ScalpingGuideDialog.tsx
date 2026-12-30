@@ -30,8 +30,8 @@ const KEYBOARD_GROUPS: Array<{
   {
     title: 'Fast Order Execution',
     items: [
-      { keys: '↑ / ↓', desc: 'Buy / Exit Call (CE) — or Buy / Sell single leg' },
-      { keys: '→ / ←', desc: 'Buy / Exit Put (PE)' },
+      { keys: '↑ / ↓', desc: 'Buy selected call / Exit all Scalper calls across strikes — or Buy / Sell single leg' },
+      { keys: '→ / ←', desc: 'Buy selected put / Exit all Scalper puts across strikes' },
       { keys: 'F6', desc: 'Exit All open scalping positions' },
       { keys: 'F7', desc: 'Cancel All open orders' },
     ],

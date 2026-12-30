@@ -121,10 +121,23 @@ export function useDesk(p: Input) {
   }, [flat, follow, nearest, p.peStrike, p.ceStrike])
   const [nifty, niftyOnly] = useSetting('desk-nifty', false)
   const [prompt, setPrompt] = useSetting('desk-show-protection', false)
-  const [layout, setLayout] = useSetting('desk-layout', 'All')
+  const [layout, saveLayout] = useSetting('desk-layout', 'All')
+  // Chain selections keep the premium slot in place without overwriting preset orders.
+  const [preview, setPreview] = useState<{ layout: string; order: Pane[] } | null>(null)
+  function setLayout(next: string) {
+    setPreview(null)
+    saveLayout(next)
+  }
   const [savedOrder, setOrder] = useSetting<Pane[]>('desk-chart-order.' + layout, [])
-  const order = paneOrder(layout, savedOrder)
+  const order = preview?.layout === layout ? preview.order : paneOrder(layout, savedOrder)
+  function showOption(side: 'CE' | 'PE') {
+    if (order.length !== 2 || order.includes(side)) return
+    const next = layout.startsWith('Stack') ? 'Stack ' + side : side === 'CE' ? 'Call' : 'Put'
+    setPreview({ layout: next, order: order.map(p => p === 'INDEX' ? p : side) })
+    saveLayout(next)
+  }
   function swap(a: Pane, b: Pane) {
+    setPreview(null)
     setOrder(swapPanes(order, a, b))
   }
   const [savedRatio, resize] = useSetting('desk-mobile-percent', 50)
@@ -413,7 +426,11 @@ export function useDesk(p: Input) {
     setLayout,
     order,
     swap,
-    resetOrder: () => setOrder([]),
+    showOption,
+    resetOrder: () => {
+      setPreview(null)
+      setOrder([])
+    },
     ratio,
     resize,
     limits,

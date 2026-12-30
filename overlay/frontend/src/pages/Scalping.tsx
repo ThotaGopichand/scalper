@@ -1307,9 +1307,16 @@ export default function Scalping() {
         }
       }
       const orderPendingKey = `${leg.exchange}:${leg.symbol}:${action}`
-      if (orderPendingRef.current.has(orderPendingKey)) return false
+      if (orderPendingRef.current.has(orderPendingKey) ||
+        closingKeysRef.current.has(leg.exchange + ':' + leg.symbol + ':' + s.product) || closingAllRef.current) {
+        showToast.info('Order in progress. Check Orders before retrying.', 'orders')
+        return false
+      }
       const now = Date.now()
-      if (now - lastFireRef.current < ORDER_COOLDOWN_MS) return false
+      if (now - lastFireRef.current < ORDER_COOLDOWN_MS) {
+        showToast.info('Rapid repeat ignored. Check Orders.', 'orders')
+        return false
+      }
       lastFireRef.current = now
 
       const isEquity = s.segment === 'EQUITY'
@@ -1428,7 +1435,12 @@ export default function Scalping() {
         })
         if (res.status !== 'success') {
           triggerScalpCue('error')
-          if (appMode === 'live') showToast.error(res.message ?? 'Close failed', 'orders')
+          showToast.error(res.message ?? 'Close failed', 'orders')
+          refreshBooks()
+          return false
+        }
+        if ((res as { already_closed?: boolean }).already_closed) {
+          showToast.info(res.message || 'Exit already processed. Check Positions.', 'orders')
           refreshBooks()
           return false
         }
@@ -1439,8 +1451,7 @@ export default function Scalping() {
         return true
       } catch (e) {
         triggerScalpCue('error')
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        showToast.error(apiErrorMessage(e), 'orders')
         refreshBooks()
         return false
       } finally {
@@ -1448,7 +1459,7 @@ export default function Scalping() {
         setClosingKeys(new Set(closingKeysRef.current))
       }
     },
-    [refreshBooks, appMode, clearSL, clearTriggersForLeg]
+    [refreshBooks, clearSL, clearTriggersForLeg]
   )
 
   const doCloseHalf = useCallback(
@@ -1557,6 +1568,11 @@ export default function Scalping() {
 
   const closeSideLegs = useCallback(
     async (side: OptionType) => {
+      if (posResp?.status !== 'success' || trackedResp?.status !== 'success') {
+        refreshBooks()
+        showToast.warning('Refreshing positions. Verify the open legs before retrying.', 'orders')
+        return
+      }
       const openSide = positionRows.filter(
         (r) =>
           r.netQty !== 0 &&
@@ -1570,9 +1586,19 @@ export default function Scalping() {
         showToast.info(`No open ${side} position`, 'orders')
         return
       }
-      await Promise.all(openSide.map((row) => doCloseRow(row)))
+      const results = await Promise.all(openSide.map((row) => {
+        if (orderPendingRef.current.has(row.exchange + ':' + row.symbol + ':BUY')) return false
+        return doCloseRow(row)
+      }))
+      const sent = results.filter(Boolean).length
+      if (sent === openSide.length) {
+        showToast.info(`${side} exit requests accepted: ${sent}. Verify fills in Orders.`, 'orders')
+      } else {
+        refreshBooks()
+        showToast.warning(`${side}: ${sent} of ${openSide.length} new exits accepted. Check Orders for pending or failed exits.`, 'orders')
+      }
     },
-    [positionRows, doCloseRow]
+    [positionRows, doCloseRow, posResp, trackedResp, refreshBooks]
   )
 
   const stepStrike = useCallback(
@@ -1687,6 +1713,18 @@ export default function Scalping() {
     setDrawerTab(order[(idx + 1) % order.length])
   }, [drawerOpen, drawerTab])
 
+  // Unlike entry, side exits never depend on the displayed contract or lot selector.
+  const exitOption = useCallback(
+    (side: OptionType) => {
+      if (!stateRef.current.armed) {
+        showToast.warning('One-Click is disarmed. Use Positions to exit.', 'orders')
+        return
+      }
+      void closeSideLegs(side)
+    },
+    [closeSideLegs]
+  )
+
   // Global keyboard shortcuts (arrows + F6/F7 + P/O/T/C/chart hotkeys)
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -1724,6 +1762,7 @@ export default function Scalping() {
         t &&
         (t.tagName === 'INPUT' ||
           t.tagName === 'TEXTAREA' ||
+          t.tagName === 'SELECT' ||
           t.isContentEditable ||
           t.getAttribute('role') === 'combobox')
       ) {
@@ -1827,7 +1866,7 @@ export default function Scalping() {
           break
         case 'ArrowDown':
           e.preventDefault()
-          submitOrder(s.ceLeg, 'SELL')
+          exitOption('CE')
           break
         case 'ArrowRight':
           e.preventDefault()
@@ -1835,7 +1874,7 @@ export default function Scalping() {
           break
         case 'ArrowLeft':
           e.preventDefault()
-          submitOrder(s.peLeg, 'SELL')
+          exitOption('PE')
           break
         default:
           break
@@ -1843,6 +1882,7 @@ export default function Scalping() {
     },
     [
       submitOrder,
+      exitOption,
       doCloseAll,
       doCancelAll,
       armedEntryPick,
@@ -2407,7 +2447,11 @@ export default function Scalping() {
           getTick={getTick}
           close={() => setChainOpen(false)}
           choose={(side, strike) => {
-            ;(side === 'PE' ? setPeStrike : setCeStrike)(strike)
+            if (side === 'PE') setPeStrike(strike)
+            else setCeStrike(strike)
+            desk.showOption(side)
+            if (maximizedPane === 'CE' || maximizedPane === 'PE') setMaximizedPane(side)
+            else if (maximizedPane === 'INDEX' && desk.order.length === 2) setMaximizedPane(null)
             setChainOpen(false)
           }}
         />
@@ -3328,7 +3372,7 @@ export default function Scalping() {
             <>
               <div className="dock-ticket">
                 <Button
-                  title={peLeg?.symbol}
+                  title={peLeg?.symbol && peLeg.symbol + ' · → Buy / ← Exit all Scalper puts'}
                   type="button"
                   disabled={
                     !peLeg ||
@@ -3350,7 +3394,7 @@ export default function Scalping() {
               </div>
               <div className="dock-ticket">
                 <Button
-                  title={ceLeg?.symbol}
+                  title={ceLeg?.symbol && ceLeg.symbol + ' · ↑ Buy / ↓ Exit all Scalper calls'}
                   type="button"
                   disabled={
                     !ceLeg ||

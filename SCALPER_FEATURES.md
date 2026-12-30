@@ -2,7 +2,7 @@
 
 ## Current workspace
 
-- **Desktop** — Drag a chart grip onto another panel or focus the grip and press an arrow key. The Spot width follows the index. Use Workspace → Charts → Reset chart order to restore the current preset.
+- **Desktop** — Drag a chart grip onto another panel or focus the grip and press an arrow key. The Spot width follows the index. In a two-chart layout, selecting CE or PE in Chain replaces the premium chart in place and leaves the index visible. Selecting a strike does not submit an order. Use Workspace → Charts → Reset chart order to restore the current preset.
 - **Mobile** — Maximize from a chart header, return to a balanced portrait split, and use the compact order bar with PE on the left and CE on the right.
 - **Estimates** — Selecting a strike or changing lots refreshes the estimated premium. Click the estimate to request a fresh quote. Prices can change before execution.
 - **Market context** — The footer shows PCR. Directional open-interest levels and maximum-OI mode offer different views of the option chain.
@@ -37,8 +37,8 @@ Earlier screenshots and control locations below refer to the original layout.
 - **Freeze-Quantity Safe Slicing**: Large multi-lot option orders automatically slice at exchange freeze quantity limits without rejecting.
 - **Snapshot Cost Estimator (`CostEstimate`)**: Displays estimated capital (`LTP × Qty`) without re-rendering every market-data tick; updates when switching strikes/sides/underlyings or clicking the estimate badge to force a fresh quote snapshot.
 - **Keyboard Shortcuts**:
-  - `ArrowUp` / `ArrowDown`: Buy / Sell Call (`CE`) (or Buy / Sell single leg in `FUTURES`/`EQUITY`).
-  - `ArrowRight` / `ArrowLeft`: Buy / Sell Put (`PE`).
+  - In Options, ↑ buys the selected call and → buys the selected put. In Futures and Equity, ↑ or → buys and ↓ or ← sells the single leg.
+  - In Options, **↓ requests a full exit of every tracked open CE** and **← requests a full exit of every tracked open PE**. These keys ignore the displayed strike, expiry, product and lot selector. They include all tracked Scalper underlyings on that side. Each leg is checked separately. Verify fills in Orders and remaining quantities in Positions. Use the individual position controls for a single contract.
   - `F6`: Emergency Close All open scalping positions.
   - `F7`: Cancel All pending orders.
   - `Escape`: Cancel armed entry placement -> clear active drawing tool -> exit fullscreen pane.
