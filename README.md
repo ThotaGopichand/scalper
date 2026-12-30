@@ -44,7 +44,9 @@ On first launch the pinned OpenAlgo version creates a private `.env`. Complete a
 
 ## Add to an existing OpenAlgo checkout
 
-Use an OpenAlgo version with the Scalping blueprint, risk monitor, full-width React layout, npm lockfile and `openalgo-charts` 2.7.5. Replace the example path with the directory containing `app.py`.
+Use an OpenAlgo version with the Scalping blueprint, risk monitor, full-width React layout and an npm v2 or v3 lockfile. Replace the example path with the directory containing `app.py`.
+
+If you saw **“Use a compatible OpenAlgo checkout with openalgo-charts 2.7.5”**, follow the upgrade steps below. The installer reuses the chart library when the lockfile resolves to 2.7.5. Otherwise it adds a separate `scalper-charts` npm alias for Scalper and preserves OpenAlgo's own chart version. Keep the original package.json and package-lock.json together. No manual chart downgrade is needed.
 
 ```bash
 git clone https://github.com/ThotaGopichand/scalper.git
