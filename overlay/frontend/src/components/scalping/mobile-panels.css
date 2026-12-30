@@ -1,0 +1,98 @@
+/* Radix portals and native dialogs sit outside the chart's layout tree. */
+body:has([data-terminal="mobile"]) {
+  --panel-scale: var(--phone-scale, 1);
+  --panel-height: calc(100dvh / var(--panel-scale));
+
+  #mobile-option-chain {
+    zoom: var(--panel-scale);
+    top: calc(46px + env(safe-area-inset-top));
+    max-height: min(75%, calc(var(--panel-height) - 84px));
+    background: #101923;
+    border-color: #354a5b;
+    border-radius: 16px;
+    box-shadow: 0 16px 44px #02070ecc;
+    > div:first-child {
+      background: #1a2937;
+      padding: 4px 6px;
+      span {font-size: 12px; letter-spacing: .025em}
+      button {width: 40px; height: 42px; border-radius: 12px; background: #253748}
+    }
+    .overflow-y-auto .grid > * {
+      display: grid;
+      place-items: center;
+      min-height: 48px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .overflow-y-auto button:active {background: #264250}
+  }
+
+  [data-slot="dialog-content"] {
+    zoom: var(--panel-scale);
+    width: min(100%, 540px);
+    max-width: 100%;
+    max-height: min(calc(var(--panel-height) * .85),calc(var(--panel-height) - env(safe-area-inset-top) - 10px));
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 88px;
+    padding: 0 16px;
+    border: 1px solid #344658;
+    background: #111a25;
+    border-radius: 20px;
+    overflow-wrap: anywhere;
+    [data-slot="dialog-header"] {
+      text-align: left;
+      padding: 12px 42px 10px 0;
+      margin-bottom: 9px;
+      border-bottom: 1px solid #2b394a;
+    }
+    [data-slot="dialog-title"] {font-size: 17px; line-height: 1.35; flex-wrap:wrap; gap:4px}
+    .grid-cols-3:has(input) {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .grid-cols-3:has(input)>:first-child {grid-column:1/-1}
+    [role=checkbox] {width:22px;height:22px;border-color:#8098af}
+    [data-slot="dialog-description"] {font-size: 14px; color: #b3c4d5}
+    [data-slot="dialog-close"] {width: 38px; display: grid;place-items: center;background:#233243;top: 12px;right: 12px}
+    .overflow-y-auto {max-height:none; overflow:visible}
+    .text-xs, [class*="text-[11px]"], [class*="text-[10px]"] {font-size:13px; line-height:1.45}
+    [class*="text-[#86948A]"] {color:#a6bbcf}
+    input:not([type="checkbox"]),select {font-size:16px; min-height:40px; min-width:0; border-radius:10px}
+    button:not([role="checkbox"]) {min-height:40px; border-radius:9px; white-space:normal; height:auto}
+    [data-slot="dialog-footer"] {
+      display:flex;flex-flow:row wrap;gap:8px;
+      position:sticky;bottom:0;
+      margin-top:16px;padding:12px 0 calc(12px + env(safe-area-inset-bottom));
+      background:#111a25;border-top:1px solid #334050;
+      button {flex:1 1 104px;min-height:40px;font-size:14px}
+    }
+  }
+  .mobile-settings [role=tablist] {background:#0c131b}
+  .mobile-settings [role=tab][data-state=active] {background:#1c3c39;color:#85f1d2}
+  .dx-dialog {
+    font-size:14px;
+    button {min-height:42px;white-space:normal}
+    input,select {font-size:16px;min-height:42px}
+    .dx-row {flex-wrap:wrap}
+  }
+  [data-slot="select-item"] {min-height:42px;font-size:15px}
+  @media (orientation:portrait) {
+    [data-slot="dialog-content"] {
+      top:auto;left:0;bottom:0;translate:none;
+      width:100%;border-radius:20px 20px 0 0;
+    }
+    #jcal {
+      zoom:var(--panel-scale);
+      width:100%;max-width:100%;
+      height:var(--panel-height);max-height:var(--panel-height);
+      section {position:static}
+      .jgrid button {height:54px;font-size:14px}
+      .jgrid b {font-size:11px}
+      .jtrade {font-size:14px}
+    }
+    .mobile-settings [data-slot="select-trigger"] {min-height:42px;font-size:15px}
+  }
+  @media (max-height:510px) {
+    [data-slot="dialog-content"] [data-slot="dialog-footer"] {position:static}
+    #mobile-option-chain .overflow-y-auto .grid > * {min-height:40px}
+  }
+}

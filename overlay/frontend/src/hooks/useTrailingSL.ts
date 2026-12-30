@@ -18,13 +18,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { useSocketContext } from '@/components/socket/SocketProvider'
-import type { ScalpingAction, ScalpingProduct, ScalpingSLState } from '@/types/scalping'
+import type { ScalpingAction, ScalpingProduct, ScalpingSLState, StopExit } from '@/types/scalping'
 import { showToast } from '@/utils/toast'
 import { useOrderEventRefresh } from './useOrderEventRefresh'
 
 const PERSIST_THROTTLE_MS = 2000
 
 export interface SLState {
+  exit?: StopExit | null
   symbol: string
   exchange: string
   product: ScalpingProduct
@@ -58,7 +59,7 @@ export function findLegSL(
   return slMap[slKey(symbol, exchange, product)]
 }
 
-function fromBackend(s: ScalpingSLState): SLState {
+export function fromBackend(s: ScalpingSLState): SLState {
   const entry = s.entry_price ?? 0
   return {
     symbol: s.symbol,
@@ -75,6 +76,7 @@ function fromBackend(s: ScalpingSLState): SLState {
     currentSl: s.current_sl ?? s.initial_sl ?? entry,
     target: s.target ?? 0,
     active: s.is_active ?? true,
+    exit: s.exit_state ? { state: s.exit_state, message: s.exit_message ?? '' } : null,
   }
 }
 

@@ -1,0 +1,102 @@
+[data-terminal]{--dx-mint:#74e3c3;--dx-border:#293641;--dx-panel:color-mix(in srgb,var(--desk-bg) 91%,white);background:var(--desk-bg);font-variant-numeric:tabular-nums}
+[data-terminal=desktop] main,[data-terminal=desktop] main>div>section{background:var(--desk-bg)}
+[data-terminal=desktop] :is(footer,header){background:color-mix(in srgb,var(--desk-bg) 94%,white);border-color:var(--dx-border)}
+[data-terminal=desktop] footer button{border-radius:8px;touch-action:manipulation}
+[data-terminal=desktop] footer button[class*="font-bold"]{min-height:36px}
+[data-terminal=mobile] footer button[class*="font-bold"]{min-height:40px}
+[data-terminal=desktop] .dx-panes>section{border-radius:10px}
+[data-layout=Index] .dx-panes{grid-template-columns:1fr}
+[data-layout=Index] .dx-panes>section:not([aria-label="Index chart"]),[data-layout=Call] .dx-panes>section[aria-label="Put option chart"],[data-layout=Put] .dx-panes>section[aria-label="Call option chart"],[data-layout="Stack PE"] .dx-panes>section[aria-label="Call option chart"],[data-layout="Stack CE"] .dx-panes>section[aria-label="Put option chart"]{display:none}
+[data-layout=Call] .dx-panes,[data-layout=Put] .dx-panes{grid-template-columns:1fr 1fr}
+[data-layout^=Stack] .dx-panes{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 1fr}
+.dx-dialog,.dx-shield{font:13px/1.45 'Segoe UI',system-ui,sans-serif;color:#e1eef7;letter-spacing:0}
+.dx-dialog button,.mc-controls button.dx-shield{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;border-radius:7px;padding:6px 9px;cursor:pointer;color:#cedde8;min-height:32px;font-weight:550;touch-action:manipulation}
+.dx-dialog button:hover{background:#233445}
+.dx-dialog i{width:7px;height:7px;background:#ffc575;border-radius:50%}
+.dx-dialog .good,.dx-dialog h2{color:var(--dx-mint)}
+.dx-dialog .bad{color:#ff99a0}
+footer .dx-shield,.mc-controls button.dx-shield{background:#11382f;color:#75eac2;min-width:36px}
+footer .dx-warn,.mc-controls button.dx-warn{background:#3a2b1a;color:#ffc476}
+.dx-dialog{position:fixed;inset:0;margin:auto 0 auto auto;max-width:100vw;width:min(500px,100vw);height:100dvh;max-height:100dvh;overflow:auto;overscroll-behavior:contain;color-scheme:dark;background:#0c141e;border:0;border-left:1px solid #283747;box-shadow:-22px 0 55px #02070e75;user-select:text;padding:0}
+.dx-dialog::backdrop{background:#03081196;backdrop-filter:blur(3px)}
+.dx-dialog header,.dx-row{display:flex;gap:10px;align-items:center;justify-content:space-between}
+.dx-dialog header{padding:calc(16px + env(safe-area-inset-top)) 20px 16px;position:sticky;top:0;z-index:2;border-bottom:1px solid #2a3a4b;background:#101c29}
+.dx-content{padding:16px 20px calc(28px + env(safe-area-inset-bottom))}
+.dx-dialog small{display:block;font:600 10px/1.8 system-ui;letter-spacing:.09em;text-transform:uppercase;color:#94abba}
+.dx-dialog h2{font-size:25px;font-weight:600;letter-spacing:-.03em;margin:0}
+.dx-dialog h3,.dx-dialog summary{font-weight:600;font-size:16px;margin:17px 0 10px}
+.dx-dialog p{font-size:13px;line-height:1.55;color:#a6bdcf;margin:9px 0}
+.dx-dialog button,.dx-dialog select,.dx-dialog input{font:inherit;padding:9px 12px;color:#e2edf5;border:1px solid #304155;background:#162232;min-height:40px;border-radius:9px}
+.dx-dialog button:disabled{opacity:.45}
+.dx-dialog input[type=number]{width:115px}
+.dx-dialog input[type=range]{display:block;width:100%;accent-color:#57caa6}
+.dx-dialog input[type=checkbox]{accent-color:#64d7b6;width:19px}
+.dx-dialog button[aria-pressed=true]{color:#82edce;background:#113b35;border-color:#31826e}
+.dx-dialog .dx-row{padding:7px 0;border-bottom:1px solid #233443}
+.dx-dialog button.dx-wide{justify-content:space-between;white-space:normal;padding:12px;width:100%;text-align:left;margin:7px 0}
+.dx-hero,.dx-card,.dx-stats div{padding:15px;background:#14202e;border-radius:12px;margin-bottom:9px;border:1px solid #253445}
+.dx-card b{float:right}
+.dx-hero{background:linear-gradient(135deg,#153834,#13202d)}
+.dx-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.dx-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:14px 0}
+.dx-stats div{color:#a1b9ca;font-size:12px;margin:0;padding:12px}
+.dx-stats b{display:block;color:#f0f7ff;font-size:17px;margin-top:3px}
+@media(max-width:920px){.dx-dialog input,.dx-dialog select{font-size:16px}}
+@media(max-width:420px){.dx-content{padding-inline:13px}.dx-dialog button{min-height:44px}.dx-dialog .dx-row{gap:5px}}
+
+.dx-resize{position:absolute;top:32%;height:36%;width:10px;transform:translateX(-50%);cursor:col-resize;touch-action:none;z-index:3;display:grid;place-items:center}
+.dx-resize:after{content:'';background:#647788;width:3px;height:44px;border-radius:4px}
+footer .dx-error,.mc-controls button.dx-error{color:#ffb0b3;background:#692e36}
+@media(max-width:767px){.dx-resize{display:none}}
+
+.dx-dialog .dx-search{width:100%;margin-bottom:10px}
+[data-terminal=mobile] footer button[class*="font-bold"]{font-variant-numeric:tabular-nums}
+
+.dx-mobile-net{font:600 12px ui-monospace,monospace;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:27px}
+.dx-mobile-warning{padding:2px 10px;text-align:center;white-space:pre;background:#402e15;color:#ffd187;font-size:11px;font-weight:700}
+@media(max-width:420px){[role=tablist][aria-label="Chart tools"] [role=tab] svg{display:none}}
+
+/* Classic mobile dock: one-line orders and the original separate cost estimates. */
+[data-terminal=mobile] footer [data-buy-leg]{min-width:0;min-height:44px;font-size:14px;white-space:nowrap}
+[data-terminal=mobile] footer [data-buy-leg].truncate{flex:1 1 0;padding-inline:2px;font-size:12px}
+@media(orientation:portrait){
+[data-terminal=mobile] :is(footer,.mc-overlay,.dx-mobile-warning){zoom:var(--mc-scale)}
+[data-terminal=mobile] footer button:not([data-buy-leg]){min-height:34px}
+[data-terminal=mobile] .mc-controls button{min-height:32px}
+[data-terminal=mobile] .mc-controls{font-size:12px}
+}
+@media(orientation:landscape){
+[data-terminal=mobile] footer [data-buy-leg]{font-size:11px}
+}
+
+[data-terminal=mobile] .mc-overlay:not(.mc-top) {right:78px}
+[data-terminal=mobile] .mc-option[data-position=true]:not([data-combined=true]){max-width:100%}
+[data-terminal=desktop] footer :is(.dx-tools,.dx-shield){display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 9px;font-size:12px;font-weight:600;cursor:pointer}
+.dx-tools{background:#222730;color:#d6e1ea}
+.dx-tools:hover{background:#303c4b}
+.dx-tools strong{color:#ff9f9f;font-size:10px}
+@media(max-width:1350px){.dx-tools span{display:none}}
+@media(max-width:1400px){
+  [data-terminal=desktop] footer {padding-inline:8px;gap:6px}
+  [data-terminal=desktop] footer>div {gap:5px}
+  [data-terminal=desktop] footer>div.items-start button.font-bold {padding-inline:12px}
+  [data-terminal=desktop] footer>div:last-child button:not(.w-8) {padding-inline:8px}
+  [data-terminal=desktop] footer>div:first-child .border-l {padding-left:6px;gap:4px}
+}
+
+/* Keep desktop controls on their existing rails and reserve height for prices. */
+[data-terminal=desktop]>header {padding-block:3px;row-gap:3px}
+[data-terminal=desktop]>header :is(button,a,[data-slot=select-trigger]) {height:26px;min-height:0}
+[data-terminal=desktop]>footer {padding-block:2px;row-gap:3px}
+[data-terminal=desktop]>footer button.font-bold {min-height:29px;height:29px}
+[data-terminal=desktop]>footer .flex-col {gap:0}
+[data-terminal=desktop]>footer button[title="Tap to refresh estimated cost"] {padding-block:0}
+[data-terminal=desktop]>footer :is(.dx-shield,.dx-tools,.h-8) {height:29px}
+
+.dx-panes .pane-grip{display:inline-flex;flex:none;align-items:center;justify-content:center;width:17px;height:24px;margin-left:-4px;color:#93a9bf;border-radius:4px;cursor:grab;touch-action:none}
+.dx-panes .pane-grip:hover,.dx-panes .pane-grip:focus-visible{color:#85ecd6;background:#214654}
+.dx-panes[data-moving] .pane-grip{cursor:grabbing}
+.dx-panes[data-moving] [data-pane]{position:relative}
+.dx-panes[data-moving] [data-drop]::after{content:"Release to swap";position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;z-index:32;border-radius:6px;background:#063d4666;box-shadow:inset 0 0 0 2px #70e6cf;color:#eafffa;font:600 14px system-ui;text-shadow:0 1px 4px #001}
+.dx-panes [data-pane]>div:first-child:has(.pane-grip){overflow-x:auto;scrollbar-width:none}
+.dx-panes [data-pane]>div:first-child:has(.pane-grip)>div{flex-shrink:0}

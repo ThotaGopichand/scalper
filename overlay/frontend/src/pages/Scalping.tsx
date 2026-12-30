@@ -1,3 +1,8 @@
+import { PaneGrip } from '@/components/scalping/PaneGrip'
+import { StrikeBook, TradeGuard, TicketCost } from '@/components/scalping/Focus'
+import { sandboxExpired, expiredMessage } from '@/lib/scalpingExpiry'
+import { useScalpingBookRefresh } from '@/hooks/useScalpingBookRefresh'
+import { Desk, DesktopTools, useDesk } from '@/components/scalping/Desk'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -27,8 +32,6 @@ import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
 import { ChartDrawToolbar } from '@/components/scalping/ChartDrawToolbar'
 import { ChartThemePicker } from '@/components/scalping/ChartThemePicker'
-import { CostEstimate } from '@/components/scalping/CostEstimate'
-import { QuoteDetails } from '@/components/scalping/QuoteDetails'
 import { GamepadConfigDialog } from '@/components/scalping/GamepadConfigDialog'
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { NetMtmBadge } from '@/components/scalping/NetMtmBadge'
@@ -63,7 +66,7 @@ import { useGamepadScalper } from '@/hooks/useGamepadScalper'
 import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
-import { useOIProfile } from '@/hooks/useOIProfile'
+import { OiLens, useOiLens } from '@/components/scalping/OiLens'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
@@ -126,7 +129,7 @@ const ARMED_STORAGE_KEY = 'scalping.armed'
 const CHART_TF_STORAGE_KEY = 'scalping.chartTf'
 const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
 const OI_PROFILE_STORAGE_KEY = 'oa-scalp-oi-profile'
-const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
+const CHART_TIMEFRAMES = ['1m', '3m', '5m', '15m'] as const
 
 type ScalpingExchange = 'NSE' | 'BSE' | 'NFO' | 'BFO' | 'MCX' | 'CDS'
 const EXCHANGES: ScalpingExchange[] = ['NSE', 'BSE', 'NFO', 'BFO', 'MCX', 'CDS']
@@ -256,6 +259,7 @@ export default function Scalping() {
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null)
   const [chartTf, setChartTf] = useState<string>(loadChartTf)
   const [alignNonce, setAlignNonce] = useState(0)
+  const [chainOpen, setChainOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('positions')
   const [guideOpen, setGuideOpen] = useState(false)
@@ -390,7 +394,8 @@ export default function Scalping() {
   })
   const expiries = useMemo(() => expiryResp?.data ?? [], [expiryResp])
   if (optionsMode && underlying && !expiry && expiries[0]) {
-    setExpiry(expiries[0])
+    const nextExpiry = expiries.find((date) => !sandboxExpired(appMode, exchange, date))
+    setExpiry(nextExpiry ?? expiries[0])
   }
 
   const { data: chainResp } = useQuery({
@@ -398,7 +403,10 @@ export default function Scalping() {
     queryFn: () => scalpingApi.getStrikes(underlying, exchange, expiry, DEFAULT_STRIKE_COUNT),
     enabled: optionsMode && !!underlying && !!expiry,
   })
-  const chain = useMemo(() => (optionsMode ? (chainResp?.chain ?? []) : []), [optionsMode, chainResp])
+  const chain = useMemo(
+    () => (optionsMode ? (chainResp?.chain ?? []) : []),
+    [optionsMode, chainResp]
+  )
   const foExchange = chainResp?.fo_exchange ?? exchange
   const underlyingSym = optionsMode ? (chainResp?.underlying_symbol ?? '') : ''
   const underlyingExch = optionsMode ? (chainResp?.underlying_exchange ?? '') : ''
@@ -498,9 +506,7 @@ export default function Scalping() {
 
   const scopedOrders = useMemo(
     () =>
-      orders.filter(
-        (o) => isBookTimestampToday(o.timestamp) && isInScalpingScope(o, trackedKeys)
-      ),
+      orders.filter((o) => isBookTimestampToday(o.timestamp) && isInScalpingScope(o, trackedKeys)),
     [orders, trackedKeys]
   )
 
@@ -531,6 +537,7 @@ export default function Scalping() {
     }
   }, [])
 
+  const afterOrder = useScalpingBookRefresh(refreshBooks, drawerOpen, appMode)
   useOrderEventRefresh(refreshBooks, { events: [...BOOK_EVENTS], delay: 150 })
 
   const symbols = useMemo(() => {
@@ -545,12 +552,28 @@ export default function Scalping() {
     if (optionsMode && underlyingSym && underlyingExch) add(underlyingSym, underlyingExch)
     if (ceLeg) add(ceLeg.symbol, ceLeg.exchange)
     if (peLeg) add(peLeg.symbol, peLeg.exchange)
+    if (chainOpen)
+      for (const r of chain) {
+        if (r.ce?.symbol) add(r.ce.symbol, foExchange)
+        if (r.pe?.symbol) add(r.pe.symbol, foExchange)
+      }
     if (singleLeg) add(singleLeg.symbol, singleLeg.exchange)
     for (const p of positions) {
       if (Number(p.quantity) !== 0) add(p.symbol, p.exchange)
     }
     return list
-  }, [optionsMode, underlyingSym, underlyingExch, ceLeg, peLeg, singleLeg, positions])
+  }, [
+    optionsMode,
+    underlyingSym,
+    underlyingExch,
+    ceLeg,
+    peLeg,
+    singleLeg,
+    positions,
+    chainOpen,
+    chain,
+    foExchange,
+  ])
 
   const {
     data: marketData,
@@ -646,12 +669,17 @@ export default function Scalping() {
     predefRef.current = predefConfig
   })
 
-  const { oiProfile } = useOIProfile({
+  const oiLens = useOiLens(
     underlying,
     foExchange,
     expiry,
-    enabled: Boolean(showOiProfile && optionsMode),
-  })
+    underlyingTick?.ltp,
+    Math.max(
+      marketData.get(underlyingExch + ':' + underlyingSym)?.lastUpdate || 0,
+      mqFetchedAtRef.current
+    ),
+    optionsMode
+  )
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
   const {
@@ -731,6 +759,7 @@ export default function Scalping() {
     segment,
   ])
   const {
+    syncStatus,
     triggerMap,
     setIndexTrigger,
     clearIndexTrigger,
@@ -770,7 +799,6 @@ export default function Scalping() {
   )
   const openPositionRows = useMemo(() => positionRows.filter((r) => r.netQty !== 0), [positionRows])
   const openPositionsCount = openPositionRows.length
-  const netQty = positionRows.reduce((a, r) => a + r.netQty, 0)
   const sourcesReady = Boolean(
     apiKey &&
       posLoaded &&
@@ -793,16 +821,7 @@ export default function Scalping() {
         sourcesReady,
         isToday: isBookTimestampToday,
       }),
-    [
-      positions,
-      trades,
-      trackedKeys,
-      trackedScope,
-      slMap,
-      liveLtp,
-      brokerageRate,
-      sourcesReady,
-    ]
+    [positions, trades, trackedKeys, trackedScope, slMap, liveLtp, brokerageRate, sourcesReady]
   )
 
   const [slDialogTarget, setSlDialogTarget] = useState<SLTarget | null>(null)
@@ -1193,6 +1212,7 @@ export default function Scalping() {
     peLeg,
     singleLeg,
     appMode,
+    expiry,
     segment,
     equityShares,
   }
@@ -1201,6 +1221,56 @@ export default function Scalping() {
     stateRef.current = entryState
   })
 
+  const desk = useDesk({
+    armed,
+    strikes: chain.map((x) => Number(x.strike)).filter((n) => n > 0),
+    chooseStrikes: (str) => {
+      setPeStrike(str)
+      setCeStrike(str)
+    },
+    funds: fundsQuery.data?.availablecash,
+    ceStrike,
+    peStrike,
+    spotTime:
+      marketData.get(underlyingExch + ':' + underlyingSym)?.lastUpdate || mqFetchedAtRef.current,
+    ceTick,
+    peTick,
+    syncStatus,
+    niftyReady: exchange === 'NFO' && underlying === 'NIFTY' && optionsMode,
+    mobile: false,
+    appMode,
+    brokerName,
+    displayMtm,
+    brokerageRate,
+    sourcesReady,
+    underlying,
+    expiry,
+    spot: underlyingTick?.ltp,
+    positions: openPositionRows,
+    triggers: activeSpotTriggerItems,
+    feed: isFallbackMode
+      ? 'Polling'
+      : isAuthenticated
+        ? 'Live'
+        : isConnected
+          ? 'Connecting'
+          : 'Offline',
+    riskGuard,
+    chartTheme,
+    setChartTheme,
+    chartTf,
+    setChartTf,
+    lots,
+    setLots,
+    ce: ceLeg?.symbol,
+    pe: peLeg?.symbol,
+    cePrice: ceTick?.ltp,
+    pePrice: peTick?.ltp,
+    ceSize: ceLeg?.lotsize,
+    peSize: peLeg?.lotsize,
+    books: () => setDrawerOpen(true),
+    shield: () => setIndexTriggerOpen(true),
+  })
   const submitOrder = useCallback(
     async (leg: SelectedLeg | null, action: ScalpingAction): Promise<boolean> => {
       if (riskLocked) {
@@ -1224,6 +1294,17 @@ export default function Scalping() {
       if (!leg.lotsize) {
         showToast.error('Lot/contract size unavailable for this instrument', 'orders')
         return false
+      }
+      if (action === 'BUY' && leg.exchange === 'NFO' && /(CE|PE)$/.test(leg.symbol)) {
+        if (sandboxExpired(s.appMode, leg.exchange, s.expiry)) {
+          showToast.error(expiredMessage, 'orders')
+          return false
+        }
+        const reason = desk.validate.current(leg.symbol, leg.lotsize)
+        if (reason) {
+          showToast.error(reason, 'orders')
+          return false
+        }
       }
       const orderPendingKey = `${leg.exchange}:${leg.symbol}:${action}`
       if (orderPendingRef.current.has(orderPendingKey)) return false
@@ -1257,6 +1338,7 @@ export default function Scalping() {
         })
         setLastLatencyMs(Math.round(performance.now() - t0))
         if (res.status === 'success') {
+          afterOrder()
           triggerScalpCue('entry')
           if (leg.optionType) lastEntrySideRef.current = leg.optionType
           attachPredefinedSL(leg, action, quantity, s.product)
@@ -1282,7 +1364,7 @@ export default function Scalping() {
         setPendingOrderKeys(new Set(orderPendingRef.current))
       }
     },
-    [attachPredefinedSL, refreshRiskGuard, riskLocked, riskLockReason]
+    [afterOrder, attachPredefinedSL, refreshRiskGuard, riskLocked, riskLockReason]
   )
 
   const doCloseAll = useCallback(async () => {
@@ -1452,13 +1534,9 @@ export default function Scalping() {
         trailingEnabled: existing?.trailingEnabled ?? false,
         trailingStep: existing?.trailingStep ?? 0,
         highestPrice:
-          side === 'BUY'
-            ? Math.max(row.avgPrice, live)
-            : (existing?.highestPrice ?? row.avgPrice),
+          side === 'BUY' ? Math.max(row.avgPrice, live) : (existing?.highestPrice ?? row.avgPrice),
         lowestPrice:
-          side === 'SELL'
-            ? Math.min(row.avgPrice, live)
-            : (existing?.lowestPrice ?? row.avgPrice),
+          side === 'SELL' ? Math.min(row.avgPrice, live) : (existing?.lowestPrice ?? row.avgPrice),
         currentSl: bePrice,
         target: existing?.target ?? 0,
         active: true,
@@ -1612,7 +1690,7 @@ export default function Scalping() {
   // Global keyboard shortcuts (arrows + F6/F7 + P/O/T/C/chart hotkeys)
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (e.repeat) return
+      if (e.repeat || document.querySelector('[data-desk-modal]') || e.ctrlKey || e.metaKey) return
       if (e.key === 'Escape') {
         if (guideOpen) {
           setGuideOpen(false)
@@ -1786,6 +1864,7 @@ export default function Scalping() {
   // Gamepad / Joystick dispatch
   const handleGamepadAction = useCallback(
     (action: GamepadActionId) => {
+      if (document.querySelector('[data-desk-modal]')) return
       if (action === 'toggle_arm') {
         const next = !controllerArmed
         setControllerArmed(next)
@@ -1879,18 +1958,38 @@ export default function Scalping() {
     onCaptureButton: handleCaptureButton,
   })
 
-  const ceLotsQty = isEquityExch ? equityShares : lots * (ceLeg?.lotsize || 0)
-  const peLotsQty = isEquityExch ? equityShares : lots * (peLeg?.lotsize || 0)
-  const singleQty = isEquityExch ? equityShares : lots * (singleLeg?.lotsize || 0)
-
   const spotUp = (underlyingTick?.change_percent ?? underlyingTick?.change ?? 0) >= 0
   const spotDec = priceDecimals(underlyingExch)
   const ceDec = priceDecimals(ceLeg?.exchange ?? foExchange)
   const peDec = priceDecimals(peLeg?.exchange ?? foExchange)
   const predefActive = predefSlOn || predefTgtOn
 
+  const indexSlot = desk.order.indexOf('INDEX')
+  const indexEdge =
+    indexSlot === 0 ? centerWidth : indexSlot === 2 ? 100 - centerWidth : (100 - centerWidth) / 2
+  const guardActions: import('@/components/scalping/PositionDrawer').GuardActions = {
+    closingKeys,
+    closingAll,
+    lotSizeForRow,
+    onCloseHalf: doCloseHalf,
+    onCloseRow: doCloseRow,
+    onBreakevenSL: doBreakevenSL,
+    onEditSL: (r) =>
+      setSlDialogTarget({
+        symbol: r.symbol,
+        exchange: r.exchange,
+        product: r.product,
+        optionType: r.symbol.toUpperCase().endsWith('PE') ? 'PE' : 'CE',
+      }),
+  }
   return (
-    <div className="flex h-screen w-full flex-col overflow-hidden bg-[#10141A] text-[#DFE2EB] select-none">
+    <div
+      data-terminal="desktop"
+      data-skin={chartTheme}
+      data-layout={maximizedPane ? 'All' : desk.layout}
+      style={desk.style}
+      className="flex h-screen w-full flex-col overflow-hidden bg-[#10141A] text-[#DFE2EB] select-none"
+    >
       {/* Slim Single-Line Top Strip */}
       <header
         hidden={focused}
@@ -1923,120 +2022,125 @@ export default function Scalping() {
             </span>
           </div>
 
-          <Select value={exchange} onValueChange={(v) => setExchange(v as ScalpingExchange)}>
-            <SelectTrigger className="h-7 w-[74px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-              {EXCHANGES.map((x) => (
-                <SelectItem key={x} value={x} className="font-mono text-xs">
-                  {x}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select
-            value={segment}
-            onValueChange={(v) => {
-              const nextSeg = v as Segment
-              setSegment(nextSeg)
-              if (nextSeg === 'OPTIONS') {
-                setInstrument(null)
-              } else {
-                setCeStrike('')
-                setPeStrike('')
-              }
-            }}
-          >
-            <SelectTrigger className="h-7 w-[92px] border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
-              {isEquityExch ? (
-                <SelectItem value="EQUITY" className="text-xs">
-                  Equity
-                </SelectItem>
-              ) : (
-                <>
-                  <SelectItem value="OPTIONS" className="text-xs">
-                    Options
-                  </SelectItem>
-                  <SelectItem value="FUTURES" className="text-xs">
-                    Futures
-                  </SelectItem>
-                </>
-              )}
-            </SelectContent>
-          </Select>
-
-          {isEquityExch ? (
-            <div className="relative">
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={instrument?.symbol ?? 'Search stock…'}
-                className="h-7 w-40 border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB] placeholder:text-[#86948A]"
-              />
-              {equityResults.length > 0 && (
-                <div className="absolute left-0 z-30 mt-1 max-h-60 w-60 overflow-auto rounded border border-[#2D3137] bg-[#181C22] shadow-lg">
-                  {equityResults.slice(0, 25).map((r) => (
-                    <button
-                      type="button"
-                      key={`${r.exchange}:${r.symbol}`}
-                      className="block w-full px-2.5 py-1.5 text-left font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31]"
-                      onClick={() => {
-                        setInstrument(r)
-                        setSearchQuery('')
-                      }}
-                    >
-                      {r.symbol}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+          {desk.nifty && desk.p.niftyReady ? (
+            <strong>NIFTY 50</strong>
           ) : (
-            <div className="relative">
-              <Input
-                value={underlyingOpen ? underlyingQuery : underlying}
-                placeholder="Underlying…"
-                onFocus={() => {
-                  setUnderlyingQuery('')
-                  setUnderlyingOpen(true)
-                }}
-                onChange={(e) => setUnderlyingQuery(e.target.value)}
-                onBlur={() => window.setTimeout(() => setUnderlyingOpen(false), 150)}
-                className="h-7 w-32 border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs font-semibold text-[#DFE2EB]"
-              />
-              {underlyingOpen && underlyingMatches.length > 0 && (
-                <div className="absolute left-0 z-30 mt-1 max-h-72 w-44 overflow-auto rounded border border-[#2D3137] bg-[#181C22] shadow-lg">
-                  {underlyingMatches.map((nm) => (
-                    <button
-                      type="button"
-                      key={nm}
-                      className={`block w-full px-2.5 py-1.5 text-left font-mono text-xs hover:bg-[#262A31] ${
-                        nm === underlying ? 'bg-[#262A31] text-[#4EDEA3]' : 'text-[#DFE2EB]'
-                      }`}
-                      onMouseDown={(ev) => ev.preventDefault()}
-                      onClick={() => {
-                        setUnderlying(nm)
-                        setUnderlyingQuery('')
-                        setUnderlyingOpen(false)
-                        setExpiry('')
-                        setCeStrike('')
-                        setPeStrike('')
-                        setInstrument(null)
-                      }}
-                    >
-                      {nm}
-                    </button>
+            <>
+              <Select value={exchange} onValueChange={(v) => setExchange(v as ScalpingExchange)}>
+                <SelectTrigger className="h-7 w-[74px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+                  {EXCHANGES.map((x) => (
+                    <SelectItem key={x} value={x} className="font-mono text-xs">
+                      {x}
+                    </SelectItem>
                   ))}
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={segment}
+                onValueChange={(v) => {
+                  const nextSeg = v as Segment
+                  setSegment(nextSeg)
+                  if (nextSeg === 'OPTIONS') {
+                    setInstrument(null)
+                  } else {
+                    setCeStrike('')
+                    setPeStrike('')
+                  }
+                }}
+              >
+                <SelectTrigger className="h-7 w-[92px] border-[#2D3137] bg-[#10141A] px-2 text-xs text-[#DFE2EB]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-[#2D3137] bg-[#181C22] text-[#DFE2EB]">
+                  {isEquityExch ? (
+                    <SelectItem value="EQUITY" className="text-xs">
+                      Equity
+                    </SelectItem>
+                  ) : (
+                    <>
+                      <SelectItem value="OPTIONS" className="text-xs">
+                        Options
+                      </SelectItem>
+                      <SelectItem value="FUTURES" className="text-xs">
+                        Futures
+                      </SelectItem>
+                    </>
+                  )}
+                </SelectContent>
+              </Select>
+
+              {isEquityExch ? (
+                <div className="relative">
+                  <Input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={instrument?.symbol ?? 'Search stock…'}
+                    className="h-7 w-40 border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB] placeholder:text-[#86948A]"
+                  />
+                  {equityResults.length > 0 && (
+                    <div className="absolute left-0 z-30 mt-1 max-h-60 w-60 overflow-auto rounded border border-[#2D3137] bg-[#181C22] shadow-lg">
+                      {equityResults.slice(0, 25).map((r) => (
+                        <button
+                          type="button"
+                          key={`${r.exchange}:${r.symbol}`}
+                          className="block w-full px-2.5 py-1.5 text-left font-mono text-xs text-[#DFE2EB] hover:bg-[#262A31]"
+                          onClick={() => {
+                            setInstrument(r)
+                            setSearchQuery('')
+                          }}
+                        >
+                          {r.symbol}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="relative">
+                  <Input
+                    value={underlyingOpen ? underlyingQuery : underlying}
+                    placeholder="Underlying…"
+                    onFocus={() => {
+                      setUnderlyingQuery('')
+                      setUnderlyingOpen(true)
+                    }}
+                    onChange={(e) => setUnderlyingQuery(e.target.value)}
+                    onBlur={() => window.setTimeout(() => setUnderlyingOpen(false), 150)}
+                    className="h-7 w-32 border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs font-semibold text-[#DFE2EB]"
+                  />
+                  {underlyingOpen && underlyingMatches.length > 0 && (
+                    <div className="absolute left-0 z-30 mt-1 max-h-72 w-44 overflow-auto rounded border border-[#2D3137] bg-[#181C22] shadow-lg">
+                      {underlyingMatches.map((nm) => (
+                        <button
+                          type="button"
+                          key={nm}
+                          className={`block w-full px-2.5 py-1.5 text-left font-mono text-xs hover:bg-[#262A31] ${
+                            nm === underlying ? 'bg-[#262A31] text-[#4EDEA3]' : 'text-[#DFE2EB]'
+                          }`}
+                          onMouseDown={(ev) => ev.preventDefault()}
+                          onClick={() => {
+                            setUnderlying(nm)
+                            setUnderlyingQuery('')
+                            setUnderlyingOpen(false)
+                            setExpiry('')
+                            setCeStrike('')
+                            setPeStrike('')
+                            setInstrument(null)
+                          }}
+                        >
+                          {nm}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
+            </>
           )}
-
           {optionsMode && (
             <Select value={expiry} onValueChange={setExpiry} disabled={!underlying}>
               <SelectTrigger className="h-7 w-[108px] border-[#2D3137] bg-[#10141A] px-2 font-mono text-xs text-[#DFE2EB]">
@@ -2109,6 +2213,11 @@ export default function Scalping() {
             </button>
           )}
 
+          {!isSingle && (
+            <button className="focus-chain" onClick={() => setChainOpen(true)}>
+              Chain
+            </button>
+          )}
           <ChartThemePicker value={chartTheme} onChange={setChartTheme} />
         </div>
 
@@ -2285,7 +2394,24 @@ export default function Scalping() {
         </div>
       )}
 
-      {/* Full-Height Chart Workspace */}
+      <Desk desk={desk} />
+      {chainOpen && (
+        <StrikeBook
+          chain={chain}
+          underlying={underlying}
+          expiry={expiry}
+          foExchange={foExchange}
+          atm={chainResp?.atm_strike}
+          ce={ceStrike}
+          pe={peStrike}
+          getTick={getTick}
+          close={() => setChainOpen(false)}
+          choose={(side, strike) => {
+            ;(side === 'PE' ? setPeStrike : setCeStrike)(strike)
+            setChainOpen(false)
+          }}
+        />
+      )}
       <main className="flex-1 min-h-0 overflow-y-auto bg-[#0A0E14] p-1.5 md:overflow-hidden">
         <Suspense
           fallback={<div className="h-full w-full rounded border border-[#2D3137] bg-[#10141A]" />}
@@ -2425,15 +2551,19 @@ export default function Scalping() {
             </section>
           ) : (
             <div
-              className="grid h-full grid-cols-1 gap-1.5 md:grid-cols-[var(--scalp-panes)]"
+              className="dx-panes relative grid h-full grid-cols-1 gap-1.5 md:grid-cols-[var(--scalp-panes)]"
               style={
                 {
-                  '--scalp-panes': `minmax(0,1fr) ${centerWidth}% minmax(0,1fr)`,
+                  '--scalp-panes': desk.order
+                    .map((p) => (p === 'INDEX' ? centerWidth + '%' : 'minmax(0,1fr)'))
+                    .join(' '),
                 } as React.CSSProperties
               }
             >
-              {/* LEFT PANE: CALL (CE) */}
+              {/* CALL (CE) */}
               <section
+                data-pane="CE"
+                style={{ order: desk.order.indexOf('CE') }}
                 aria-label="Call option chart"
                 className={
                   maximizedPane === 'CE'
@@ -2446,6 +2576,8 @@ export default function Scalping() {
                 {maximizedPane !== 'CE' && (
                   <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[#2D3137] bg-[#181C22] px-2 py-1">
                     <div className="flex min-w-0 items-center gap-1">
+                      {' '}
+                      {!maximizedPane && <PaneGrip pane="CE" order={desk.order} swap={desk.swap} />}
                       <span className="rounded bg-[#003824] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#4EDEA3]">
                         CE
                       </span>
@@ -2576,6 +2708,8 @@ export default function Scalping() {
                     visibleBars={60}
                     linkGroup={chartLinkGroup}
                     alignNonce={alignNonce}
+                    showVwap={desk.vwap}
+                    netBreakEven={desk.be(ceLeg?.symbol)}
                     positionLine={toPositionLine(cePos, ceEffectiveSL ?? ceSL, ceLeg?.tickSize)}
                     onUpdateLevels={
                       ceLeg && cePos
@@ -2598,8 +2732,37 @@ export default function Scalping() {
                 </div>
               </section>
 
-              {/* MIDDLE PANE: INDEX */}
+              {desk.layout === 'All' && !maximizedPane && (
+                <div
+                  className="dx-resize"
+                  role="separator"
+                  aria-label="Resize index pane"
+                  style={{ left: indexEdge + '%' }}
+                  onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+                  onPointerMove={(e) => {
+                    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
+                    const box = e.currentTarget.parentElement!.getBoundingClientRect()
+                    const at = (100 * (e.clientX - box.left)) / box.width
+                    const width = Math.round(
+                      Math.max(
+                        26,
+                        Math.min(
+                          60,
+                          indexSlot === 0 ? at : indexSlot === 2 ? 100 - at : 100 - 2 * at
+                        )
+                      )
+                    )
+                    setCenterWidth(width)
+                    try {
+                      localStorage.setItem('scalping.centerWidth', String(width))
+                    } catch {}
+                  }}
+                />
+              )}
+              {/* INDEX */}
               <section
+                data-pane="INDEX"
+                style={{ order: desk.order.indexOf('INDEX') }}
                 aria-label="Index chart"
                 className={
                   maximizedPane === 'INDEX'
@@ -2610,6 +2773,10 @@ export default function Scalping() {
                 {maximizedPane !== 'INDEX' && (
                   <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#2D3137] bg-[#181C22] px-2 py-1">
                     <div className="flex items-center gap-1.5">
+                      {' '}
+                      {!maximizedPane && (
+                        <PaneGrip pane="INDEX" order={desk.order} swap={desk.swap} />
+                      )}
                       <button
                         type="button"
                         onClick={() => selectInstrumentSlot(-1)}
@@ -2770,7 +2937,9 @@ export default function Scalping() {
                       showIndexLevels={showIndexLevels}
                       onToggleIndexLevels={() => setShowIndexLevels((v) => !v)}
                       showOiProfile={showOiProfile}
-                      onToggleOiProfile={optionsMode ? () => setShowOiProfile((v) => !v) : undefined}
+                      onToggleOiProfile={
+                        optionsMode ? () => setShowOiProfile((v) => !v) : undefined
+                      }
                     />
                   )}
                   {armedEntryPick && maximizedPane !== 'INDEX' && (
@@ -2818,14 +2987,16 @@ export default function Scalping() {
                     showIndexLevels={showIndexLevels}
                     prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
                     showOiProfile={showOiProfile}
-                    oiProfile={oiProfile}
+                    oiProfile={oiLens.profile}
                     onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
                   />
                 </div>
               </section>
 
-              {/* RIGHT PANE: PUT (PE) */}
+              {/* PUT (PE) */}
               <section
+                data-pane="PE"
+                style={{ order: desk.order.indexOf('PE') }}
                 aria-label="Put option chart"
                 className={
                   maximizedPane === 'PE'
@@ -2838,6 +3009,8 @@ export default function Scalping() {
                 {maximizedPane !== 'PE' && (
                   <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[#2D3137] bg-[#181C22] px-2 py-1">
                     <div className="flex min-w-0 items-center gap-1">
+                      {' '}
+                      {!maximizedPane && <PaneGrip pane="PE" order={desk.order} swap={desk.swap} />}
                       <span className="rounded bg-[#17479B] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#E6F2FF]">
                         PE
                       </span>
@@ -2968,6 +3141,8 @@ export default function Scalping() {
                     visibleBars={60}
                     linkGroup={chartLinkGroup}
                     alignNonce={alignNonce}
+                    showVwap={desk.vwap}
+                    netBreakEven={desk.be(peLeg?.symbol)}
                     positionLine={toPositionLine(pePos, peEffectiveSL ?? peSL, peLeg?.tickSize)}
                     onUpdateLevels={
                       peLeg && pePos
@@ -2995,7 +3170,17 @@ export default function Scalping() {
       </main>
 
       {/* Compact Bottom Execution Toolbar */}
-      <footer className="shrink-0 border-t border-[#2D3137] bg-[#181C22] px-3 py-1.5 flex flex-wrap items-center justify-between gap-3">
+      {!maximizedPane && openPositionsCount > 0 && (
+        <TradeGuard
+          actions={guardActions}
+          rows={openPositionRows}
+          enabled={!!underlyingSym}
+          count={activeSpotTriggerItems.length}
+          shield={() => setIndexTriggerOpen(true)}
+          books={desk.p.books}
+        />
+      )}
+      <footer className="shrink-0 border-t border-[#2D3137] bg-[#181C22] px-3 py-1.5 flex flex-nowrap items-center justify-between gap-3">
         {/* Left: Focus + Spot Width + Lots Stepper + MTM */}
         <div className="flex items-center gap-2.5">
           <button
@@ -3011,6 +3196,11 @@ export default function Scalping() {
           >
             {focused ? 'Show' : 'Focus'}
           </button>
+          {focused && !isSingle && (
+            <button className="focus-chain" onClick={() => setChainOpen(true)}>
+              Chain
+            </button>
+          )}
           {!focused && optionsMode && (
             <label className="hidden items-center gap-1 font-mono text-[10px] text-[#86948A] lg:flex">
               Spot {centerWidth}%
@@ -3091,24 +3281,24 @@ export default function Scalping() {
             </div>
           )}
 
-          <div className="flex items-center gap-2 border-l border-[#2D3137] pl-3 font-mono">
+          <button
+            type="button"
+            className="dock-mtm"
+            onClick={() => toggleDrawerTab('capital')}
+            title="Open Capital for P&L and charges"
+          >
             <NetMtmBadge
               netMtm={displayMtm.netMtm}
+              partialNet={displayMtm.partialNet}
               brokerageRate={brokerageRate}
             />
-            {netQty !== 0 && (
-              <span className="text-[11px] text-[#86948A]">
-                ({netQty > 0 ? `+${netQty}` : netQty})
-              </span>
-            )}
-          </div>
+          </button>
         </div>
-
-        {/* Center: Call & Put Execution Buttons with Live Cost Below */}
-        {isSingle ? (
-          <div className="flex items-start gap-3">
-            <div className="flex flex-col items-center gap-0.5">
+        <div className="dock-orders">
+          {isSingle ? (
+            <>
               <Button
+                title={singleLeg?.symbol}
                 type="button"
                 disabled={
                   !singleLeg ||
@@ -3118,19 +3308,10 @@ export default function Scalping() {
                 onClick={() => submitOrder(singleLeg, 'BUY')}
                 className="h-8 rounded bg-[#10B981] px-5 text-xs font-bold text-[#002113] hover:bg-[#4EDEA3] disabled:opacity-60"
               >
-                ↑ Buy {singleLeg?.symbol ?? ''}
+                Buy
               </Button>
-              <CostEstimate
-                symbol={singleLeg?.symbol}
-                exchange={singleLeg?.exchange}
-                qty={singleQty}
-                switchKey={`${underlying}:${singleLeg?.symbol ?? ''}`}
-                showQty
-                decimals={2}
-              />
-            </div>
-            <div className="flex flex-col items-center gap-0.5">
               <Button
+                title={singleLeg?.symbol}
                 type="button"
                 disabled={
                   !singleLeg ||
@@ -3140,74 +3321,64 @@ export default function Scalping() {
                 onClick={() => submitOrder(singleLeg, 'SELL')}
                 className="h-8 rounded bg-[#93000A] px-5 text-xs font-bold text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-60"
               >
-                ↓ Sell {singleLeg?.symbol ?? ''}
+                Sell
               </Button>
-              <span className="font-mono text-[11px] text-[#86948A] tabular-nums">
-                Qty {singleQty}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-start gap-3">
-            <div className="flex flex-col items-center gap-0.5">
-              <Button
-                type="button"
-                disabled={
-                  !ceLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
-                }
-                onClick={() => submitOrder(ceLeg, 'BUY')}
-                className="h-8 rounded bg-[#10B981] px-5 text-xs font-bold text-[#002113] hover:bg-[#4EDEA3] disabled:opacity-60"
-              >
-                ↑ Buy Call ({ceStrike || '—'} CE)
-              </Button>
-              <div className="flex items-center gap-2">
-                <CostEstimate
-                  symbol={ceLeg?.symbol}
-                  exchange={ceLeg?.exchange}
-                  qty={ceLotsQty}
-                  switchKey={`${underlying}:${ceStrike}:${expiry}`}
-                  showQty
-                  decimals={2}
-                />
-                <QuoteDetails tick={ceTick} quantity={ceLotsQty} cfg={predefConfig} />
-              </div>
-            </div>
-
-            <div className="flex flex-col items-center gap-0.5">
-              <Button
-                type="button"
-                disabled={
-                  !peLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
-                }
-                onClick={() => submitOrder(peLeg, 'BUY')}
-                className="h-8 rounded bg-[#17479B] px-5 text-xs font-bold text-[#E6F2FF] hover:bg-[#2563EB] hover:text-white disabled:opacity-60"
-              >
-                → Buy Put ({peStrike || '—'} PE)
-              </Button>
-              <div className="flex items-center gap-2">
-                <CostEstimate
-                  symbol={peLeg?.symbol}
+            </>
+          ) : (
+            <>
+              <div className="dock-ticket">
+                <Button
+                  title={peLeg?.symbol}
+                  type="button"
+                  disabled={
+                    !peLeg ||
+                    riskLocked ||
+                    pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
+                  }
+                  onClick={() => submitOrder(peLeg, 'BUY')}
+                  className="h-8 rounded bg-[#17479B] px-5 text-xs font-bold text-[#E6F2FF] hover:bg-[#2563EB] hover:text-white disabled:opacity-60"
+                >
+                  Buy {peStrike || '—'} PE
+                </Button>
+                <TicketCost
+                  key={peLeg?.exchange + '/' + peLeg?.symbol}
                   exchange={peLeg?.exchange}
-                  qty={peLotsQty}
-                  switchKey={`${underlying}:${peStrike}:${expiry}`}
-                  showQty
-                  decimals={2}
+                  symbol={peLeg?.symbol}
+                  qty={lots * (peLeg?.lotsize || 0)}
+                  side="PE"
                 />
-                <QuoteDetails tick={peTick} quantity={peLotsQty} cfg={predefConfig} />
               </div>
-            </div>
-          </div>
-        )}
-
-        {/* Right: Keyboard Hint, Sound Toggle, Positions Drawer & Exit All */}
+              <div className="dock-ticket">
+                <Button
+                  title={ceLeg?.symbol}
+                  type="button"
+                  disabled={
+                    !ceLeg ||
+                    riskLocked ||
+                    pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
+                  }
+                  onClick={() => submitOrder(ceLeg, 'BUY')}
+                  className="h-8 rounded bg-[#10B981] px-5 text-xs font-bold text-[#002113] hover:bg-[#4EDEA3] disabled:opacity-60"
+                >
+                  Buy {ceStrike || '—'} CE
+                </Button>
+                <TicketCost
+                  key={ceLeg?.exchange + '/' + ceLeg?.symbol}
+                  exchange={ceLeg?.exchange}
+                  symbol={ceLeg?.symbol}
+                  qty={lots * (ceLeg?.lotsize || 0)}
+                  side="CE"
+                />
+              </div>
+            </>
+          )}
+        </div>
+        {/* Right: Workspace, Sound Toggle, Positions Drawer & Exit All */}
         <div className="flex items-center gap-2">
-          <span className="hidden font-mono text-[10px] text-[#86948A] xl:inline">
-            {!isSingle ? '↑/↓ CE · →/← PE · ' : ''}P Pos · C Cap · F7 Cxl
-          </span>
+          <DesktopTools desk={desk} />
+          {!isSingle && ['NFO', 'BFO'].includes(foExchange) && expiry && (
+            <OiLens lens={oiLens} visible={showOiProfile} toggle={setShowOiProfile} />
+          )}
           <Button
             type="button"
             size="sm"
@@ -3224,7 +3395,7 @@ export default function Scalping() {
           </Button>
           <Button
             type="button"
-            onClick={() => setDrawerOpen((v) => !v)}
+            onClick={() => toggleDrawerTab('positions')}
             className="h-8 gap-1.5 bg-[#262A31] px-3 text-xs font-semibold text-[#DFE2EB] hover:bg-[#353940]"
           >
             <ListChecks className="h-3.5 w-3.5 text-[#4EDEA3]" />
@@ -3248,12 +3419,20 @@ export default function Scalping() {
         onClose={() => setDrawerOpen(false)}
         activeTab={drawerTab}
         onTabChange={setDrawerTab}
+        bookUnavailable={
+          !posLoaded ||
+          !trackedLoaded ||
+          posResp?.status !== 'success' ||
+          trackedResp?.status !== 'success' ||
+          displayMtm.scopeIssue === 'malformed-position'
+        }
+        onRefreshBooks={refreshBooks}
         positionRows={displayMtm.displayPositionRows}
         orders={scopedOrders}
         trades={displayMtm.scopedTrades}
         netMtm={displayMtm.netMtm}
-        closingKeys={closingKeys}
-        closingAll={closingAll}
+        partialNet={displayMtm.partialNet}
+        executionCharges={displayMtm.executionCharges}
         brokerName={brokerName}
         onBrokerageRateChange={setBrokerageRate}
         appMode={appMode}
@@ -3261,18 +3440,8 @@ export default function Scalping() {
         fundsLoading={fundsQuery.isFetching}
         onRefreshFunds={() => void fundsQuery.refetch()}
         capitalBuyLegs={capitalBuyLegs}
-        onCloseRow={doCloseRow}
-        onCloseHalf={doCloseHalf}
-        onBreakevenSL={doBreakevenSL}
-        lotSizeForRow={lotSizeForRow}
-        onEditSL={(r) =>
-          setSlDialogTarget({
-            symbol: r.symbol,
-            exchange: r.exchange,
-            product: r.product,
-            optionType: r.symbol.toUpperCase().endsWith('PE') ? 'PE' : 'CE',
-          })
-        }
+        sessionStats={{ peak: desk.peak, net: desk.net, trades: desk.sessions.length }}
+        {...guardActions}
         onCancelAll={doCancelAll}
         onCloseAll={doCloseAll}
       />

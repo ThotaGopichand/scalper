@@ -1,10 +1,17 @@
+import { StrikeBook, TradeGuard, TicketCost } from '@/components/scalping/Focus'
+import { sandboxExpired, expiredMessage } from '@/lib/scalpingExpiry'
+import { useScalpingBookRefresh } from '@/hooks/useScalpingBookRefresh'
+import { Desk, useDesk } from '@/components/scalping/Desk'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  BookOpen,
+  ChartNoAxesCombined,
+  Wallet,
+  Settings2,
   AlignHorizontalJustifyCenter,
   ArrowUpRight,
   CandlestickChart,
   ChartNoAxesColumn,
-  ChevronDown,
   Clock3,
   Ellipsis,
   Layers,
@@ -17,7 +24,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
-  X,
 } from 'lucide-react'
 import { createLinkGroup } from 'openalgo-charts'
 import {
@@ -33,7 +39,7 @@ import {
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
 import { ChartDrawToolbar } from '@/components/scalping/ChartDrawToolbar'
-import { CostEstimate } from '@/components/scalping/CostEstimate'
+
 import { IndexTriggerDialog } from '@/components/scalping/IndexTriggerDialog'
 import { type ActiveChartSide, MobileChartSwitch } from '@/components/scalping/MobileChartSwitch'
 import { MobileConfigDialog, type MobileExchange } from '@/components/scalping/MobileConfigDialog'
@@ -47,6 +53,8 @@ import {
 } from '@/components/scalping/MobileSettings'
 import { MobileStrikeButton } from '@/components/scalping/MobileStrikeButton'
 import '@/components/scalping/mobile-chart-controls.css'
+import '@/components/scalping/mobile-panels.css'
+import '@/components/scalping/phone.css'
 import { type CapitalBuyLeg, PositionDrawer } from '@/components/scalping/PositionDrawer'
 import { RiskLockBanner } from '@/components/scalping/RiskGuardPanel'
 import type { ScalpSpotEntryItem, ScalpSpotTriggerItem } from '@/components/scalping/ScalpChart'
@@ -56,7 +64,7 @@ import { newEntryId, SpotEntryDialog } from '@/components/scalping/SpotEntryDial
 import { type IndexEntryState, useIndexEntry } from '@/hooks/useIndexEntry'
 import { indexTriggerKey, legTriggerId, useIndexTrigger } from '@/hooks/useIndexTrigger'
 import { useMarketData } from '@/hooks/useMarketData'
-import { useOIProfile } from '@/hooks/useOIProfile'
+import { OiLens, useOiLens } from '@/components/scalping/OiLens'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useScalpingRiskGuard } from '@/hooks/useScalpingRiskGuard'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
@@ -113,7 +121,7 @@ const ZEN_STORAGE_KEY = 'scalping.mobile.zen'
 const VOL_STORAGE_KEY = 'scalping.mobile.vol'
 const INDEX_LEVELS_STORAGE_KEY = 'oa-scalp-index-levels'
 const OI_PROFILE_STORAGE_KEY = 'oa-scalp-oi-profile'
-const CHART_TIMEFRAMES = ['1m', '5m', '15m'] as const
+const CHART_TIMEFRAMES = ['1m', '3m', '5m', '15m'] as const
 
 type MobileLayoutMode = 'split' | 'single'
 
@@ -228,6 +236,20 @@ export default function MobileScalping() {
     loadBool(OI_PROFILE_STORAGE_KEY, false)
   )
   const [chartTheme, setChartTheme] = useState<ScalpThemeId>(loadScalpThemeId)
+  const [shortEdge, setShortEdge] = useState(() => Math.min(window.innerWidth, window.innerHeight))
+  useEffect(() => {
+    const measure = () => setShortEdge(Math.min(window.innerWidth, window.innerHeight))
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [])
+  // Portalled sheets live outside the terminal, so share its scale at the body.
+  useEffect(() => {
+    document.body.style.setProperty('--phone-scale', String(Math.max(1, shortEdge / 412)))
+    return () => {
+      document.body.style.removeProperty('--phone-scale')
+    }
+  }, [shortEdge])
+  const mobileFont = Math.max(13, Math.min(36, Math.round(shortEdge / 30)))
   const [isLandscape, setIsLandscape] = useState<boolean>(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(orientation: landscape)').matches
@@ -238,6 +260,7 @@ export default function MobileScalping() {
   const [alignNonce, setAlignNonce] = useState(0)
   const chartLinkGroup = useMemo(() => createLinkGroup({ crosshair: true, viewport: true }), [])
   useEffect(() => () => chartLinkGroup.destroy(), [chartLinkGroup])
+  const [toolsTab, setToolsTab] = useState('Menu')
   const [toolsOpen, setToolsOpen] = useState(false)
   const [chainOpen, setChainOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -467,7 +490,8 @@ export default function MobileScalping() {
   })
   const expiries = useMemo(() => expiryResp?.data ?? [], [expiryResp])
   if (underlying && !expiry && expiries[0]) {
-    setExpiry(expiries[0])
+    const nextExpiry = expiries.find((date) => !sandboxExpired(appMode, exchange, date))
+    setExpiry(nextExpiry ?? expiries[0])
   }
 
   const { data: chainResp } = useQuery({
@@ -508,12 +532,6 @@ export default function MobileScalping() {
   )
 
   const activeOptSide: OptionType = activeSide === 'PE' ? 'PE' : 'CE'
-  const selectedRow = useRef<HTMLDivElement>(null)
-  const chainReady = chainOpen && chain.length > 0
-  useEffect(() => {
-    if (chainReady) selectedRow.current?.scrollIntoView({ block: 'center' })
-  }, [chainReady])
-
   const activeOptLeg = activeOptSide === 'PE' ? peLeg : ceLeg
 
   const {
@@ -554,9 +572,7 @@ export default function MobileScalping() {
 
   const scopedOrders = useMemo(
     () =>
-      orders.filter(
-        (o) => isBookTimestampToday(o.timestamp) && isInScalpingScope(o, trackedKeys)
-      ),
+      orders.filter((o) => isBookTimestampToday(o.timestamp) && isInScalpingScope(o, trackedKeys)),
     [orders, trackedKeys]
   )
 
@@ -587,6 +603,7 @@ export default function MobileScalping() {
     }
   }, [])
 
+  const afterOrder = useScalpingBookRefresh(refreshBooks, drawerOpen, appMode)
   useOrderEventRefresh(refreshBooks, { events: [...BOOK_EVENTS], delay: 150 })
 
   const symbols = useMemo(() => {
@@ -599,7 +616,8 @@ export default function MobileScalping() {
       list.push({ symbol, exchange: exchangeName })
     }
     if (underlyingSym && underlyingExch) add(underlyingSym, underlyingExch)
-    if (activeOptLeg) add(activeOptLeg.symbol, activeOptLeg.exchange)
+    if (ceLeg) add(ceLeg.symbol, ceLeg.exchange)
+    if (peLeg) add(peLeg.symbol, peLeg.exchange)
     if (chainOpen) {
       for (const r of chain) {
         if (r.ce?.symbol) add(r.ce.symbol, foExchange)
@@ -610,7 +628,7 @@ export default function MobileScalping() {
       if (Number(p.quantity) !== 0) add(p.symbol, p.exchange)
     }
     return list
-  }, [underlyingSym, underlyingExch, activeOptLeg, chainOpen, chain, foExchange, positions])
+  }, [underlyingSym, underlyingExch, ceLeg, peLeg, chainOpen, chain, foExchange, positions])
 
   const {
     data: marketData,
@@ -706,12 +724,17 @@ export default function MobileScalping() {
     predefRef.current = predefConfig
   })
 
-  const { oiProfile } = useOIProfile({
+  const oiLens = useOiLens(
     underlying,
     foExchange,
     expiry,
-    enabled: Boolean(showOiProfile),
-  })
+    underlyingTick?.ltp,
+    Math.max(
+      marketData.get(underlyingExch + ':' + underlyingSym)?.lastUpdate || 0,
+      mqFetchedAtRef.current
+    ),
+    true
+  )
 
   const { slMap, setSL, clearSL, pruneClosedSLs } = useTrailingSL(appMode)
   const {
@@ -766,6 +789,7 @@ export default function MobileScalping() {
     return out
   }, [ceLeg, peLeg, ceTick?.ltp, peTick?.ltp, lots])
   const {
+    syncStatus,
     triggerMap,
     setIndexTrigger,
     clearIndexTrigger,
@@ -816,16 +840,7 @@ export default function MobileScalping() {
         sourcesReady,
         isToday: isBookTimestampToday,
       }),
-    [
-      positions,
-      trades,
-      trackedKeys,
-      trackedScope,
-      slMap,
-      liveLtp,
-      brokerageRate,
-      sourcesReady,
-    ]
+    [positions, trades, trackedKeys, trackedScope, slMap, liveLtp, brokerageRate, sourcesReady]
   )
 
   const [slDialogTarget, setSlDialogTarget] = useState<SLTarget | null>(null)
@@ -1206,6 +1221,56 @@ export default function MobileScalping() {
     [setSL]
   )
 
+  const desk = useDesk({
+    armed,
+    strikes: chain.map((x) => Number(x.strike)).filter((n) => n > 0),
+    chooseStrikes: (str) => {
+      setPeStrike(str)
+      setCeStrike(str)
+    },
+    funds: fundsQuery.data?.availablecash,
+    ceStrike,
+    peStrike,
+    spotTime:
+      marketData.get(underlyingExch + ':' + underlyingSym)?.lastUpdate || mqFetchedAtRef.current,
+    ceTick,
+    peTick,
+    syncStatus,
+    niftyReady: exchange === 'NFO' && underlying === 'NIFTY',
+    mobile: true,
+    appMode,
+    brokerName,
+    displayMtm,
+    brokerageRate,
+    sourcesReady,
+    underlying,
+    expiry,
+    spot: underlyingTick?.ltp,
+    positions: openPositionRows,
+    triggers: activeSpotTriggerItems,
+    feed: isFallbackMode
+      ? 'Polling'
+      : isAuthenticated
+        ? 'Live'
+        : isConnected
+          ? 'Connecting'
+          : 'Offline',
+    riskGuard,
+    chartTheme,
+    setChartTheme,
+    chartTf,
+    setChartTf,
+    lots,
+    setLots,
+    ce: ceLeg?.symbol,
+    pe: peLeg?.symbol,
+    cePrice: ceTick?.ltp,
+    pePrice: peTick?.ltp,
+    ceSize: ceLeg?.lotsize,
+    peSize: peLeg?.lotsize,
+    books: () => setDrawerOpen(true),
+    shield: () => setIndexTriggerOpen(true),
+  })
   const submitOrder = useCallback(
     async (leg: SelectedLeg | null, action: ScalpingAction) => {
       if (riskLocked) {
@@ -1228,6 +1293,17 @@ export default function MobileScalping() {
       if (!leg.lotsize) {
         showToast.error('Lot size unavailable for contract', 'orders')
         return
+      }
+      if (action === 'BUY' && leg.exchange === 'NFO' && /(CE|PE)$/.test(leg.symbol)) {
+        if (sandboxExpired(appMode, leg.exchange, expiry)) {
+          showToast.error(expiredMessage, 'orders')
+          return
+        }
+        const reason = desk.validate.current(leg.symbol, leg.lotsize)
+        if (reason) {
+          showToast.error(reason, 'orders')
+          return
+        }
       }
       const orderPendingKey = `${leg.exchange}:${leg.symbol}:${action}`
       if (orderPendingRef.current.has(orderPendingKey)) return
@@ -1252,6 +1328,7 @@ export default function MobileScalping() {
           ltp: legLtp != null && legLtp > 0 ? legLtp : undefined,
         })
         if (res.status === 'success') {
+          afterOrder()
           triggerScalpCue('entry')
           attachPredefinedSL(leg, action, quantity, product)
           void refreshRiskGuard()
@@ -1280,6 +1357,8 @@ export default function MobileScalping() {
       product,
       appMode,
       attachPredefinedSL,
+      afterOrder,
+      expiry,
       refreshRiskGuard,
       riskLocked,
       riskLockReason,
@@ -1507,6 +1586,11 @@ export default function MobileScalping() {
   const showOptionChart = splitMode || activeSide !== 'INDEX' || maximizedPane === 'OPTION'
 
   const lotSize = ceLeg?.lotsize || peLeg?.lotsize || 0
+  const pcrControl =
+    ['NFO', 'BFO'].includes(foExchange) && expiry ? (
+      <OiLens lens={oiLens} visible={showOiProfile} toggle={setShowOiProfile} />
+    ) : null
+  const mobileNet = desk.net ?? displayMtm.partialNet?.amount ?? null
   const ceQty = lots * (ceLeg?.lotsize || 0)
   const peQty = lots * (peLeg?.lotsize || 0)
 
@@ -1532,7 +1616,7 @@ export default function MobileScalping() {
   )
 
   // Render once, in the first visible pane. The order dock never changes with the chart layout.
-  const spotChange = underlyingTick?.change_percent
+
   const withToolsClosed = (action: () => void) => () => {
     setToolsOpen(false)
     action()
@@ -1553,9 +1637,14 @@ export default function MobileScalping() {
         aria-hidden="true"
         className={`size-1.5 shrink-0 rounded-full ring-2 ring-white/10 ${feed === 'Connected' ? 'bg-[#10B981]' : feed === 'Offline' ? 'bg-[#FF7373]' : 'bg-[#FFB95F]'}`}
       />
-      <strong className="truncate">{underlying}</strong>
-      <span className="mc-timeframe">{chartTf}</span>
-      <ChevronDown size={11} className="shrink-0" />
+      <span className="phone-market">
+        <strong>
+          {underlying} <em>{chartTf}</em>
+        </strong>
+        <span>
+          {underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : expiry || feed}
+        </span>
+      </span>
     </button>
   )
   const chartSwitch = (
@@ -1575,16 +1664,97 @@ export default function MobileScalping() {
       aria-expanded={toolsOpen}
       onClick={() => {
         setChainOpen(false)
+        setToolsTab('Menu')
         setToolsOpen(true)
       }}
     >
-      <Ellipsis size={16} />
+      <Ellipsis size={21} />
     </button>
   )
 
+  const guardActions: import('@/components/scalping/PositionDrawer').GuardActions = {
+    closingKeys,
+    closingAll,
+    lotSizeForRow,
+    onCloseHalf: doCloseHalf,
+    onCloseRow: doCloseRow,
+    onBreakevenSL: doBreakevenSL,
+    onEditSL: (r) =>
+      setSlDialogTarget({
+        symbol: r.symbol,
+        exchange: r.exchange,
+        product: r.product,
+        optionType: r.symbol.toUpperCase().endsWith('PE') ? 'PE' : 'CE',
+      }),
+  }
   return (
-    <div className="mx-auto flex h-[100dvh] max-h-[100dvh] w-full max-w-md flex-col overflow-hidden border-x border-[#2D3137] bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[#DFE2EB] select-none landscape:max-w-none">
+    <div
+      data-terminal="mobile"
+      data-skin={chartTheme}
+      style={
+        {
+          ...desk.style,
+          '--mc-scale': Math.max(1, shortEdge / 412),
+        } as React.CSSProperties
+      }
+      className="flex h-[100dvh] max-h-[100dvh] w-full max-w-none min-w-0 flex-col overflow-hidden bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-[#DFE2EB] select-none"
+    >
       <RiskLockBanner riskGuard={riskGuard} compact />
+      <Desk desk={desk} />
+      {!maximizedPane && (
+        <header className="phone-head">
+          <div className="mc-controls">
+            {instrumentButton}
+            {chartSwitch}
+            <button
+              className="focus-split"
+              title="Toggle chart layout"
+              aria-label="Two charts"
+              aria-pressed={splitMode}
+              onClick={handleCycleLayout}
+            >
+              {splitMode ? '2×' : '1×'}
+            </button>
+            {activeSpotEntries.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSpotEntryOpen(true)}
+                disabled={!underlyingSym || !expiry || riskLocked}
+                aria-label="Spot auto-entry"
+                title="Set Spot Auto-Entry (Buy ATM CE / PE)"
+                className="gap-1 text-[#7DD3FC]"
+              >
+                <TrendingUp size={17} />
+                <small>{activeSpotEntries.length}</small>
+              </button>
+            )}
+            {(activeSpotTriggerItems.length > 0 || openPositionsCount > 0) && (
+              <button
+                type="button"
+                onClick={() => setIndexTriggerOpen(true)}
+                disabled={!underlyingSym || openPositionsCount === 0}
+                aria-label="Spot SL/TP"
+                data-spot-shield=""
+                title={
+                  activeSpotTriggerItems.length > 0
+                    ? 'Spot SL/TP active — tap to adjust'
+                    : 'Set Spot SL/TP for open positions'
+                }
+                className={`gap-1 ${
+                  activeSpotTriggerItems.length > 0 ? 'text-[#4EDEA3]' : 'text-[#FFB95F]'
+                }`}
+              >
+                <Shield size={19} />
+                {activeSpotTriggerItems.length > 0 && (
+                  <small>{activeSpotTriggerItems.length}</small>
+                )}
+              </button>
+            )}
+
+            {toolsButton}
+          </div>
+        </header>
+      )}
 
       {/* Body Wrapper: Vertical in Portrait, Edge-Rail Beside Charts in Landscape */}
       <div className="flex flex-1 min-h-0 flex-col landscape:flex-row">
@@ -1595,117 +1765,25 @@ export default function MobileScalping() {
           }`}
         >
           {chainOpen && (
-            <section
-              id="mobile-option-chain"
-              aria-label="Option chain strike and LTP"
-              className={`flex max-h-[72%] flex-col overflow-hidden rounded border border-[#2D3137] bg-[#181C22] shadow-2xl ${
-                maximizedPane
-                  ? 'fixed inset-x-1.5 top-[calc(env(safe-area-inset-top)+38px)] z-[60]'
-                  : 'absolute inset-x-1.5 top-9 z-20'
-              }`}
-            >
-              <div className="grid grid-cols-3 items-center border-b border-[#2D3137] bg-[#1C2026] px-1 py-1 text-center">
-                <span className="text-[11px] font-semibold text-[#4EDEA3]">CALL LTP</span>
-                <span className="text-[11px] font-semibold text-[#86948A]">STRIKE</span>
-                <div className="flex items-center justify-end gap-1">
-                  <span className="text-[11px] font-semibold text-[#93C5FD]">PUT LTP</span>
-                  <button
-                    type="button"
-                    aria-label="Close chain"
-                    onClick={() => setChainOpen(false)}
-                    className="inline-flex size-8 items-center justify-center text-[#A3AEBB] hover:text-[#DFE2EB]"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="divide-y divide-[#2D3137] overflow-y-auto overscroll-contain">
-                {chain.map((r) => {
-                  const isAtm = chainResp?.atm_strike === r.strike
-                  const isSelectedCe = String(r.strike) === ceStrike && activeSide === 'CE'
-                  const isSelectedPe = String(r.strike) === peStrike && activeSide === 'PE'
-                  const cTick = r.ce?.symbol ? getTick(r.ce.symbol, foExchange) : undefined
-                  const pTick = r.pe?.symbol ? getTick(r.pe.symbol, foExchange) : undefined
-                  const cLtp = cTick?.ltp ?? (r.ce?.ltp && r.ce.ltp > 0 ? r.ce.ltp : undefined)
-                  const pLtp = pTick?.ltp ?? (r.pe?.ltp && r.pe.ltp > 0 ? r.pe.ltp : undefined)
-
-                  return (
-                    <div
-                      key={r.strike}
-                      ref={
-                        isSelectedCe || isSelectedPe || (activeSide === 'INDEX' && isAtm)
-                          ? selectedRow
-                          : undefined
-                      }
-                      className={`grid grid-cols-3 items-center text-center ${
-                        isAtm ? 'bg-[#3C4A42]/20' : ''
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        aria-label={`Select ${r.strike} CE`}
-                        onClick={() => {
-                          setCeStrike(String(r.strike))
-                          handleSelectSide('CE')
-                        }}
-                        className={`py-2 font-mono text-xs tabular-nums transition-colors ${
-                          isSelectedCe
-                            ? 'border border-[#4EDEA3] bg-[#3C4A42] font-bold text-[#4EDEA3]'
-                            : 'text-[#4EDEA3] hover:bg-[#262A31]'
-                        }`}
-                      >
-                        {cLtp != null ? cLtp.toFixed(2) : '—'}
-                      </button>
-                      <span
-                        className={`bg-[#0A0E14] py-2 font-mono text-xs tabular-nums ${
-                          isAtm ? 'font-bold text-[#FFB95F]' : 'text-[#BBCABF]'
-                        }`}
-                      >
-                        {r.strike}
-                        {isAtm ? ' ATM' : ''}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={`Select ${r.strike} PE`}
-                        onClick={() => {
-                          setPeStrike(String(r.strike))
-                          handleSelectSide('PE')
-                        }}
-                        className={`py-2 font-mono text-xs tabular-nums transition-colors ${
-                          isSelectedPe
-                            ? 'border border-[#60A5FA] bg-[#17479B] font-bold text-[#E6F2FF]'
-                            : 'text-[#93C5FD] hover:bg-[#262A31]'
-                        }`}
-                      >
-                        {pLtp != null ? pLtp.toFixed(2) : '—'}
-                      </button>
-                    </div>
-                  )
-                })}
-                {chain.length === 0 && (
-                  <div className="py-6 text-center text-xs text-[#86948A]">
-                    Loading option chain…
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          <Suspense
-            fallback={
-              <div className="relative flex-1 bg-[#10141A]">
-                <div className="mc-overlay mc-top">
-                  <div className="mc-controls">
-                    {instrumentButton}
-                    {chartSwitch}
-                    {toolsButton}
-                  </div>
-                </div>
-              </div>
-            }
-          >
-            {/* Chart 1: Index (Portrait 2-Chart hides redundant top time axis; header floats inside canvas) */}
+            <StrikeBook
+              chain={chain}
+              underlying={underlying}
+              expiry={expiry}
+              foExchange={foExchange}
+              atm={chainResp?.atm_strike}
+              ce={ceStrike}
+              pe={peStrike}
+              getTick={getTick}
+              close={() => setChainOpen(false)}
+              choose={(side, strike) => {
+                ;(side === 'PE' ? setPeStrike : setCeStrike)(strike)
+                setChainOpen(false)
+                handleSelectSide(side)
+              }}
+              mobile
+            />
+          )}{' '}
+          <Suspense fallback={<div className="flex-1" />}>
             {showIndexChart && (
               <section
                 aria-label={`${underlying} index chart`}
@@ -1713,79 +1791,21 @@ export default function MobileScalping() {
                   maximizedPane === 'INDEX'
                     ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]'
                     : `relative flex min-h-0 flex-col overflow-hidden bg-[#10141A] ${
-                        splitMode ? 'flex-[42] landscape:flex-none' : 'flex-1'
+                        splitMode ? 'flex-[var(--index-share)] landscape:flex-none' : 'flex-1'
                       }`
                 }
               >
-                {!maximizedPane && (
-                  <div className="mc-overlay mc-top">
-                    <div
-                      className="mc-controls"
-                      data-chart-controls="spot"
-                      data-alerts={
-                        activeSpotEntries.length + activeSpotTriggerItems.length > 0 || undefined
-                      }
-                    >
-                      {instrumentButton}
-                      {chartSwitch}
-                      {underlyingTick?.ltp != null && (
-                        <span className="mc-quote">
-                          {underlyingTick.ltp.toFixed(spotDec)}
-                          {spotChange != null && (
-                            <span
-                              className={
-                                spotChange < 0
-                                  ? 'text-[#ff8995]'
-                                  : spotChange > 0
-                                    ? 'text-[#64e3bf]'
-                                    : ''
-                              }
-                            >
-                              {spotChange > 0 ? '+' : ''}
-                              {spotChange.toFixed(2)}%
-                            </span>
-                          )}
-                        </span>
-                      )}
-                      {activeSpotEntries.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSpotEntryOpen(true)}
-                          disabled={!underlyingSym || !expiry || riskLocked}
-                          aria-label="Spot auto-entry"
-                          title="Set Spot Auto-Entry (Buy ATM CE / PE)"
-                          className="gap-1 text-[#7DD3FC]"
-                        >
-                          <TrendingUp size={13} />
-                          <small>{activeSpotEntries.length}</small>
-                        </button>
-                      )}
-                      {(activeSpotTriggerItems.length > 0 || openPositionsCount > 0) && (
-                        <button
-                          type="button"
-                          onClick={() => setIndexTriggerOpen(true)}
-                          disabled={!underlyingSym || openPositionsCount === 0}
-                          aria-label="Spot SL/TP"
-                          title={
-                            activeSpotTriggerItems.length > 0
-                              ? 'Spot SL/TP active — tap to adjust'
-                              : 'Set Spot SL/TP for open positions'
-                          }
-                          className={`gap-1 ${
-                            activeSpotTriggerItems.length > 0 ? 'text-[#4EDEA3]' : 'text-[#FFB95F]'
-                          }`}
-                        >
-                          <Shield size={13} />
-                          {activeSpotTriggerItems.length > 0 && (
-                            <small>{activeSpotTriggerItems.length}</small>
-                          )}
-                        </button>
-                      )}
-                      {toolsButton}
-                    </div>
-                  </div>
-                )}
                 <div className="relative flex-1 min-h-0">
+                  {!maximizedPane && (
+                    <button
+                      className="pane-expand"
+                      type="button"
+                      aria-label={'Maximize Spot chart'}
+                      onClick={() => enterFullscreenPane('INDEX')}
+                    >
+                      <Maximize2 size={16} />
+                    </button>
+                  )}
                   {maximizedPane === 'INDEX' && (
                     <div className="mc-full">
                       <div className="mc-controls">{chartSwitch}</div>
@@ -1861,7 +1881,8 @@ export default function MobileScalping() {
                     showOhlc={false}
                     hideLegend
                     compact
-                    priceAxisWidth={46}
+                    mobileFont={mobileFont}
+                    priceAxisWidth={Math.ceil(mobileFont * 5.4 + 6)}
                     hideTimeAxis={maximizedPane === null && splitMode && !isLandscape}
                     themeId={chartTheme}
                     linkGroup={maximizedPane === null && splitMode ? chartLinkGroup : null}
@@ -1889,7 +1910,7 @@ export default function MobileScalping() {
                     showIndexLevels={showIndexLevels}
                     prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
                     showOiProfile={showOiProfile}
-                    oiProfile={oiProfile}
+                    oiProfile={oiLens.profile}
                     onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
                   />
                 </div>
@@ -1905,19 +1926,17 @@ export default function MobileScalping() {
                     ? 'fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#10141A] pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]'
                     : `relative flex min-h-0 flex-col overflow-hidden bg-[#10141A] ${
                         activeOptPos ? 'ring-1 ring-inset ring-[#10B981]/60' : ''
-                      } ${splitMode ? 'flex-[58] landscape:flex-none' : 'flex-1'}`
+                      } ${splitMode ? 'phone-option-split landscape:flex-none' : 'flex-1'}`
                 }
               >
                 {!maximizedPane && (
-                  <div className={showIndexChart ? 'mc-overlay' : 'mc-overlay mc-top'}>
+                  <div className="phone-strike">
                     <div
                       className="mc-controls mc-option"
                       data-chart-controls="strike"
                       data-position={!!activeOptPos}
                       data-combined={!showIndexChart || undefined}
                     >
-                      {!showIndexChart && instrumentButton}
-                      {!showIndexChart && chartSwitch}
                       <div className="mc-stepper">
                         <button
                           type="button"
@@ -1984,11 +2003,20 @@ export default function MobileScalping() {
                           </small>
                         </button>
                       )}
-                      {!showIndexChart && toolsButton}
                     </div>
                   </div>
                 )}
                 <div className="relative flex-1 min-h-0">
+                  {!maximizedPane && (
+                    <button
+                      className="pane-expand"
+                      type="button"
+                      aria-label={'Maximize ' + activeOptSide + ' chart'}
+                      onClick={() => enterFullscreenPane('OPTION')}
+                    >
+                      <Maximize2 size={16} />
+                    </button>
+                  )}
                   {maximizedPane === 'OPTION' && (
                     <div className="mc-full">
                       <div className="mc-controls">{chartSwitch}</div>
@@ -2015,6 +2043,8 @@ export default function MobileScalping() {
                     </div>
                   )}
                   <ScalpChart
+                    showVwap={desk.vwap}
+                    netBreakEven={desk.be(activeOptLeg?.symbol)}
                     symbol={activeOptLeg?.symbol ?? ''}
                     exchange={activeOptLeg?.exchange ?? ''}
                     interval={chartTf}
@@ -2022,7 +2052,8 @@ export default function MobileScalping() {
                     showOhlc={false}
                     hideLegend
                     compact
-                    priceAxisWidth={46}
+                    mobileFont={mobileFont}
+                    priceAxisWidth={Math.ceil(mobileFont * 5.4 + 6)}
                     hideVolume={!showVolume}
                     themeId={chartTheme}
                     linkGroup={maximizedPane === null && splitMode ? chartLinkGroup : null}
@@ -2046,8 +2077,9 @@ export default function MobileScalping() {
 
         {/* Compact Bottom Dock (Portrait) / Slim Single-Row Zen Dock / Right Thumb Rail (Landscape) */}
         <footer
-          className={`shrink-0 border-t border-[#2D3137] bg-[#181C22] landscape:w-[132px] landscape:border-t-0 landscape:border-l landscape:p-1.5 landscape:flex landscape:flex-col landscape:justify-between ${
-            zenMode ? 'px-2 py-1' : 'px-2.5 py-1.5 flex flex-col gap-1.5'
+          data-slim-dock=""
+          className={`shrink-0 border-t border-[#2D3137] bg-[#181C22] landscape:w-[188px] landscape:border-t-0 landscape:border-l landscape:p-1.5 landscape:flex landscape:flex-col landscape:justify-between ${
+            zenMode ? 'px-2 py-0.5' : 'px-2 py-0.5 flex flex-col gap-1'
           }`}
         >
           {zenMode && !isLandscape ? (
@@ -2061,9 +2093,22 @@ export default function MobileScalping() {
                 >
                   −
                 </button>
-                <span className="px-1 font-mono text-[11px] font-semibold tabular-nums text-[#DFE2EB]">
-                  {lots}L
-                </span>
+                <button
+                  type="button"
+                  className="phone-arm"
+                  data-armed={armed}
+                  aria-label={`Trading settings, ${armed ? 'armed' : 'safe'}, ${lots} lots`}
+                  onClick={() => {
+                    setChainOpen(false)
+                    setToolsTab('Trading')
+                    setToolsOpen(true)
+                  }}
+                >
+                  <small>{armed ? 'ARMED' : 'SAFE'}</small>
+                  <span className="px-1 font-mono text-[11px] font-semibold tabular-nums text-[#DFE2EB]">
+                    {lots}L
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
@@ -2073,32 +2118,54 @@ export default function MobileScalping() {
                   +
                 </button>
               </div>
+              <div className="zen-ticket">
+                <button
+                  type="button"
+                  disabled={
+                    !peLeg ||
+                    riskLocked ||
+                    pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
+                  }
+                  data-buy-leg="PE"
+                  onClick={() => void submitOrder(peLeg, 'BUY')}
+                  className="flex-1 truncate rounded bg-[#17479B] px-1.5 py-1.5 text-xs font-bold text-[#E6F2FF] active:brightness-110 disabled:opacity-50"
+                >
+                  PE
+                </button>
+                <TicketCost
+                  key={peLeg?.exchange + '/' + peLeg?.symbol}
+                  side="PE"
+                  qty={peQty}
+                  symbol={peLeg?.symbol}
+                  exchange={peLeg?.exchange}
+                />
+              </div>
+              {pcrControl}
+              <div className="zen-ticket">
+                <button
+                  type="button"
+                  disabled={
+                    !ceLeg ||
+                    riskLocked ||
+                    pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
+                  }
+                  data-buy-leg="CE"
+                  onClick={() => void submitOrder(ceLeg, 'BUY')}
+                  className="flex-1 truncate rounded bg-[#10B981] px-1.5 py-1.5 text-xs font-bold text-[#002113] active:brightness-110 disabled:opacity-50"
+                >
+                  CE
+                </button>
+                <TicketCost
+                  key={ceLeg?.exchange + '/' + ceLeg?.symbol}
+                  side="CE"
+                  qty={ceQty}
+                  symbol={ceLeg?.symbol}
+                  exchange={ceLeg?.exchange}
+                />
+              </div>
               <button
                 type="button"
-                disabled={
-                  !peLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
-                }
-                onClick={() => void submitOrder(peLeg, 'BUY')}
-                className="flex-1 truncate rounded bg-[#17479B] px-1.5 py-1.5 text-xs font-bold text-[#E6F2FF] active:scale-95 disabled:opacity-50"
-              >
-                → {peStrike || '—'} PE
-              </button>
-              <button
-                type="button"
-                disabled={
-                  !ceLeg ||
-                  riskLocked ||
-                  pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
-                }
-                onClick={() => void submitOrder(ceLeg, 'BUY')}
-                className="flex-1 truncate rounded bg-[#10B981] px-1.5 py-1.5 text-xs font-bold text-[#002113] active:scale-95 disabled:opacity-50"
-              >
-                ↑ {ceStrike || '—'} CE
-              </button>
-              <button
-                type="button"
+                aria-label="Positions and books"
                 onClick={() => setDrawerOpen((v) => !v)}
                 className="shrink-0 rounded bg-[#262A31] px-2 py-1.5 font-mono text-[11px] font-semibold text-[#DFE2EB]"
               >
@@ -2117,7 +2184,7 @@ export default function MobileScalping() {
           ) : (
             <>
               {/* Row 1 (or Top of Landscape Rail): Lots Stepper + Pos + Exit All */}
-              <div className="flex items-center justify-between gap-1.5 landscape:flex-col landscape:items-stretch">
+              <div className="phone-actions flex items-center justify-between gap-1.5 landscape:flex-col landscape:items-stretch">
                 <div className="flex items-center justify-between gap-1 rounded bg-[#10141A] px-1.5 py-0.5">
                   <button
                     type="button"
@@ -2127,9 +2194,22 @@ export default function MobileScalping() {
                   >
                     −
                   </button>
-                  <span className="px-1 font-mono text-xs font-semibold tabular-nums text-[#DFE2EB]">
-                    {lots}L{!isLandscape && lotSize > 0 ? ` (${lots * lotSize})` : ''}
-                  </span>
+                  <button
+                    type="button"
+                    className="phone-arm"
+                    data-armed={armed}
+                    aria-label={`Trading settings, ${armed ? 'armed' : 'safe'}, ${lots} lots`}
+                    onClick={() => {
+                      setChainOpen(false)
+                      setToolsTab('Trading')
+                      setToolsOpen(true)
+                    }}
+                  >
+                    <small>{armed ? 'ARMED' : 'SAFE'}</small>
+                    <span className="px-1 font-mono text-xs font-semibold tabular-nums text-[#DFE2EB]">
+                      {lots}L{!isLandscape && lotSize > 0 ? ` (${lots * lotSize})` : ''}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
@@ -2140,9 +2220,42 @@ export default function MobileScalping() {
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1 landscape:grid landscape:grid-cols-2">
+                <div className="net-group">
                   <button
                     type="button"
+                    className="phone-net"
+                    aria-label="Session summary"
+                    onClick={() => desk.open('Session')}
+                  >
+                    <span>{displayMtm.partialNet ? 'Partial net' : 'Net MTM'}</span>
+                    <strong
+                      style={{
+                        color:
+                          mobileNet == null ? '#adbdcc' : mobileNet < 0 ? '#ff989c' : '#73e4c1',
+                      }}
+                    >
+                      {mobileNet == null
+                        ? '—'
+                        : '₹' + mobileNet.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                    </strong>
+                  </button>
+                  {isLandscape && pcrControl}
+                </div>
+                <div className="flex items-center gap-1 landscape:grid landscape:grid-cols-2">
+                  {!isLandscape && !zenMode && !maximizedPane && openPositionsCount > 0 && (
+                    <TradeGuard
+                      compact
+                      actions={guardActions}
+                      rows={openPositionRows}
+                      enabled={!!underlyingSym}
+                      count={activeSpotTriggerItems.length}
+                      shield={() => setIndexTriggerOpen(true)}
+                      books={desk.p.books}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Positions and books"
                     onClick={() => setDrawerOpen((v) => !v)}
                     className="rounded bg-[#262A31] px-2.5 py-1 text-[11px] font-semibold text-[#DFE2EB] hover:bg-[#353940]"
                   >
@@ -2161,7 +2274,7 @@ export default function MobileScalping() {
               </div>
 
               {/* Row 2 (or Bottom of Landscape Rail): Buy Put (left) + Buy Call (right) with Live Cost */}
-              <div className="grid grid-cols-2 gap-1.5 landscape:grid-cols-1">
+              <div className="phone-orders grid grid-cols-2 gap-1.5">
                 <div className="flex flex-col items-center gap-0.5">
                   <button
                     type="button"
@@ -2170,18 +2283,18 @@ export default function MobileScalping() {
                       riskLocked ||
                       pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
                     }
+                    data-buy-leg="PE"
                     onClick={() => void submitOrder(peLeg, 'BUY')}
-                    className="w-full rounded bg-[#17479B] py-2 text-xs font-bold text-[#E6F2FF] transition-transform hover:bg-[#2563EB] hover:text-white active:scale-95 disabled:opacity-50 sm:text-sm"
+                    className="w-full rounded bg-[#17479B] py-2 text-xs font-bold text-[#E6F2FF] transition-transform hover:bg-[#2563EB] hover:text-white active:brightness-110 disabled:opacity-50 sm:text-sm"
                   >
-                    → Buy {peStrike || '—'} PE
+                    Buy {peStrike || '—'} PE
                   </button>
-                  <CostEstimate
+                  <TicketCost
+                    key={peLeg?.exchange + '/' + peLeg?.symbol}
+                    side="PE"
+                    qty={peQty}
                     symbol={peLeg?.symbol}
                     exchange={peLeg?.exchange}
-                    qty={peQty}
-                    switchKey={`${activeSide}:${underlying}:${peStrike}:${expiry}`}
-                    decimals={0}
-                    className="text-[11px]"
                   />
                 </div>
 
@@ -2193,20 +2306,21 @@ export default function MobileScalping() {
                       riskLocked ||
                       pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
                     }
+                    data-buy-leg="CE"
                     onClick={() => void submitOrder(ceLeg, 'BUY')}
-                    className="w-full rounded bg-[#10B981] py-2 text-xs font-bold text-[#002113] transition-transform hover:bg-[#4EDEA3] active:scale-95 disabled:opacity-50 sm:text-sm"
+                    className="w-full rounded bg-[#10B981] py-2 text-xs font-bold text-[#002113] transition-transform hover:bg-[#4EDEA3] active:brightness-110 disabled:opacity-50 sm:text-sm"
                   >
-                    ↑ Buy {ceStrike || '—'} CE
+                    Buy {ceStrike || '—'} CE
                   </button>
-                  <CostEstimate
+                  <TicketCost
+                    key={ceLeg?.exchange + '/' + ceLeg?.symbol}
+                    side="CE"
+                    qty={ceQty}
                     symbol={ceLeg?.symbol}
                     exchange={ceLeg?.exchange}
-                    qty={ceQty}
-                    switchKey={`${activeSide}:${underlying}:${ceStrike}:${expiry}`}
-                    decimals={0}
-                    className="text-[11px]"
                   />
                 </div>
+                {!isLandscape && pcrControl}
               </div>
             </>
           )}
@@ -2214,6 +2328,7 @@ export default function MobileScalping() {
       </div>
 
       <SettingsSheet
+        initialSection={toolsTab}
         open={toolsOpen}
         onOpenChange={setToolsOpen}
         title="Chart tools"
@@ -2227,6 +2342,50 @@ export default function MobileScalping() {
         }
         sandbox={sandbox}
         sections={[
+          {
+            label: 'Menu',
+            icon: Ellipsis,
+            content: (
+              <>
+                <ActionRow
+                  icon={Wallet}
+                  label="Session"
+                  hint="P&L, fees and positions"
+                  onClick={withToolsClosed(() => desk.open('Session'))}
+                />
+                <ActionRow
+                  icon={Settings2}
+                  label="Workspace"
+                  hint="Layouts, chart settings and profiles"
+                  onClick={withToolsClosed(() => desk.open('Workspace'))}
+                />
+                <ActionRow
+                  icon={ShieldCheck}
+                  label="Risk"
+                  hint="Entry limits and local lock"
+                  onClick={withToolsClosed(() => desk.open('Risk'))}
+                />
+                <ActionRow
+                  icon={BookOpen}
+                  label="Journal"
+                  hint="Calendar and daily reviews"
+                  onClick={withToolsClosed(() => desk.open('Journal'))}
+                />
+                <ActionRow
+                  icon={ChartNoAxesCombined}
+                  label="Insights"
+                  hint="Performance and replay"
+                  onClick={withToolsClosed(() => desk.open('Insights'))}
+                />
+                <ActionRow
+                  icon={ListTree}
+                  label="Books"
+                  hint="Positions, orders and fills"
+                  onClick={withToolsClosed(() => setDrawerOpen(true))}
+                />
+              </>
+            ),
+          },
           {
             label: 'Charts',
             icon: CandlestickChart,
@@ -2368,12 +2527,20 @@ export default function MobileScalping() {
       <PositionDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
+        bookUnavailable={
+          !posLoaded ||
+          !trackedLoaded ||
+          posResp?.status !== 'success' ||
+          trackedResp?.status !== 'success' ||
+          displayMtm.scopeIssue === 'malformed-position'
+        }
+        onRefreshBooks={refreshBooks}
         positionRows={displayMtm.displayPositionRows}
         orders={scopedOrders}
         trades={displayMtm.scopedTrades}
         netMtm={displayMtm.netMtm}
-        closingKeys={closingKeys}
-        closingAll={closingAll}
+        partialNet={displayMtm.partialNet}
+        executionCharges={displayMtm.executionCharges}
         brokerName={brokerName}
         onBrokerageRateChange={setBrokerageRate}
         appMode={appMode}
@@ -2381,18 +2548,7 @@ export default function MobileScalping() {
         fundsLoading={fundsQuery.isFetching}
         onRefreshFunds={() => void fundsQuery.refetch()}
         capitalBuyLegs={capitalBuyLegs}
-        onCloseRow={doCloseRow}
-        onCloseHalf={doCloseHalf}
-        onBreakevenSL={doBreakevenSL}
-        lotSizeForRow={lotSizeForRow}
-        onEditSL={(r) =>
-          setSlDialogTarget({
-            symbol: r.symbol,
-            exchange: r.exchange,
-            product: r.product,
-            optionType: r.symbol.toUpperCase().endsWith('PE') ? 'PE' : 'CE',
-          })
-        }
+        {...guardActions}
         onCancelAll={doCancelAll}
         onCloseAll={doCloseAll}
       />
@@ -2405,6 +2561,7 @@ export default function MobileScalping() {
       />
 
       <MobileConfigDialog
+        niftyOnly={desk.nifty && desk.p.niftyReady}
         initialSection={configSection}
         open={configOpen}
         onOpenChange={setConfigOpen}

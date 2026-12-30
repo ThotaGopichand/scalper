@@ -1,3 +1,4 @@
+import { sandboxExpired, expiredMessage } from '@/lib/scalpingExpiry'
 /**
  * useIndexEntry — server-backed Spot Auto-Entry Lines (BUY ATM CE / PE).
  *
@@ -113,6 +114,10 @@ export function useIndexEntry(reloadSignal?: unknown) {
 
   const saveIndexEntry = useCallback(
     (entry: IndexEntryState) => {
+      if (sandboxExpired(reloadSignal, entry.foExchange, entry.expiry)) {
+        showToast.error(expiredMessage, 'orders')
+        return
+      }
       setEntryMap((prev) => ({ ...prev, [entry.entryId]: entry }))
       scalpingApi
         .saveIndexEntry({
@@ -140,7 +145,7 @@ export function useIndexEntry(reloadSignal?: unknown) {
           loadEntries()
         })
     },
-    [loadEntries]
+    [loadEntries, reloadSignal]
   )
 
   const deleteIndexEntry = useCallback((entryId: string) => {

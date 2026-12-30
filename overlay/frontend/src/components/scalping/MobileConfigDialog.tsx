@@ -30,6 +30,7 @@ interface MobileConfigDialogProps {
   initialSection: 'Contract' | 'Orders'
   open: boolean
   onOpenChange: (open: boolean) => void
+  niftyOnly?: boolean
   exchange: MobileExchange
   onExchangeChange: (ex: MobileExchange) => void
   underlying: string
@@ -68,6 +69,7 @@ export function MobileConfigDialog({
   initialSection,
   open,
   onOpenChange,
+  niftyOnly,
   exchange,
   onExchangeChange,
   underlying,
@@ -154,6 +156,7 @@ export function MobileConfigDialog({
                 <div className="min-w-0 space-y-1">
                   Exchange
                   <Select
+                    disabled={niftyOnly}
                     value={exchange}
                     onValueChange={(v) => {
                       setQuery('')
@@ -208,7 +211,7 @@ export function MobileConfigDialog({
                 <span className="flex-1">Timeframe</span>
                 {timeframeControl}
               </div>
-              <div className="relative mt-3">
+              <div hidden={niftyOnly} className="relative mt-3">
                 <Search
                   size={16}
                   aria-hidden="true"
@@ -223,7 +226,7 @@ export function MobileConfigDialog({
                   onChange={(e) => setQuery(e.target.value)}
                 />
               </div>
-              <div className="mt-1">
+              <div hidden={niftyOnly} className="mt-1">
                 {matches.map((sym) => (
                   <button
                     type="button"

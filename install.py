@@ -179,27 +179,74 @@ def check_openalgo_root(openalgo: Path) -> None:
         )
     app_txt = (openalgo / "app.py").read_text(encoding="utf-8", errors="ignore")
     if "scalping_bp" not in app_txt or "start_scalping_risk_monitor" not in app_txt:
-        print(
-            "WARNING: app.py in this OpenAlgo checkout does not register scalping_bp / "
+        raise SystemExit(
+            "Unsupported: app.py in this OpenAlgo checkout does not register scalping_bp / "
             "start_scalping_risk_monitor. Please update OpenAlgo to a version with Scalping core hooks."
         )
     pkg = json.loads((openalgo / "frontend" / "package.json").read_text(encoding="utf-8"))
     deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
-    if "openalgo-charts" not in deps:
-        print("WARNING: frontend/package.json does not list openalgo-charts.")
+    if deps.get("openalgo-charts") != "2.7.5":
+        raise SystemExit("Use a compatible OpenAlgo checkout with openalgo-charts 2.7.5.")
+
+
+CHART_PLUGIN = """    {
+      name: 'responsive-chart-labels',
+      enforce: 'pre',
+      transform(code, id) {
+        if (!id.endsWith('/openalgo-charts/dist/openalgo-charts.mjs')) return
+        // The pinned renderer reserves 28px for two lines regardless of font.
+        const tag = 'b=ui(n,p);'
+        const tick = 'e.fillText(t.text,t.x,u+4*r)'
+        if (!code.includes(tag) || !code.includes(tick)) {
+          this.error('Review chart label sizing after openalgo-charts upgrade')
+        }
+        return code.replace(tag,
+          'b=Math.max(ui(n,p),Math.ceil(parseFloat(f.match(/[0-9.]+px/)?.[0]||0)*(p?2.4:1.3)));'
+        ).replace(tick,
+          'e.fillText(t.text,Math.max(t.half,Math.min(s.plotWidth*r-t.half,t.x)),u+4*r)'
+        )
+      },
+    },
+"""
+
+
+def patch_charts(openalgo, backup_root, patched):
+    rel = "frontend/vite.config.ts"
+    target = openalgo / rel
+    text = target.read_text(encoding="utf-8")
+    if "responsive-chart-labels" in text:
+        return
+    if "plugins: [" not in text:
+        raise SystemExit("Unsupported Vite config. Expected a plugins array.")
+    if "optimizeDeps:" not in text:
+        text = text.replace("plugins: [", "optimizeDeps: { exclude: ['openalgo-charts'] },\n  plugins: [", 1)
+    elif "exclude: [" in text and "'openalgo-charts'" not in text:
+        text = text.replace("exclude: [", "exclude: ['openalgo-charts', ", 1)
+    text = text.replace("plugins: [", "plugins: [\n" + CHART_PLUGIN.rstrip(), 1)
+    _backup_patch_target(target, backup_root, rel, patched)
+    target.write_text(text, encoding="utf-8")
+
+
+OPENALGO_REV = "d043002c976089f16d903448eb170219d27e2c14"
 
 
 def bootstrap_openalgo(dest: Path) -> None:
     if dest.exists() and any(dest.iterdir()):
         raise SystemExit(f"Bootstrap target already exists and is non-empty: {dest}")
     print(f"Cloning OpenAlgo into {dest} ...")
-    subprocess.run(["git", "clone", "--depth=1", UPSTREAM_OPENALGO, str(dest)], check=True)
+    subprocess.run(["git", "init", str(dest)], check=True)
+    def git(*args):
+        subprocess.run(["git", *args], cwd=dest, check=True)
+    git("remote", "add", "origin", UPSTREAM_OPENALGO)
+    git("fetch", "--depth=1", "origin", OPENALGO_REV)
+    git("checkout", "-b", "scalper-base", "FETCH_HEAD")
 
 
 def compile_backend(openalgo: Path, py_exe: str) -> None:
     targets = [
         "blueprints/scalping.py",
         "database/scalping_db.py",
+        "services/scalping_review.py",
         "services/scalping_risk_guard.py",
         "services/scalping_risk_monitor_service.py",
     ]
@@ -212,9 +259,7 @@ def build_frontend(openalgo: Path) -> None:
     npm = shutil.which("npm")
     if not npm:
         raise SystemExit("Error: npm not found on PATH; run build manually in frontend/ or omit --build.")
-    if not (fe_dir / "node_modules").exists():
-        print("Installing frontend dependencies (npm install) ...")
-        subprocess.run([npm, "install"], cwd=str(fe_dir), check=True)
+    subprocess.run([npm, "ci", "--no-audit", "--no-fund"], cwd=str(fe_dir), check=True)
     print("Building frontend production bundle (npm run build) ...")
     subprocess.run([npm, "run", "build"], cwd=str(fe_dir), check=True)
 
@@ -234,7 +279,7 @@ def install(openalgo: Path, do_build: bool, py_exe: str) -> None:
 
     current_overlay_rels: set[str] = set()
     for src in sorted(OVERLAY_ROOT.rglob("*")):
-        if not src.is_file():
+        if not src.is_file() or "__pycache__" in src.parts or src.suffix not in {".py", ".tsx", ".ts", ".jsx", ".css", ".webmanifest"}:
             continue
         rel = src.relative_to(OVERLAY_ROOT).as_posix()
         current_overlay_rels.add(rel)
@@ -261,6 +306,7 @@ def install(openalgo: Path, do_build: bool, py_exe: str) -> None:
     patch_order_event_refresh(openalgo, backup_root, patched)
     patch_index_html(openalgo, backup_root, patched)
     patch_app_tsx(openalgo, backup_root, patched)
+    patch_charts(openalgo, backup_root, patched)
 
     manifest_path.write_text(
         json.dumps({"copied": copied, "patched": patched}, indent=2),
@@ -274,7 +320,7 @@ def install(openalgo: Path, do_build: bool, py_exe: str) -> None:
     print("\nScalper installed cleanly!")
     print("Next steps:")
     if not do_build:
-        print(f"  1. cd {openalgo / 'frontend'} && npm install && npm run build")
+        print(f"  1. cd {openalgo / 'frontend'} && npm ci && npm run build")
     print(f"  - Start OpenAlgo backend: cd {openalgo} && {Path(py_exe).name} app.py")
     print("  - Desktop Scalper: http://localhost:5000/scalping")
     print("  - Mobile Scalper:  http://localhost:5000/m")
@@ -306,7 +352,7 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--openalgo", type=Path, help="Path to an existing OpenAlgo directory")
     group.add_argument("--bootstrap", type=Path, help="Clone OpenAlgo into this new folder and install Scalper")
-    parser.add_argument("--build", action="store_true", help="Run npm install (if needed) + npm run build in frontend/")
+    parser.add_argument("--build", action="store_true", help="Run npm ci + npm run build in frontend/")
     parser.add_argument("--python", default=sys.executable, help="Python executable for py_compile verification")
     parser.add_argument("--uninstall", action="store_true", help="Restore backup from .scalper_backup/")
     args = parser.parse_args()

@@ -19,67 +19,71 @@ A dedicated, ultra-fast F&O Options & Spot Discretionary Scalping Terminal built
 
 ---
 
-## Quick Install & Run
+## Desktop and mobile update
 
-This repository contains **only** the Scalper package (`overlay/`), screenshots (`docs/`), feature documentation ([SCALPER_FEATURES.md](./SCALPER_FEATURES.md)), and an automatic installer (`install.py`) that wires everything safely into OpenAlgo (creating a full `.scalper_backup/` so you can uninstall cleanly at any time).
+Drag the grip in a desktop chart header onto another chart to swap them. Each preset keeps its own order in that browser. The mobile split view shares the available height equally in portrait. Both terminals include automatic premium estimates, directional open-interest levels, PCR, and journal history with daily net, brokerage, charges and a monthly trend. See the [feature guide](SCALPER_FEATURES.md). Earlier screenshots above show the original layout.
 
-### Option A — Fresh 1-Command Setup (New Users)
+## Before installing
 
-Clones upstream [OpenAlgo](https://github.com/marketcalls/openalgo), applies the Scalper overlay, compiles Python modules, and builds `frontend/dist/`:
+Use Git, Python 3.12 or newer, [uv](https://docs.astral.sh/uv/), and Node.js with npm. The fresh install uses [OpenAlgo d043002](https://github.com/marketcalls/openalgo/tree/d043002c976089f16d903448eb170219d27e2c14). Use Node 24.24.0 for that revision. On existing installations use the version in `frontend/.nvmrc`. Commands below use a shell with `python3` on PATH. On Windows substitute `python` if needed.
+
+Scalper overlays OpenAlgo source files. Keep the two repositories in **separate directories**. Run the installer as the application owner. For an existing server, schedule downtime when no positions or pending triggers depend on the service. Stop OpenAlgo and back up the entire application, including local changes, `.env`, databases, and `.scalper_backup/`, to a private location. The installer backup covers original source files only.
+
+## Fresh install
+
+Run from the parent directory. Choose a new or empty target.
 
 ```bash
 git clone https://github.com/ThotaGopichand/scalper.git
 python3 scalper/install.py --bootstrap ./openalgo --build
-```
-
-Then configure `./openalgo/.env` per OpenAlgo setup and start OpenAlgo:
-
-```bash
 cd openalgo
-python3 app.py   # or uv run app.py / your systemd service
+uv run app.py
 ```
 
-### Option B — Install into Your Existing OpenAlgo Server
+On first launch the pinned OpenAlgo version creates a private `.env`. Complete account setup at [localhost](http://127.0.0.1:5000), configure your own broker in Broker Configuration and sign in. Back up the generated keys securely. Bootstrap checks out a local `scalper-base` branch pinned to the tested revision. Review upstream updates separately.
+
+## Add to an existing OpenAlgo checkout
+
+Use an OpenAlgo version with the Scalping blueprint, risk monitor, full-width React layout, npm lockfile and `openalgo-charts` 2.7.5. Replace the example path with the directory containing `app.py`.
 
 ```bash
 git clone https://github.com/ThotaGopichand/scalper.git
 python3 scalper/install.py --openalgo /path/to/openalgo --build
 ```
 
-*(If your OpenAlgo server already uses a virtual environment Python, pass `--python /path/to/openalgo/.venv/bin/python`, then restart OpenAlgo & reload Nginx/reverse-proxy.)*
+## Upgrade an existing Scalper installation
 
-### Updating from an Older Version
-
-If you already installed an earlier release of Scalper, simply pull and re-run `install.py` — existing `.scalper_backup` originals are preserved automatically, updated files overwrite in place, and obsolete files from older releases are cleaned up:
+Pull in **the Scalper repository**. Pulling alone updates the installer and overlay. Reapply them to the same OpenAlgo directory to update the running application.
 
 ```bash
 cd scalper
-git pull origin main
-python3 install.py --openalgo /path/to/openalgo --build --python /path/to/openalgo/.venv/bin/python
+git pull --ff-only origin main
+python3 install.py --openalgo /path/to/openalgo --build
 ```
 
-Then restart your OpenAlgo service (and if serving `frontend/dist/` via Nginx/precompressed `.gz` assets, run `gzip -kf` / `ensure_precompressed_assets` and reload Nginx).
+The installer retains first-install source backups, reapplies the overlay and patches the routes and chart renderer. `--build` runs `npm ci` and `npm run build`, replacing the frontend dependency directory. If you have a custom Python environment, append `--python /path/to/openalgo/.venv/bin/python` for the compilation check. If the build fails, keep the service stopped and resolve the error or restore your backup before restarting.
 
-### Uninstall / Revert Cleanly
+## Restart and verify
+
+1. Start OpenAlgo with your usual service manager or run `uv run app.py` from the OpenAlgo directory. Refresh any separately cached or precompressed assets. Serve both routes from the same `frontend/dist` and forward `/scalping/api/` to OpenAlgo.
+2. Sign in, select **Analyzer** and open [desktop](http://127.0.0.1:5000/scalping) and [mobile](http://127.0.0.1:5000/m) on your own host. Refresh any installed shortcut. On phones use HTTPS and disable desktop site mode.
+3. Swap charts and reload, change lots and check both estimates. Save and apply a workspace profile to verify authenticated storage. Check Journal and Positions before using live mode.
+
+## Journal data and privacy
+
+The existing daily journal remains in OpenAlgo. Completed-trade review and workspace profiles use the session-protected `POST /scalping/api/review` endpoint and a local SQLite file at `db/scalper_review.db`. Give the application write access to `db/` and keep it outside the web root. Data is separated by OpenAlgo user, broker and live/analyzer mode. The review returns up to 120 archived days. Archiving runs while the terminal is open and can be disabled in Workspace. It does not reconstruct fills for earlier days. No extra service or proxy for the archive is required.
+
+Keep database backups, settings, API keys, trade exports, logs and screenshots private. Never commit your installed OpenAlgo directory into this repository.
+
+## Uninstall
+
+From the parent directory, stop the application and restore the original sources, then rebuild.
 
 ```bash
 python3 scalper/install.py --openalgo /path/to/openalgo --uninstall
+cd /path/to/openalgo/frontend
+npm ci
+npm run build
 ```
 
----
-
-## Open the Terminal
-
-- **Desktop Scalper**: `http://localhost:5000/scalping`
-- **Mobile PWA**: `http://localhost:5000/m` *(on iOS/Android, tap "Add to Home Screen" for full-screen standalone app mode)*
-
----
-
-## Full Feature Breakdown
-
-See **[SCALPER_FEATURES.md](./SCALPER_FEATURES.md)** for complete details across Desktop, Mobile PWA, Server-Side Spot Auto-Entry, Per-Leg Spot SL/TP, Fullscreen Drawing Studio (`Rect`, plain-number `Pts`, `H-Line`), Chart Palettes, Cost Estimator, Positions/Orders/Trades Drawer, and Gamepad/Keyboard bindings.
-
-## Requirements
-
-- [OpenAlgo](https://github.com/marketcalls/openalgo) (Python `>=3.12`, with `openalgo-charts >= 2.7.5` in `frontend/package.json`)
-- Node.js + `npm` (required when building the updated React frontend with `--build`)
+Restart OpenAlgo. Uninstall leaves the databases in place. To return to a particular previous Scalper version, restore your private pre-upgrade backup.

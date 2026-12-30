@@ -2184,3 +2184,25 @@ def journal_save():
     if day is None:
         return jsonify({"status": "error", "message": "Failed to save journal day"}), 500
     return jsonify({"status": "success", "data": day})
+
+
+@scalping_bp.post("/scalping/api/review")
+@check_session_validity
+def scalper_review():
+    """Use the authenticated OpenAlgo identity, never a client-supplied account."""
+    from services.scalping_review import store
+
+    user, broker = session.get("user"), session.get("broker")
+    if not user or not broker or not session.get("logged_in"):
+        return jsonify(error="Sign in to your broker"), 401
+    if request.headers.get("X-Scalper-Client") != "review-v1" or not request.is_json:
+        return jsonify(error="Invalid review request"), 403
+    if not request.content_length or request.content_length > 524288:
+        return jsonify(error="Invalid review size"), 413
+    try:
+        result = store(user, broker, request.get_json())
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return jsonify(error="Invalid review data"), 400
+    except Exception:
+        return jsonify(error="Review storage unavailable"), 503
+    return jsonify(data=result), 200, {"Cache-Control": "no-store"}

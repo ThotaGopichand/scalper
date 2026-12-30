@@ -36,7 +36,7 @@ interface IndexTriggerDialogProps {
   ) => void
 }
 
-const STEP_PRESETS = [15, 30, 50, 100]
+const STEP_PRESETS = [10, 15, 20, 30, 50, 100]
 
 function roundSpot(val: number, tickStep = 0.05): number {
   const scale = tickStep > 0 ? Math.round(1 / tickStep) : 20
@@ -54,7 +54,14 @@ export function IndexTriggerDialog({
   onSave,
   onClearLeg,
 }: IndexTriggerDialogProps) {
-  const [stepPts, setStepPts] = useState(30)
+  const [stepPts, setStepPts] = useState(() => {
+    try {
+      const n = Number(localStorage.getItem('desk-offset'))
+      return STEP_PRESETS.includes(n) ? n : 30
+    } catch {
+      return 30
+    }
+  })
   const [editingKey, setEditingKey] = useState<string | null>(null)
   const [highInput, setHighInput] = useState('')
   const [lowInput, setLowInput] = useState('')
@@ -172,15 +179,20 @@ export function IndexTriggerDialog({
         </DialogHeader>
 
         <div className="space-y-3 py-1">
-          <div className="flex items-center justify-between rounded border border-[#2D3137] bg-[#10141A] px-2.5 py-1.5 text-[11px]">
+          <div className="flex flex-wrap gap-2 items-center justify-between rounded border border-[#2D3137] bg-[#10141A] px-2.5 py-1.5 text-[11px]">
             <span className="text-[#86948A]">Quick drop offset from spot:</span>
             <div className="flex items-center gap-1">
               {STEP_PRESETS.map((pts) => (
                 <button
                   key={pts}
                   type="button"
-                  onClick={() => setStepPts(pts)}
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                  onClick={() => {
+                    setStepPts(pts)
+                    try {
+                      localStorage.setItem('desk-offset', String(pts))
+                    } catch {}
+                  }}
+                  className={`min-h-8 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                     stepPts === pts
                       ? 'bg-[#4EDEA3] text-[#002113]'
                       : 'bg-[#1C2026] text-[#86948A] hover:text-[#DFE2EB]'

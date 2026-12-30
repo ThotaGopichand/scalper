@@ -386,7 +386,8 @@ describe('ScalpChart guards and recovery', () => {
   it('applies selected theme palette and space-saving mobile axis/volume/legend options', async () => {
     getHistory.mockResolvedValue({ status: 'success', date: '2026-12-07', candles: [] })
 
-    expect(SCALP_THEMES).toHaveLength(6)
+    expect(SCALP_THEMES).toHaveLength(7)
+    expect(SCALP_THEMES.find(t=>t.id==='daylight')?.background).toBe('#f3f6fc')
     const oled = SCALP_THEMES.find((t) => t.id === 'oled')!
 
     const view = render(

@@ -41,10 +41,7 @@ import type { DrawingController } from 'openalgo-charts/draw'
 import { type MutableRefObject, useEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { useMarketData } from '@/hooks/useMarketData'
-import {
-  NiftyLevelsAxisPrimitive,
-  NiftyLevelsPrimitive,
-} from '@/lib/niftyLevelsPrimitive'
+import { NiftyLevelsAxisPrimitive, NiftyLevelsPrimitive } from '@/lib/niftyLevelsPrimitive'
 import { type OIProfileData, OIProfilePrimitive } from '@/lib/oiProfilePrimitive'
 import {
   applyScalpDrawTool,
@@ -70,7 +67,7 @@ import { useThemeStore } from '@/stores/themeStore'
 // off at the one place a bar is handed to the chart. Handing it shifted times
 // would label every candle 5h30m late and push the countdown out by as much.
 const IST_OFFSET = 19800
-const INTERVAL_SEC: Record<string, number> = { '1m': 60, '5m': 300, '15m': 900 }
+const INTERVAL_SEC: Record<string, number> = { '1m': 60, '3m': 180, '5m': 300, '15m': 900 }
 const COMPACT_VISIBLE_BARS = 36
 const COMPACT_RIGHT_PAD = 2
 const DESKTOP_RIGHT_PAD = 3
@@ -208,9 +205,7 @@ export function parseTickEpochSec(ts: unknown): number {
       }
       // Naive YYYY-MM-DD HH:MM:SS (without timezone offset/Z) should always be
       // interpreted in IST rather than the user's browser timezone.
-      const ymdNaive = s.match(
-        /^(\d{4})[/-](\d{2})[/-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/
-      )
+      const ymdNaive = s.match(/^(\d{4})[/-](\d{2})[/-](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/)
       if (ymdNaive) {
         const [, yyyy, mm, dd, hh, min, sec = '00'] = ymdNaive
         const ms = Date.UTC(+yyyy, +mm - 1, +dd, +hh, +min, +sec) - IST_OFFSET * 1000
@@ -227,12 +222,13 @@ function buildScalperTheme(
   mode: Parameters<typeof buildChartTheme>[0],
   appMode: Parameters<typeof buildChartTheme>[1],
   compact = false,
-  themeId?: ScalpThemeId
+  themeId?: ScalpThemeId,
+  mobileFont?: number
 ) {
   const p = getScalpTheme(themeId)
   return {
     ...buildChartTheme(mode, appMode),
-    ...(compact ? { axisFontSize: 10 } : {}),
+    ...(compact ? { axisFontSize: mobileFont ?? 10 } : {}),
     background: p.background,
     grid: p.grid,
     axisText: p.axisText,
@@ -246,7 +242,7 @@ function buildScalperTheme(
     wickDownColor: p.downColor,
     lastPriceUp: p.upColor,
     lastPriceDown: p.downColor,
-    lastPriceText: '#FFFFFF',
+    lastPriceText: mobileFont ? '#09121c' : '#FFFFFF',
   }
 }
 
@@ -370,6 +366,8 @@ export function ScalpChart({
   linkGroup,
   alignNonce = 0,
   positionLine,
+  showVwap = false,
+  netBreakEven,
   onUpdateLevels,
   onClearLevel,
   onInvalidLevel,
@@ -390,6 +388,7 @@ export function ScalpChart({
   hideTimeAxis = false,
   hideLegend = false,
   priceAxisWidth,
+  mobileFont,
   showIndexLevels = false,
   prevClose = null,
   showOiProfile = false,
@@ -404,6 +403,8 @@ export function ScalpChart({
   visibleBars?: number
   linkGroup?: LinkGroup | null
   alignNonce?: number
+  showVwap?: boolean
+  netBreakEven?: number
   positionLine?: ScalpPositionLine | null
   onUpdateLevels?: (next: { sl?: number; target?: number }) => void
   onClearLevel?: (which: 'sl' | 'target') => void
@@ -432,6 +433,7 @@ export function ScalpChart({
   hideVolume?: boolean
   hideTimeAxis?: boolean
   hideLegend?: boolean
+  mobileFont?: number
   priceAxisWidth?: number
   showIndexLevels?: boolean
   prevClose?: number | null
@@ -568,10 +570,16 @@ export function ScalpChart({
     const targetVisibleBars = visibleBars ?? (compact ? COMPACT_VISIBLE_BARS : undefined)
     const rightPad = compact ? COMPACT_RIGHT_PAD : DESKTOP_RIGHT_PAD
     const resolvedAxisWidth = priceAxisWidth ?? (compact ? 52 : undefined)
-    const resolvedTimeHeight = hideTimeAxis ? 0 : compact ? 20 : undefined
+    const resolvedTimeHeight = hideTimeAxis
+      ? 0
+      : compact
+        ? mobileFont
+          ? Math.ceil(mobileFont * 2.2)
+          : 20
+        : undefined
 
     const chart = createChart(container, {
-      theme: buildScalperTheme(mode, appMode, compact, themeId),
+      theme: buildScalperTheme(mode, appMode, compact, themeId, mobileFont),
       // See the module docstring: the arrow keys belong to order entry.
       shortcuts: false,
       // Hide OpenAlgo corner watermark logo on compact scalper panes.
@@ -720,10 +728,7 @@ export function ScalpChart({
       if (id === 'scalp-sl' || id === 'scalp-tgt') {
         if (meta.posEntry > 0) {
           const pts = optionPointsFromEntry(price, meta.posEntry, meta.posNetQty >= 0)
-          updateLineLeftLabel(
-            lineByIdRef.current.get(id)!,
-            formatPtsDelta(pts, meta.decimals)
-          )
+          updateLineLeftLabel(lineByIdRef.current.get(id)!, formatPtsDelta(pts, meta.decimals))
         }
         return
       }
@@ -823,7 +828,11 @@ export function ScalpChart({
       }
     }
 
-    const revertLineToStart = (active: { id: string; line: ChartPriceLine; startPrice: number }) => {
+    const revertLineToStart = (active: {
+      id: string
+      line: ChartPriceLine
+      startPrice: number
+    }) => {
       active.line.setPrice(active.startPrice)
       syncDraggedLineLabel(active.id, active.startPrice)
       flushDeferredPriceUpdate()
@@ -1116,7 +1125,7 @@ export function ScalpChart({
       volRef.current = null
     }
     // react-doctor-disable-next-line react-doctor/exhaustive-deps -- linkGroup is managed by its own effect so toggling it never recreates the canvas
-  }, [symbol, exchange, enabled, compact, visibleBars, hideTimeAxis, priceAxisWidth])
+  }, [symbol, exchange, enabled, compact, visibleBars, hideTimeAxis, priceAxisWidth, mobileFont])
 
   // Register/unregister crosshair & viewport linking without recreating the chart.
   useEffect(() => {
@@ -1247,8 +1256,7 @@ export function ScalpChart({
 
         const cur = currentBucketRef.current
         const sec = intervalSecRef.current
-        const wallNowBucket =
-          Math.floor((Math.floor(Date.now() / 1000) + IST_OFFSET) / sec) * sec
+        const wallNowBucket = Math.floor((Math.floor(Date.now() / 1000) + IST_OFFSET) / sec) * sec
         const wasSparse = candlesRef.current.size <= 1
         let changed = false
         let addedBars = 0
@@ -1327,10 +1335,13 @@ export function ScalpChart({
         clearTimeout(timer)
         timer = null
       }
-      timer = setTimeout(async () => {
-        const hadErr = await reconcile()
-        if (!disposed) schedule(hadErr)
-      }, 150 + Math.random() * 350)
+      timer = setTimeout(
+        async () => {
+          const hadErr = await reconcile()
+          if (!disposed) schedule(hadErr)
+        },
+        150 + Math.random() * 350
+      )
     }
 
     const onVisibilityChange = () => {
@@ -1411,10 +1422,10 @@ export function ScalpChart({
     const chart = chartRef.current
     const vol = volRef.current
     if (!chart || !vol) return
-    chart.setTheme(buildScalperTheme(mode, appMode, compact, themeId))
+    chart.setTheme(buildScalperTheme(mode, appMode, compact, themeId, mobileFont))
     const arr = sortedRef.current
     vol.setData(arr.map((k, i) => volumeBar(k, arr[i - 1]?.close)))
-  }, [mode, appMode, compact, themeId])
+  }, [mode, appMode, compact, themeId, mobileFont])
 
   useEffect(() => {
     const vol = volRef.current
@@ -1544,6 +1555,7 @@ export function ScalpChart({
     visibleBars,
     hideTimeAxis,
     priceAxisWidth,
+    mobileFont,
   ])
 
   useEffect(() => {
@@ -1660,7 +1672,22 @@ export function ScalpChart({
           `${e.entryId}:${e.optionType}:${e.lots}:${e.triggerPrice}:${e.triggerDir}:${e.slPrice ?? ''}:${e.tpPrice ?? ''}`
       )
       .join(';')
-    const nextKey = `${posEntry}:${posNetQty}:${posSl}:${posTarget}:${interactiveLevels}:${hasClearHandler}|${spotKeyPart}|${interactiveSpot}:${hasSpotClear}|${entryKeyPart}|${interactiveEntry}:${hasEntryClear}`
+    let vwap = 0
+    if (showVwap && hasVolume(exchange)) {
+      const bars = sortedRef.current,
+        day = Math.floor((bars.at(-1)?.time || 0) / 86400)
+      let vol = 0,
+        total = 0
+      for (let i = bars.length - 1; i >= 0 && Math.floor(bars[i].time / 86400) === day; i--) {
+        const x = bars[i]
+        if (x.volume > 0) {
+          vol += x.volume
+          total += ((x.high + x.low + x.close) / 3) * x.volume
+        }
+      }
+      if (vol) vwap = Math.round((total / vol) * 100) / 100
+    }
+    const nextKey = `${vwap}:${netBreakEven}:${posEntry}:${posNetQty}:${posSl}:${posTarget}:${interactiveLevels}:${hasClearHandler}|${spotKeyPart}|${interactiveSpot}:${hasSpotClear}|${entryKeyPart}|${interactiveEntry}:${hasEntryClear}`
     if (appliedPriceKeyRef.current === nextKey) return
     appliedPriceKeyRef.current = nextKey
 
@@ -1676,6 +1703,28 @@ export function ScalpChart({
 
     const isLongPos = posNetQty >= 0
     const added: IPrimitive[] = []
+    if (vwap > 0)
+      added.push(
+        chart.addPriceLine({
+          id: 'desk-vwap',
+          price: vwap,
+          badge: 'VWAP ≈',
+          color: '#64cbf0',
+          lineStyle: 'dashed',
+          lineWidth: 1,
+        })
+      )
+    if (netBreakEven && posNetQty > 0 && posEntry > 0)
+      added.push(
+        chart.addPriceLine({
+          id: 'desk-be',
+          price: netBreakEven,
+          badge: 'Est BE',
+          color: '#d3bbff',
+          lineStyle: 'dotted',
+          lineWidth: 1,
+        })
+      )
     if (posNetQty !== 0 && Number.isFinite(posEntry) && posEntry > 0) {
       const isLong = posNetQty > 0
       const line = chart.addPriceLine({

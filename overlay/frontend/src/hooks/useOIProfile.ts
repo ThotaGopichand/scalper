@@ -1,6 +1,6 @@
 /**
- * Polls cached Call/Put strike OI profile + OI Support/Resistance every 15s
- * ONLY when the Spot chart OI overlay toggle is enabled.
+ * Polls cached Call/Put strike OI profile + OI Support/Resistance every 30s
+ * for the chain, directional levels and PCR.
  */
 import { useQuery } from '@tanstack/react-query'
 import { scalpingApi } from '@/api/scalping'
@@ -27,7 +27,8 @@ export function useOIProfile(params: {
   })
 
   return {
-    oiProfile: active ? (query.data ?? null) : null,
+    receivedAt: query.dataUpdatedAt,
+    oiProfile: active && !query.isError ? (query.data ?? null) : null,
     isLoading: active && query.isLoading,
     refetchOI: query.refetch,
   }

@@ -4,3 +4,20 @@ __pycache__/
 .DS_Store
 Thumbs.db
 .scalper_backup/
+
+# Private runtime and local deployment artifacts
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
+*.p12
+*.pfx
+*.tgz
+*.bundle
+.venv/
+node_modules/
+dist/
+openalgo/

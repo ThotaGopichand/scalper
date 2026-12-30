@@ -278,7 +278,7 @@ export const NET_MTM_UNAVAILABLE_REASON_TEXT: Record<NetMtmUnavailableReason, st
   'malformed-scope': 'the tracked-instrument scope contains malformed rows',
   'unknown-exchange': 'a trade or position uses an unsupported exchange',
   'incomplete-position-fills':
-    'open or carried-forward positions are missing matching fills in the charge scope',
+    'today’s buys minus sells do not match the position quantities',
   'scope-mismatch': 'gross MTM and charge rows do not cover the same scope',
 }
 

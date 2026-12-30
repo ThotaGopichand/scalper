@@ -1,3 +1,4 @@
+import { groupThree } from '@/lib/desk'
 import type {
   ExpiryResponse,
   IndexEntriesResponse,
@@ -108,9 +109,15 @@ export const scalpingApi = {
     }>
     message?: string
   }> => {
-    const params: Record<string, string> = { symbol, exchange, interval }
+    const params: Record<string, string> = {
+      symbol,
+      exchange,
+      interval: interval === '3m' ? '1m' : interval,
+    }
     if (date) params.date = date
     const response = await webClient.get('/scalping/api/history', { params })
+    if (interval === '3m' && Array.isArray(response.data?.candles))
+      return { ...response.data, interval, candles: groupThree(response.data.candles) }
     return response.data
   },
 

@@ -13,6 +13,53 @@ const cleanTrackedScope = { hasMalformedRow: false, hasUnknownExchange: false }
 const isToday = () => true
 
 describe('scalping display MTM scope', () => {
+  it.each([
+    0, 20,
+  ] as const)('shows recorded fees at ₹%i without inferring a missing exit', (rate) => {
+    const fill = trade({
+      orderid: '1',
+      symbol,
+      exchange: 'NFO',
+      product: 'NRML',
+      action: 'BUY',
+      quantity: 65,
+      average_price: 100,
+      timestamp: '15-Dec-2026 10:00:00',
+    })
+    const input = {
+      positions: [],
+      trades: [fill],
+      trackedKeys: validTrackedSet,
+      trackedScope: cleanTrackedScope,
+      slMap: {},
+      brokeragePerOrder: rate,
+      sourcesReady: true,
+      isToday,
+    }
+    const result = buildScalpingDisplayMtm(input)
+    expect(result.netMtm.netMtm).toBeNull()
+    expect(result.partialNet).toBeUndefined()
+    const expired = 'NIFTY08DEC2625800PE'
+    const matched = { ...input, positions: [position({ ...fill, ltp: 110 })] }
+    const mixed = buildScalpingDisplayMtm({
+      ...matched,
+      trackedKeys: new Set([trackedKey, scalpingScopeKey(expired, 'NFO', 'NRML')]),
+      trades: [fill, trade({ ...fill, symbol: expired, orderid: '2' })],
+    })
+    expect(mixed.netMtm.netMtm).toBeNull()
+    expect(mixed.partialNet).toEqual({
+      amount: buildScalpingDisplayMtm(matched).netMtm.netMtm,
+      excluded: [expired + ' NRML'],
+    })
+    expect(mixed.executionCharges?.executedOrders).toBe(2)
+    expect(result.executionCharges?.brokerage).toBe(rate)
+    expect(result.executionCharges?.totalCharges).toBeGreaterThan(rate)
+    expect(buildScalpingDisplayMtm({ ...input, sourcesReady: false }).executionCharges).toBeNull()
+    expect(
+      buildScalpingDisplayMtm({ ...input, trades: [fill, trade({})] }).executionCharges
+    ).toBeNull()
+  })
+
   it('normalizes tracked scope keys across mixed-case symbol, exchange, and product', () => {
     const tracked = buildScalpingScopeKeySet([
       { symbol: `  ${symbol.toLowerCase()}  `, exchange: 'nfo', product: 'nrml' },
@@ -80,10 +127,7 @@ describe('scalping display MTM scope', () => {
     expect(result.netMtm.status).toBe('estimated')
     if (result.netMtm.status === 'estimated') {
       expect(result.netMtm.grossMtm).toBe(1300)
-      expect(result.netMtm.netMtm).toBeCloseTo(
-        1300 - result.netMtm.charges.totalCharges,
-        6
-      )
+      expect(result.netMtm.netMtm).toBeCloseTo(1300 - result.netMtm.charges.totalCharges, 6)
       expect(result.netMtm.netMtm).toBeLessThan(1300)
     }
   })
@@ -338,6 +382,8 @@ describe('scalping display MTM scope', () => {
       sourcesReady: true,
       isToday,
     })
+    expect(missingAvg.displayPositionRows[0]?.netQty).toBe(65)
+    expect(missingLtp.displayPositionRows[0]?.netQty).toBe(65)
     expect(missingAvg.netMtm).toEqual({
       status: 'unavailable',
       grossMtm: null,

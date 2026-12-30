@@ -30,8 +30,24 @@ interface Agg {
 
 const keyOf = (s: string, e: string, p: string) => scalpingScopeKey(s, e, p)
 
+function numeric(value: unknown) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return undefined
+  const n = Number(value)
+  return Number.isFinite(n) ? n : undefined
+}
+
+export function readPositions(positions: Position[]) {
+  return positions.map((p) => ({
+    ...p,
+    quantity: numeric(p.quantity),
+    average_price: numeric(p.average_price) || undefined,
+    ltp: numeric(p.ltp),
+    pnl: numeric(p.pnl),
+  }))
+}
+
 export function buildPositionRows(
-  positions: Position[],
+  positions: Position[] | ReturnType<typeof readPositions>,
   trades: Trade[],
   slMap: Record<string, SLState>,
   liveLtp?: (symbol: string, exchange: string) => number | undefined,
@@ -116,6 +132,8 @@ export function buildPositionRows(
       unrealizedPnl = (avgPrice - ltp) * Math.abs(netQty)
     }
 
+    if (!(avgPrice > 0)) unrealizedPnl = 0
+
     // Realized P&L. When today's trades account for the whole open quantity (no lot
     // carried in from an earlier day), the leg's total is exact: what was sold, less
     // what was bought, plus the open quantity at the LTP. Realized is that total less
@@ -140,6 +158,7 @@ export function buildPositionRows(
       side,
       netQty,
       ltp,
+      stopExit: netQty ? sl?.exit ?? null : null,
       sl: sl ? sl.currentSl : null,
       target: sl && sl.target > 0 ? sl.target : null,
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,

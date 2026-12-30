@@ -73,6 +73,16 @@ function valueColor(value: number | null): string {
  * net-P&L snapshot (after estimated charges) plus free-form notes. Today is
  * always live; past days render their saved snapshot from the server.
  */
+function structuredReview(raw: string) {
+  try {
+    const review = JSON.parse(raw)
+    if (review?.journal === 2 && typeof review.notes === 'string') return review
+  } catch {
+    // Original journal entries are plain text.
+  }
+  return null
+}
+
 export function DailyJournal({
   netMtm,
   scorecard,
@@ -470,10 +480,11 @@ export function DailyJournal({
             </div>
             <textarea
               aria-label="Journal notes"
-              value={notes}
+              value={structuredReview(notes)?.notes ?? notes}
               disabled={!notesReady}
               onChange={(e) => {
-                setNotes(e.target.value)
+                const review = structuredReview(notes)
+                setNotes(review ? JSON.stringify({ ...review, notes: e.target.value }) : e.target.value)
                 setSaveState('idle')
               }}
               placeholder="How did the day go? What worked, what to avoid tomorrow…"

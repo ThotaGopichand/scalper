@@ -21,6 +21,7 @@ function formatInrUnsigned(value: number): string {
 
 export interface NetMtmBadgeProps {
   netMtm: NetMtmSummary
+  partialNet?: import('@/lib/scalpingMtm').BuildScalpingDisplayResult['partialNet']
   brokerageRate: BrokerageRate
 }
 
@@ -28,7 +29,7 @@ export interface NetMtmBadgeProps {
  * Desktop top-bar net MTM readout. Unavailable results never display a net
  * number; if gross MTM is still trustworthy it is explicitly labeled gross.
  */
-export function NetMtmBadge({ netMtm, brokerageRate }: NetMtmBadgeProps) {
+export function NetMtmBadge({ netMtm, brokerageRate, partialNet }: NetMtmBadgeProps) {
   if (netMtm.status === 'estimated') {
     const title = `Gross MTM ${formatInrSigned(netMtm.grossMtm)} minus estimated charges ${formatInrUnsigned(netMtm.charges.totalCharges)} (₹${brokerageRate}/order assumed)`
     return (
@@ -48,12 +49,28 @@ export function NetMtmBadge({ netMtm, brokerageRate }: NetMtmBadgeProps) {
   }
 
   const reasonText = NET_MTM_UNAVAILABLE_REASON_TEXT[netMtm.reason]
+  if (partialNet && netMtm.reason === 'incomplete-position-fills') {
+    return (
+      <>
+        <span
+          className="text-[11px] text-[#ffca80]"
+          title={
+            'Estimate excludes unmatched contracts and their fees — ' +
+            partialNet.excluded.join(', ')
+          }
+        >
+          Partial net
+        </span>
+        <span className="text-sm font-bold">{formatInrSigned(partialNet.amount)}</span>
+      </>
+    )
+  }
   if (netMtm.grossMtm !== null) {
     const title = `Net MTM unavailable — ${reasonText}. Showing gross MTM excluding charges.`
     return (
       <>
         <span className="text-[10px] font-semibold text-[#86948A]" title={title}>
-          Gross MTM (net unavailable)
+          Gross MTM
         </span>
         <span
           className={`text-sm font-bold tabular-nums ${

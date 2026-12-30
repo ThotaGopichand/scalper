@@ -46,11 +46,11 @@ describe('NetMtmBadge desktop top-bar display', () => {
     }
     render(<NetMtmBadge netMtm={summary} brokerageRate={20} />)
 
-    expect(screen.getByText('Gross MTM (net unavailable)')).toBeTruthy()
+    expect(screen.getByText('Gross MTM')).toBeTruthy()
     expect(screen.getByText('+₹1,300.00')).toBeTruthy()
     expect(screen.queryByText(/Net MTM \(est\.\)/)).toBeNull()
     expect(
-      screen.getByTitle(/open or carried-forward positions are missing matching fills/)
+      screen.getByTitle(/buys minus sells do not match the position quantities/)
     ).toBeTruthy()
   })
 

@@ -90,7 +90,16 @@ export interface ScalpingOrderResponse {
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.
+export type StopExitState = 'retrying' | 'needs_you' | 'needs_you_retrying'
+
+export interface StopExit {
+  state: StopExitState
+  message: string
+}
+
 export interface ScalpingSLState {
+  exit_state?: StopExitState | null
+  exit_message?: string | null
   symbol: string
   exchange: string
   product: ScalpingProduct
@@ -206,6 +215,7 @@ export interface IndexEntriesResponse {
 // unrealized P&L, and the active SL. Rows with netQty 0 still appear if there
 // were trades today (realized P&L must stay visible until session reset).
 export interface ScalpingPositionRow {
+  stopExit?: StopExit | null
   symbol: string
   exchange: string
   product: ScalpingProduct

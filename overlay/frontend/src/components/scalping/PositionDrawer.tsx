@@ -12,7 +12,9 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { DailyJournal } from '@/components/scalping/DailyJournal'
+import { Journal } from './Journal'
+import { buildJournalSnapshot } from '@/lib/scalpingJournal'
+import { pack } from '@/lib/desk'
 import {
   buildTradeSessions,
   computeSessionScorecard,
@@ -22,6 +24,7 @@ import {
 import {
   type BrokerageRate,
   NET_MTM_UNAVAILABLE_REASON_TEXT,
+  type ChargesBreakdown,
   type NetMtmSummary,
   computeMaxAffordable,
   loadBrokerageRate,
@@ -80,9 +83,13 @@ interface PositionDrawerProps {
   onClose: () => void
   activeTab?: DrawerTab
   onTabChange?: (tab: DrawerTab) => void
+  bookUnavailable?: boolean
+  onRefreshBooks?: () => void
   positionRows: ScalpingPositionRow[]
   orders: DrawerOrderRow[]
   trades: DrawerTradeRow[]
+  partialNet?: import('@/lib/scalpingMtm').BuildScalpingDisplayResult['partialNet']
+  executionCharges?: ChargesBreakdown | null
   netMtm: NetMtmSummary
   onCloseRow: (row: ScalpingPositionRow) => void
   onCloseHalf?: (row: ScalpingPositionRow) => void
@@ -99,6 +106,7 @@ interface PositionDrawerProps {
   funds?: CapitalFundsSnapshot | null
   fundsLoading?: boolean
   onRefreshFunds?: () => void
+  sessionStats?: { peak: number; net: number | null; trades: number }
   capitalBuyLegs?: CapitalBuyLeg[]
 }
 
@@ -227,8 +235,12 @@ export function PositionDrawer({
   activeTab,
   onTabChange,
   positionRows,
+  bookUnavailable,
+  onRefreshBooks,
   orders,
   trades,
+  partialNet,
+  executionCharges,
   netMtm,
   onCloseRow,
   onCloseHalf,
@@ -245,6 +257,7 @@ export function PositionDrawer({
   funds,
   fundsLoading = false,
   onRefreshFunds,
+  sessionStats,
   capitalBuyLegs,
 }: PositionDrawerProps) {
   const [internalTab, setInternalTab] = useState<DrawerTab>('positions')
@@ -274,7 +287,7 @@ export function PositionDrawer({
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !document.querySelector('[data-desk-modal]')) {
         e.stopPropagation()
         onClose()
       }
@@ -313,12 +326,10 @@ export function PositionDrawer({
 
   const totalRealized = positionRows.reduce((a, r) => a + r.realizedPnl, 0)
   const totalUnrealized = positionRows.reduce((a, r) => a + r.unrealizedPnl, 0)
-  const charges = netMtm.status === 'estimated' ? netMtm.charges : null
+  const charges = netMtm.charges ?? executionCharges
   const displayGross = netMtm.grossMtm
   const unavailableReason =
-    netMtm.status === 'unavailable'
-      ? NET_MTM_UNAVAILABLE_REASON_TEXT[netMtm.reason]
-      : null
+    netMtm.status === 'unavailable' ? NET_MTM_UNAVAILABLE_REASON_TEXT[netMtm.reason] : null
   const headerLabel =
     netMtm.status === 'estimated'
       ? 'Net MTM (est.):'
@@ -338,7 +349,11 @@ export function PositionDrawer({
   const brokerBadge = (brokerName || 'BROKER').toUpperCase()
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/45" onClick={onClose}>
+    <div
+      data-book={tab}
+      className="book-overlay fixed inset-0 z-40 flex justify-end bg-black/45"
+      onClick={onClose}
+    >
       <aside
         aria-label="Positions and Order Book"
         className="flex h-full w-full max-w-[440px] flex-col border-l border-[#2D3137] bg-[#181C22] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-[#DFE2EB] shadow-2xl"
@@ -362,16 +377,15 @@ export function PositionDrawer({
                   <span className="font-bold text-[#86948A]">—</span>
                 )}
               </span>
-              {displayGross !== null &&
-                (totalRealized !== 0 || totalUnrealized !== 0) && (
-                  <span
-                    className="text-[10px]"
-                    title="Gross realized and unrealized P&L before charges"
-                  >
-                    (Gross R {formatInrSigned(totalRealized)} · Gross U{' '}
-                    {formatInrSigned(totalUnrealized)})
-                  </span>
-                )}
+              {displayGross !== null && (totalRealized !== 0 || totalUnrealized !== 0) && (
+                <span
+                  className="text-[10px]"
+                  title="Gross realized and unrealized P&L before charges"
+                >
+                  (Gross R {formatInrSigned(totalRealized)} · Gross U{' '}
+                  {formatInrSigned(totalUnrealized)})
+                </span>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-1.5">
@@ -381,7 +395,7 @@ export function PositionDrawer({
               onClick={onCancelAll}
               className="h-7 bg-[#222730] px-2 text-xs text-[#DFE2EB] hover:bg-[#2E3440]"
             >
-              Cancel All · F7
+              Cancel All<span className="book-hotkey"> · F7</span>
             </Button>
             {openRows.length > 0 && (
               <Button
@@ -464,6 +478,22 @@ export function PositionDrawer({
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto p-3">
+          {tab === 'positions' && onRefreshBooks && (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className={bookUnavailable ? 'text-[#ffbf66]' : 'text-[#9eafbf]'} role="status">
+                {bookUnavailable
+                  ? 'Position data incomplete. Check the broker book before trading.'
+                  : 'Tracked scalper positions'}
+              </span>
+              <button
+                type="button"
+                onClick={onRefreshBooks}
+                className="flex items-center gap-1 rounded bg-[#263342] px-2 py-2"
+              >
+                <RefreshCw size={13} /> Refresh
+              </button>
+            </div>
+          )}
           {/* POSITIONS TAB (Clean: Open Positions Only) */}
           {tab === 'positions' &&
             (openRows.length > 0 ? (
@@ -506,8 +536,7 @@ export function PositionDrawer({
                             isUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
                           }`}
                         >
-                          {isUp ? '+' : ''}
-                          {r.totalPnl.toFixed(2)}
+                          {pts === null ? 'Price unavailable' : formatInrSigned(r.totalPnl)}
                         </div>
                         {pts !== null && (
                           <div
@@ -558,79 +587,25 @@ export function PositionDrawer({
                     )}
 
                     <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[#2D3137] pt-2">
-                      {(() => {
-                        const rowKey = `${r.exchange}:${r.symbol}:${r.product}`
-                        const rowClosing = Boolean(closingAll || closingKeys?.has(rowKey))
-                        const lotSize = lotSizeForRow?.(r) ?? 0
-                        const canHalf = Boolean(
-                          onCloseHalf && lotSize > 0 && Math.abs(r.netQty) >= lotSize * 2
-                        )
-                        const inProfit =
-                          r.avgPrice > 0 &&
-                          r.ltp > 0 &&
-                          (isBuySide ? r.ltp > r.avgPrice : r.ltp < r.avgPrice)
-                        const beTolerance = priceDecimals(r.exchange) >= 4 ? 0.0025 : 0.05
-                        const alreadyAtBe =
-                          r.sl != null &&
-                          r.sl > 0 &&
-                          r.sl < 1_000_000_000 &&
-                          (isBuySide
-                            ? r.sl >= r.avgPrice - beTolerance
-                            : r.sl <= r.avgPrice + beTolerance)
-                        const canBe = Boolean(onBreakevenSL && inProfit && !alreadyAtBe)
-                        return (
-                          <>
-                            {canBe && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                title="Move SL to breakeven (entry price)"
-                                onClick={() => onBreakevenSL?.(r)}
-                                className="h-6 border-[#4EDEA3]/40 bg-[#003824]/50 px-2 font-mono text-[11px] font-semibold text-[#4EDEA3] hover:bg-[#003824]"
-                              >
-                                BE
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => onEditSL(r)}
-                              className="h-6 bg-[#222730] px-2 text-[11px] text-[#DFE2EB] hover:bg-[#2E3440]"
-                            >
-                              {r.sl != null || r.target != null ? 'Edit SL/TP' : 'Set SL/TP'}
-                            </Button>
-                            {canHalf && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={rowClosing}
-                                title="Exit half of open lots"
-                                onClick={() => onCloseHalf?.(r)}
-                                className="h-6 bg-[#3A2200] px-2 font-mono text-[11px] font-semibold text-[#FFB95F] hover:bg-[#4D2E00] disabled:opacity-50"
-                              >
-                                {halfLabel(r.netQty, lotSize)}
-                              </Button>
-                            )}
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={rowClosing}
-                              onClick={() => onCloseRow(r)}
-                              className="h-6 bg-[#93000A] px-2.5 text-[11px] font-semibold text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-50"
-                            >
-                              {rowClosing ? 'Closing...' : 'Square Off'}
-                            </Button>
-                          </>
-                        )
-                      })()}
+                      <GuardButtons
+                        r={r}
+                        {...{
+                          closingKeys,
+                          closingAll,
+                          lotSizeForRow,
+                          onCloseHalf,
+                          onBreakevenSL,
+                          onEditSL,
+                          onCloseRow,
+                        }}
+                      />
                     </div>
                   </article>
                 )
               })
             ) : (
               <div className="space-y-2 py-10 text-center text-xs text-[#86948A]">
-                <div>No open positions</div>
+                {!bookUnavailable && <div>No open positions</div>}
                 {tradeSummaryRows.length > 0 && (
                   <button
                     type="button"
@@ -738,7 +713,9 @@ export function PositionDrawer({
           {/* TRADES TAB (Per Round-Trip Trade | Contract Summary | Raw Fills Toggle) */}
           {tab === 'trades' && (
             <>
-              {(tradeSessions.length > 0 || tradeSummaryRows.length > 0 || sortedFills.length > 0) && (
+              {(tradeSessions.length > 0 ||
+                tradeSummaryRows.length > 0 ||
+                sortedFills.length > 0) && (
                 <div className="flex items-center justify-between pb-1">
                   <div className="inline-flex rounded border border-[#2D3137] bg-[#10141A] p-0.5">
                     <button
@@ -1089,18 +1066,46 @@ export function PositionDrawer({
 
           {/* JOURNAL TAB (Daily net-P&L snapshot + notes, persisted server-side) */}
           {tab === 'journal' && (
-            <DailyJournal
-              netMtm={netMtm}
-              scorecard={scorecard}
+            <Journal
+              appMode={appMode ?? 'live'}
               tradeSessions={tradeSessions}
-              appMode={appMode}
-              brokerName={brokerName}
+              snapshot={Object.assign(buildJournalSnapshot({ netMtm, scorecard, tradeSessions }), {
+                rounds: tradeSessions.slice(0, 35).map(pack),
+              })}
+              close={() => selectTab('positions')}
             />
           )}
 
           {/* CAPITAL & CHARGES TAB */}
           {tab === 'capital' && (
-            <div className="space-y-3">
+            <div className="focus-capital space-y-3">
+              {sessionStats && (
+                <section
+                  aria-label="Session performance"
+                  className="grid grid-cols-3 gap-2 rounded-lg border border-[#2D3137] bg-[#10141A] p-3 text-xs text-[#aabccc]"
+                >
+                  <div>
+                    Peak net P&amp;L
+                    <strong className="mt-1 block font-mono text-[#72dfbd]">
+                      {formatInrSigned(sessionStats.peak)}
+                    </strong>
+                  </div>
+                  <div>
+                    From peak
+                    <strong className="mt-1 block font-mono text-[#e2ebf5]">
+                      {sessionStats.net == null
+                        ? '—'
+                        : formatInrSigned(sessionStats.net - sessionStats.peak)}
+                    </strong>
+                  </div>
+                  <div>
+                    Trades
+                    <strong className="mt-1 block font-mono text-[#e2ebf5]">
+                      {sessionStats.trades}
+                    </strong>
+                  </div>
+                </section>
+              )}
               {/* Section 1: Capital Used vs Left */}
               <section className="space-y-2.5 rounded-md border border-[#2D3137] bg-[#1C2026] p-3">
                 <div className="flex items-center justify-between gap-2">
@@ -1252,9 +1257,7 @@ export function PositionDrawer({
                                   1{leg.isEquity ? 'sh' : 'L'}={formatInr(aff.costPerUnit, 0)} ·{' '}
                                 </span>
                                 <span
-                                  className={
-                                    aff.fitsSelected ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
-                                  }
+                                  className={aff.fitsSelected ? 'text-[#4EDEA3]' : 'text-[#EF4444]'}
                                 >
                                   {leg.selectedUnits}
                                   {leg.isEquity ? 'sh' : 'L'}{' '}
@@ -1399,12 +1402,18 @@ export function PositionDrawer({
                       <span>Est. statutory rates</span>
                     </div>
                   </div>
-                ) : (
+                ) : null}
+                {netMtm.status === 'unavailable' && (
                   <div className="rounded border border-[#FFB95F]/30 bg-[#10141A] px-2.5 py-2 font-mono text-[11px] text-[#FFB95F]">
                     Net MTM unavailable — {unavailableReason}.
-                    {netMtm.status === 'unavailable' && netMtm.grossMtm !== null
-                      ? ' Showing gross MTM only; charges are not included.'
-                      : ' Gross MTM and charges are not shown.'}
+                    {charges && ' Fees cover recorded fills only.'}
+                    {partialNet && (
+                      <p className="mt-2 break-words">
+                        Partial net (est.) {formatInrSigned(partialNet.amount)} after fees on
+                        matched contracts only. Excluded positions and their fees —{' '}
+                        {partialNet.excluded.join(', ')}.
+                      </p>
+                    )}
                   </div>
                 )}
               </section>
@@ -1413,5 +1422,86 @@ export function PositionDrawer({
         </div>
       </aside>
     </div>
+  )
+}
+
+export type GuardActions = Pick<
+  PositionDrawerProps,
+  | 'closingKeys'
+  | 'closingAll'
+  | 'lotSizeForRow'
+  | 'onCloseHalf'
+  | 'onBreakevenSL'
+  | 'onEditSL'
+  | 'onCloseRow'
+>
+export function GuardButtons({
+  r,
+  closingKeys,
+  closingAll,
+  lotSizeForRow,
+  onCloseHalf,
+  onBreakevenSL,
+  onEditSL,
+  onCloseRow,
+}: GuardActions & { r: ScalpingPositionRow }) {
+  const isBuySide = r.netQty > 0
+  const rowKey = `${r.exchange}:${r.symbol}:${r.product}`
+  const rowClosing = Boolean(closingAll || closingKeys?.has(rowKey))
+  const lotSize = lotSizeForRow?.(r) ?? 0
+  const canHalf = Boolean(onCloseHalf && lotSize > 0 && Math.abs(r.netQty) >= lotSize * 2)
+  const inProfit =
+    r.avgPrice > 0 && r.ltp > 0 && (isBuySide ? r.ltp > r.avgPrice : r.ltp < r.avgPrice)
+  const beTolerance = priceDecimals(r.exchange) >= 4 ? 0.0025 : 0.05
+  const alreadyAtBe =
+    r.sl != null &&
+    r.sl > 0 &&
+    r.sl < 1_000_000_000 &&
+    (isBuySide ? r.sl >= r.avgPrice - beTolerance : r.sl <= r.avgPrice + beTolerance)
+  const canBe = Boolean(onBreakevenSL && inProfit && !alreadyAtBe)
+  return (
+    <>
+      {canBe && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          title="Move SL to breakeven (entry price)"
+          onClick={() => onBreakevenSL?.(r)}
+          className="h-6 border-[#4EDEA3]/40 bg-[#003824]/50 px-2 font-mono text-[11px] font-semibold text-[#4EDEA3] hover:bg-[#003824]"
+        >
+          BE
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="sm"
+        onClick={() => onEditSL(r)}
+        className="h-6 bg-[#222730] px-2 text-[11px] text-[#DFE2EB] hover:bg-[#2E3440]"
+      >
+        {r.sl != null || r.target != null ? 'Edit SL/TP' : 'Set SL/TP'}
+      </Button>
+      {canHalf && (
+        <Button
+          type="button"
+          size="sm"
+          disabled={rowClosing}
+          title="Exit half of open lots"
+          onClick={() => onCloseHalf?.(r)}
+          className="h-6 bg-[#3A2200] px-2 font-mono text-[11px] font-semibold text-[#FFB95F] hover:bg-[#4D2E00] disabled:opacity-50"
+        >
+          {halfLabel(r.netQty, lotSize)}
+        </Button>
+      )}
+      <Button
+        type="button"
+        size="sm"
+        disabled={rowClosing}
+        onClick={() => onCloseRow(r)}
+        className="h-6 bg-[#93000A] px-2.5 text-[11px] font-semibold text-[#FFDAD6] hover:bg-[#EF4444] disabled:opacity-50"
+      >
+        {rowClosing ? 'Closing...' : 'Square Off'}
+      </Button>
+    </>
   )
 }

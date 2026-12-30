@@ -1,8 +1,14 @@
 # OpenAlgo Scalper Edition — Complete Feature Guide
 
-Built on [OpenAlgo](https://github.com/marketcalls/openalgo) (Python Flask + Socket.IO + React 19 + `openalgo-charts`), this terminal provides sub-second options execution, multi-chart synchronized price action, and 24/7 server-side risk automation across **Desktop (`/scalping`)** and **Mobile PWA (`/m`)**.
+## Current workspace
 
----
+- **Desktop** — Drag a chart grip onto another panel or focus the grip and press an arrow key. The Spot width follows the index. Use Workspace → Charts → Reset chart order to restore the current preset.
+- **Mobile** — Maximize from a chart header, return to a balanced portrait split, and use the compact order bar with PE on the left and CE on the right.
+- **Estimates** — Selecting a strike or changing lots refreshes the estimated premium. Click the estimate to request a fresh quote. Prices can change before execution.
+- **Market context** — The footer shows PCR. Directional open-interest levels and maximum-OI mode offer different views of the option chain.
+- **Review** — Inspect daily net, recorded brokerage, fees and the monthly trend in Journal. The review archive and saved workspace profiles use your signed-in account. See [installation and data storage](README.md#journal-data-and-privacy).
+
+Earlier screenshots and control locations below refer to the original layout.
 
 ## Highlights Overview
 

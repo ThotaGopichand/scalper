@@ -56,6 +56,8 @@ function fromBackend(row: ScalpingIndexTrigger): IndexTriggerState {
 
 export function useIndexTrigger(reloadSignal?: unknown) {
   const [triggerMap, setTriggerMap] = useState<Record<string, IndexTriggerState>>({})
+  const [syncStatus, mark] = useState<'pending' | 'unknown' | 'confirmed' | 'error'>('unknown')
+  const saving = useRef(0)
   const triggerMapRef = useRef<Record<string, IndexTriggerState>>({})
   const lastSetAtRef = useRef<Record<string, number>>({})
   triggerMapRef.current = triggerMap
@@ -65,7 +67,10 @@ export function useIndexTrigger(reloadSignal?: unknown) {
     scalpingApi
       .getIndexTriggers()
       .then((resp) => {
-        if (resp.status !== 'success') return
+        if (resp.status !== 'success') {
+          mark('error')
+          return
+        }
         const next: Record<string, IndexTriggerState> = {}
         const now = Date.now()
         for (const r of resp.data) {
@@ -85,10 +90,11 @@ export function useIndexTrigger(reloadSignal?: unknown) {
             }
           }
         }
+        if (!saving.current) mark('confirmed')
         setTriggerMap(next)
       })
       .catch(() => {
-        /* transient load error — next event refreshes */
+        mark('error')
       })
   }, [])
 
@@ -200,6 +206,8 @@ export function useIndexTrigger(reloadSignal?: unknown) {
       }
 
       lastSetAtRef.current[key] = Date.now()
+      saving.current += 1
+      mark('pending')
       setTriggerMap((prev) => ({ ...prev, [key]: state }))
       scalpingApi
         .saveIndexTrigger({
@@ -213,12 +221,17 @@ export function useIndexTrigger(reloadSignal?: unknown) {
           low_stop: state.lowStop,
         })
         .then((resp) => {
+          saving.current -= 1
+          if (resp.status === 'success' && !saving.current) mark('confirmed')
           if (resp.status !== 'success') {
+            mark('error')
             showToast.error(resp.message ?? 'Failed to save spot trigger', 'orders')
             loadTriggers()
           }
         })
         .catch(() => {
+          saving.current = Math.max(0, saving.current - 1)
+          mark('error')
           showToast.error('Failed to save spot trigger', 'orders')
           loadTriggers()
         })
@@ -289,11 +302,7 @@ export function useIndexTrigger(reloadSignal?: unknown) {
     (openKeys: Set<string>, posUpdatedAt = 0, graceMs = 15000) => {
       const now = Date.now()
       for (const [key, trig] of Object.entries(triggerMapRef.current)) {
-        const legK = slKey(
-          trig.legSymbol,
-          trig.legExchange,
-          (trig.legProduct || '').toUpperCase()
-        )
+        const legK = slKey(trig.legSymbol, trig.legExchange, (trig.legProduct || '').toUpperCase())
         if (openKeys.has(legK)) continue
         const setAt = lastSetAtRef.current[key] ?? 0
         if (posUpdatedAt > 0 && setAt > 0 && posUpdatedAt < setAt) continue
@@ -311,6 +320,7 @@ export function useIndexTrigger(reloadSignal?: unknown) {
   )
 
   return {
+    syncStatus,
     triggerMap,
     setIndexTrigger,
     clearIndexTrigger,

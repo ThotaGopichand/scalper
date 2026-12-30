@@ -1,0 +1,21 @@
+#jcal :is(.jh-chart,.jh-table,.jh-fees){border-radius:14px;background:#102034;border:1px solid #293e56;padding:12px;margin:14px 0;font-variant-numeric:tabular-nums}
+#jcal .jh-options,#jcal .jh-dates{display:flex;gap:4px;justify-content:space-between}
+#jcal .jh-options button{flex:1;font-size:12px;padding:6px 1px;min-height:34px}
+#jcal .jh-chart button[aria-pressed=true]{background:#16423e;color:#8bf4da;border-color:#26635b}
+#jcal .jh-chart svg{display:block;width:100%;touch-action:pan-y;cursor:crosshair}
+#jcal .jh-chart button.jh-readout,#jcal .jh-dates button{background:transparent;border:0;font-size:11px;color:#b3cadf;padding:4px 2px;min-height:29px}
+#jcal .jh-chart button.jh-readout{display:flex;align-items:center;justify-content:space-between;width:100%;font-size:13px;margin-top:8px}
+#jcal .jh-readout b{font-size:17px}
+#jcal .jh-table>div,#jcal .jh-table button{display:grid;grid-template-columns:.4fr 1.3fr 1fr 1.1fr;gap:3px;width:100%;text-align:right;align-items:center;padding:9px 0;font-size:13px;border:0;border-bottom:1px solid #243b51;background:transparent;border-radius:0;overflow-wrap:anywhere}
+#jcal .jh-table>div{font-size:11px;color:#abbfd0}
+#jcal .jh-table :is(button,div)>span:first-child{text-align:left}
+#jcal .jh-table b.gain{color:#6de3bb}
+#jcal .jh-table b.loss{color:#ff989c}
+#jcal .jh-fees summary{list-style:none}
+#jcal .jh-fees summary span,#jcal .jh-fees>div{display:flex;justify-content:space-between;font-size:13px;gap:5px;padding:4px 0;color:#abc0d3}
+#jcal .jh-fees b{color:#e1edf8}
+#jcal .jh-fees summary span:first-child b{color:#ffc078}
+#jcal .jh-fees[open] summary small{display:none}
+#jcal .jh-fees[open] summary{border-bottom:1px solid #344960}
+#jcal :is(.jh-table,.jh-chart) p{margin:6px 0 0;font-size:11px;color:#9ab0c7}
+@media(max-width:440px){#jcal .jh-table{padding:8px}#jcal .jh-table button{font-size:11px;min-height:40px}#jcal .jh-chart{padding:8px}#jcal .jh-dates button{font-size:10px}}

@@ -5,6 +5,8 @@ import {
   type NetMtmSummary,
   type NetMtmUnavailableReason,
   computeNetMtm,
+  computeScalpingCharges,
+  type ChargesBreakdown,
   validateChargeTrade,
 } from '@/lib/scalpingCharges'
 import { buildPositionRows } from '@/lib/scalpingRows'
@@ -49,6 +51,8 @@ export interface BuildScalpingDisplayResult {
   displayPositionRows: ScalpingPositionRow[]
   grossMtm: number
   scopeIssue: NetMtmUnavailableReason | null
+  partialNet?: { amount: number; excluded: string[] }
+  executionCharges: ChargesBreakdown | null
   netMtm: NetMtmSummary
 }
 
@@ -110,6 +114,7 @@ export function buildScalpingDisplayMtm(
     scopedTrades.push(trade)
   }
 
+  const fillsValid = sourcesReady && !scopeIssue && scopedTrades.length > 0
   const scopedPositions: Position[] = []
   for (const position of positions) {
     if (!position || typeof position !== 'object') {
@@ -135,11 +140,11 @@ export function buildScalpingDisplayMtm(
       scopeIssue = scopeIssue ?? 'malformed-position'
       continue
     }
+    // Price defects invalidate valuation, not a confirmed open quantity.
     if (qty !== 0) {
       const avg = parseStrictNumber(position.average_price)
       if (avg === null || avg <= 0) {
         scopeIssue = scopeIssue ?? 'malformed-position'
-        continue
       }
     }
     const hasLtp = position.ltp != null && String(position.ltp).trim() !== ''
@@ -147,7 +152,6 @@ export function buildScalpingDisplayMtm(
       const ltp = parseStrictNumber(position.ltp)
       if (ltp === null || ltp < 0) {
         scopeIssue = scopeIssue ?? 'malformed-position'
-        continue
       }
     }
     scopedPositions.push(position)
@@ -167,11 +171,39 @@ export function buildScalpingDisplayMtm(
     positionRows: displayPositionRows,
   })
 
+  // This subtotal is for display only. Revalidate the entire remaining book.
+  let partialNet: BuildScalpingDisplayResult['partialNet']
+  if (netMtm.status === 'unavailable' && netMtm.reason === 'incomplete-position-fills') {
+    const key = (r: { symbol: string; exchange: string; product: string }) =>
+      scalpingScopeKey(r.symbol, r.exchange, r.product)
+    const missing = displayPositionRows.filter((r) => r.buyQty - r.sellQty !== r.netQty)
+    const skip = new Set(missing.map(key))
+    const rows = displayPositionRows.filter((r) => !skip.has(key(r)))
+    const fills = scopedTrades.filter((t) => !skip.has(key(t)))
+    if (missing.length && fills.length) {
+      const result = computeNetMtm(
+        rows.reduce((v, r) => v + r.totalPnl, 0),
+        fills,
+        brokeragePerOrder,
+        { positionRows: rows, sourcesReady, scopeIssue }
+      )
+      if (result.status === 'estimated')
+        partialNet = {
+          amount: result.netMtm,
+          excluded: missing.map((r) => r.symbol + ' ' + r.product),
+        }
+    }
+  }
   return {
+    partialNet,
     scopedTrades,
     displayPositionRows,
     grossMtm,
     scopeIssue,
+    // Display only. Never use partial-book estimates for risk or journal totals.
+    executionCharges:
+      netMtm.charges ??
+      (fillsValid ? computeScalpingCharges(scopedTrades, brokeragePerOrder) : null),
     netMtm,
   }
 }

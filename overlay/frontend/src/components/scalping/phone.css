@@ -1,0 +1,177 @@
+[data-terminal=mobile] {
+  --phone-panel:#111a25;
+  --phone-edge:#253443;
+  .phone-head,.phone-strike {
+    background:var(--phone-panel);
+    flex:none;
+    container-type:inline-size;
+    border-bottom:1px solid var(--phone-edge);
+    .mc-controls {gap:4px;text-shadow:none;pointer-events:auto;justify-content:space-between;max-width:100%;width:100%;font-family:var(--font-sans,sans-serif)}
+    button {min-height:32px;min-width:34px;font-size:13px;border-radius:9px;touch-action:manipulation}
+  }
+  .phone-head {
+    padding:1px 7px;
+    .mc-symbol {gap:6px;flex:1;justify-content:start;min-width:60px;padding:0 2px}
+    .phone-market {text-align:left;min-width:0;line-height:1.25}
+    .phone-market strong,.phone-market span {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .phone-market strong {font-size:14px}
+    .phone-market em {font:500 11px monospace;color:#9ab5c9}
+    .phone-market span {font:500 12px/1.35 ui-monospace,monospace;color:#b8cbdc}
+    .mc-sides {padding:1px;border-radius:9px;margin:0}
+    .mc-sides button {padding-inline:8px;min-width:34px;font-size:13px;min-height:30px}
+    .mc-chain {padding-inline:8px;font-size:12px;min-height:32px}
+    .mc-tools {margin:0;padding:0}
+    .mc-tools:before {display:none}
+    [data-spot-shield] {background:#ffba451c}
+    [data-spot-shield]:has(small) {background:#164538}
+    @container (max-width:360px) {
+      .mc-chain svg,.phone-market em {display:none}
+      .mc-sides button {padding-inline:5px;min-width:30px}
+      .mc-controls {gap:2px}
+    }
+    @container (max-width:330px) {
+      .mc-chain span {display:none}
+      .mc-chain svg {display:block;width:17px;height:17px}
+      .mc-symbol>span:first-child {display:none}
+      .mc-controls button small {display:none}
+    }
+  }
+  .phone-strike {
+    padding:1px 8px;border-block:1px solid var(--phone-edge);
+    .mc-option {justify-content:flex-start;max-width:100%}
+    .mc-stepper {border-radius:9px;background:#080f18}
+    .mc-stepper button {font-size:14px}
+    .mc-stepper button:first-child,.mc-stepper button:last-child {font-size:18px}
+    button {min-height:30px;height:auto}
+    .mc-atm,.mc-sl {padding-inline:9px;background:#1e2b39}
+    .mc-position {display:flex;margin-left:auto;flex-direction:row;gap:5px}
+    .mc-position small {font-size:13px}
+    @container (max-width:355px) {.mc-position span {display:none}.mc-atm,.mc-sl {padding-inline:5px}}
+  }
+  footer {background:var(--phone-panel);border-color:var(--phone-edge);font-variant-numeric:tabular-nums}
+  footer button {border-radius:9px;touch-action:manipulation}
+  footer button[aria-label="Positions and books"] {white-space:nowrap}
+  .phone-actions {gap:4px}
+  footer button:not([data-buy-leg]) {min-height:32px}
+  footer .phone-orders button:not([data-buy-leg]) {min-height:18px}
+  footer [data-buy-leg].truncate {min-height:36px}
+  .phone-orders > div {gap:0}
+  .phone-actions>div:first-child {padding:0;gap:1px}
+  .phone-actions>div:first-child button {min-width:33px;font-size:16px}
+  .phone-actions>div:last-child button {min-height:32px;font-size:12px}
+  .phone-net {min-width:0;line-height:1.25}
+  .phone-net span {display:block;color:#9aaec2;font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+  .phone-net strong {display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .phone-orders>div {min-width:0}
+  .phone-orders [data-buy-leg] {display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.28;padding-block:2px;min-height:44px;gap:0;font-size:14px;font-weight:700;letter-spacing:.01em}
+  .phone-orders [data-buy-leg=PE] {background:#2156ae;color:#fff}
+  .phone-orders [data-buy-leg=CE] {background:#39d6a2;color:#042b22}
+  .mc-premium {font:600 13px/1.25 ui-monospace,monospace}
+  .phone-orders button:not([data-buy-leg]) {padding-block:0;min-height:18px;color:#a7baca}
+  @media(orientation:portrait) {
+    .phone-head,.phone-strike {zoom:var(--mc-scale)}
+    #mobile-option-chain:not(.fixed) {top:6px}
+  }
+  @media(max-width:359px) {
+    .phone-actions>div:last-child button {padding-inline:6px}
+    .phone-actions>div:first-child button {min-width:26px;padding:0}
+    .phone-net strong {font-size:11px}
+  }
+  @media(orientation:landscape) {
+    .phone-head {padding-block:1px}
+    .phone-head .mc-controls {justify-content:flex-start}
+    .phone-head .mc-symbol {max-width:125px}
+    .phone-head .mc-tools {margin-left:auto}
+    .phone-strike button {min-height:30px}
+    .phone-orders [data-buy-leg] {font-size:11px}
+    .phone-orders .mc-premium {font-size:11px}
+    .phone-actions>div:last-child {width:100%}
+  }
+}
+
+[data-terminal=mobile] footer .phone-arm {
+ display:grid;align-content:center;justify-items:center;line-height:1;min-width:36px;gap:2px;padding:0;
+ small {font:700 9px/1.1 system-ui;letter-spacing:.055em;color:#a6bed1}
+ &[data-armed=true] small {color:#ffc76d}
+ span {white-space:nowrap;line-height:1.15}
+}
+[data-terminal=mobile] .phone-head .mc-chain:has(abbr) abbr {display:none}
+@media(max-width:330px){
+ [data-terminal=mobile] footer .phone-arm span {padding:0;font-size:11px}
+}
+
+[data-terminal=mobile] footer[data-slim-dock]{
+ gap:2px;
+ padding-block:2px;
+ .phone-orders button[data-buy-leg],.zen-ticket button[data-buy-leg]{min-height:36px;height:36px;padding:0 2px;width:100%;font-size:14px;display:block}
+ .phone-orders>div,.zen-ticket{display:flex;flex-direction:column;gap:2px;min-width:0}
+ .zen-ticket{flex:1 1 0}
+ .phone-orders button.tap-cost,button.tap-cost{display:flex;justify-content:center;align-items:center;gap:4px;width:100%;min-height:24px;padding:0;color:#b7d1e5;font-size:11px;line-height:1.1;white-space:nowrap;touch-action:manipulation}
+ button.tap-cost:active{background:#1e364c;color:#72e5d5}
+ .phone-actions button{min-height:30px}
+ .phone-actions>div:last-child button{min-height:30px}
+ .focus-guard button{min-height:28px}
+ .focus-guard article button{min-height:38px}
+}
+@media(orientation:portrait) and (max-width:400px){
+ [data-terminal=mobile] footer[data-slim-dock] .zen-ticket button.tap-cost{font-size:10px;gap:1px;white-space:normal;overflow-wrap:anywhere}
+ [data-terminal=mobile] .zen-ticket svg{display:none}
+}
+@media(orientation:landscape){
+ [data-terminal=mobile] footer[data-slim-dock] .phone-orders{grid-template-columns:1fr}
+ [data-terminal=mobile] footer[data-slim-dock] .phone-orders button[data-buy-leg]{font-size:13px}
+}
+
+[data-terminal=mobile] footer[data-slim-dock]{
+ position:relative;
+ .focus-guard[data-compact=true]{background:none;border:none}
+ .focus-guard[data-compact=true]>div{padding:0}
+ .focus-guard[data-compact=true]>div button{width:28px;background:#1e344a}
+ .focus-guard[data-compact=true] button[aria-expanded=false] svg{transform:rotate(180deg)}
+ .focus-guard[data-compact=true] button[aria-expanded=true] svg{transform:none}
+ .focus-guard[data-compact=true] section{position:absolute;bottom:100%;inset-inline:0;z-index:28;background:#102034;max-height:35dvh;box-shadow:0 -10px 22px #0004}
+ .phone-net{flex:1}
+}
+@media(max-width:390px){
+ [data-terminal=mobile] .phone-head .mc-chain span{display:none}
+ [data-terminal=mobile] .phone-head .mc-chain svg{display:block;width:17px;height:17px}
+ [data-terminal=mobile] footer[data-slim-dock] .phone-actions>div:last-child button{padding-inline:5px}
+}
+
+[data-terminal=mobile] .pane-expand{
+ position:absolute;left:6px;top:6px;z-index:10;display:grid;place-items:center;
+ width:34px;height:34px;color:#cee3f9;background:#102033db;border:1px solid #36506a;
+ border-radius:9px;touch-action:manipulation;zoom:var(--mc-scale)
+}
+[data-terminal=mobile] .pane-expand:active{background:#22516a}
+[data-terminal=mobile] footer[data-slim-dock]{
+ .net-group{display:contents}
+ button.oi-lens{width:76px;min-width:0;min-height:24px;height:24px;font-size:10px;line-height:1.05;gap:0;color:#ecf4ff;padding:0 2px;flex:none}
+ button.oi-lens b{font-size:10px}
+ button.oi-lens small{display:none}
+ button.oi-lens:has(small) span:after{content:' ◷';color:#ffce80}
+ .phone-orders{position:relative}
+ .phone-orders>button.oi-lens{position:absolute;bottom:0;left:50%;transform:translateX(-50%)}
+ .phone-orders:has(>.oi-lens)>div>.tap-cost{width:calc(100% - 38px)}
+ .phone-orders:has(>.oi-lens)>div:first-child>.tap-cost{align-self:flex-start}
+ .phone-orders:has(>.oi-lens)>div:nth-child(2)>.tap-cost{align-self:flex-end}
+ div:has(>.zen-ticket)>button.oi-lens{width:54px;height:48px;white-space:normal;gap:2px}
+ div:has(>.zen-ticket)>button.oi-lens b{font-size:9px}
+ .zen-ticket button.tap-cost{white-space:normal;line-height:1.1;overflow-wrap:anywhere;font-size:10px}
+ .zen-ticket .tap-cost svg{display:none}
+}
+@media(orientation:landscape){
+ [data-terminal=mobile] footer[data-slim-dock] .net-group{display:flex;align-items:center;justify-content:space-between;gap:4px}
+ [data-terminal=mobile] .pane-expand{zoom:1}
+}
+@media(max-width:360px){
+ [data-terminal=mobile] footer[data-slim-dock] .phone-orders .tap-cost{font-size:10px;gap:2px}
+ [data-terminal=mobile] footer[data-slim-dock] .phone-orders .tap-cost svg{display:none}
+}
+
+/* Reserve the strike toolbar's intrinsic height before dividing the remaining
+   space between the two absolutely filled chart canvases. */
+@media (orientation:portrait){
+ [data-terminal=mobile] .phone-option-split {flex:var(--option-share) 0 auto}
+ [data-terminal=mobile] .phone-option-split>.relative {height:0}
+}

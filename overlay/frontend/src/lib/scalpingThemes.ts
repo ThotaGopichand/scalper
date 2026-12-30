@@ -1,4 +1,4 @@
-export type ScalpThemeId = 'vega' | 'oled' | 'emerald' | 'slate' | 'ice' | 'indigo'
+export type ScalpThemeId = 'vega' | 'oled' | 'emerald' | 'slate' | 'ice' | 'indigo' | 'daylight'
 
 export interface ScalpChartPalette {
   id: ScalpThemeId
@@ -101,6 +101,20 @@ export const SCALP_THEMES: readonly ScalpChartPalette[] = [
     crosshairLabelBackground: '#1C202B',
     upColor: '#34D399',
     downColor: '#A78BFA',
+  },
+  {
+    id: 'daylight',
+    name: 'Daylight',
+    hint: 'Bright plot · High contrast',
+    background: '#f3f6fc',
+    grid: '#dfe6ef',
+    axisText: '#243447',
+    axisLine: '#c7d0e4',
+    paneSeparator: '#c7d0e4',
+    crosshair: '#39445d',
+    crosshairLabelBackground: '#193350',
+    upColor: '#047b68',
+    downColor: '#bb334c',
   },
 ] as const
 

@@ -478,10 +478,10 @@ describe('PositionDrawer formatting and tabs', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Journal' }))
-    expect(await screen.findByText('Daily Journal')).toBeTruthy()
-    expect(await screen.findByText('Net P&L (est.)')).toBeTruthy()
+    expect(await screen.findByText('Trading journal')).toBeTruthy()
+    expect(await screen.findByText('Current estimated net')).toBeTruthy()
     expect(screen.getAllByText('+₹587.61').length).toBeGreaterThan(0)
-    expect(screen.getByLabelText('Journal notes')).toBeTruthy()
+    expect(screen.getByLabelText('Session notes')).toBeTruthy()
   })
 
   it('renders Capital & Charges tab with margin left, max lots affordable, and 0/20 brokerage toggle', () => {
@@ -638,7 +638,7 @@ describe('PositionDrawer formatting and tabs', () => {
     expect(screen.queryByText('Est. Net MTM')).toBeNull()
     expect(
       screen.getByText(
-        /Net MTM unavailable — open or carried-forward positions are missing matching fills/
+        /Net MTM unavailable — today’s buys minus sells do not match the position quantities/
       )
     ).toBeTruthy()
   })
