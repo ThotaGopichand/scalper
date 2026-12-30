@@ -2,7 +2,7 @@
 
 ## Current workspace
 
-- **Desktop** — Drag a chart grip onto another panel or focus the grip and press an arrow key. The Spot width follows the index. In a two-chart layout, selecting CE or PE in Chain replaces the premium chart in place and leaves the index visible. Selecting a strike does not submit an order. Use Workspace → Charts → Reset chart order to restore the current preset.
+- **Desktop** — Drag a chart grip onto another panel or focus the grip and press an arrow key. The Spot width follows the index. In a two-chart layout, selecting CE or PE in Chain replaces the premium chart in place and leaves the index visible. Selecting a strike does not submit an order. In horizontal and stacked two-chart layouts, an accepted buy from ↑, → or a bottom Buy button also shows the purchased side in the premium pane. This follows order acceptance, which can precede a fill. Use Workspace → Charts → Reset chart order to restore the current preset.
 - **Mobile** — Maximize from a chart header, return to a balanced portrait split, and use the compact order bar with PE on the left and CE on the right.
 - **Estimates** — Selecting a strike or changing lots refreshes the estimated premium. Click the estimate to request a fresh quote. Prices can change before execution.
 - **Market context** — The footer shows PCR. Directional open-interest levels and maximum-OI mode offer different views of the option chain.

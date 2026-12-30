@@ -1374,6 +1374,30 @@ export default function Scalping() {
     [afterOrder, attachPredefinedSL, refreshRiskGuard, riskLocked, riskLockReason]
   )
 
+  // Follow accepted desktop buys in the current split, even if replies arrive out of order.
+  const splitView = useRef({ desk, maximizedPane })
+  useInsertionEffect(() => {
+    splitView.current = { desk, maximizedPane }
+  })
+  const buySequence = useRef(0)
+  const lastAcceptedBuy = useRef(0)
+  const buyOption = useCallback(
+    async (leg: SelectedLeg | null) => {
+      const id = ++buySequence.current
+      const startedInSplit = splitView.current.desk.order.length === 2
+      if (!(await submitOrder(leg, 'BUY')) || !leg?.optionType || id < lastAcceptedBuy.current) return
+      lastAcceptedBuy.current = id
+      const current = splitView.current
+      const selected = leg.optionType === 'CE' ? stateRef.current.ceLeg : stateRef.current.peLeg
+      if (!startedInSplit || current.desk.order.length !== 2 || selected?.symbol !== leg.symbol) return
+      current.desk.showOption(leg.optionType)
+      if (current.maximizedPane === 'CE' || current.maximizedPane === 'PE') {
+        setMaximizedPane(leg.optionType)
+      }
+    },
+    [submitOrder]
+  )
+
   const doCloseAll = useCallback(async () => {
     if (closingAllRef.current) return
     closingAllRef.current = true
@@ -1862,7 +1886,7 @@ export default function Scalping() {
       switch (e.key) {
         case 'ArrowUp':
           e.preventDefault()
-          submitOrder(s.ceLeg, 'BUY')
+          void buyOption(s.ceLeg)
           break
         case 'ArrowDown':
           e.preventDefault()
@@ -1870,7 +1894,7 @@ export default function Scalping() {
           break
         case 'ArrowRight':
           e.preventDefault()
-          submitOrder(s.peLeg, 'BUY')
+          void buyOption(s.peLeg)
           break
         case 'ArrowLeft':
           e.preventDefault()
@@ -1882,6 +1906,7 @@ export default function Scalping() {
     },
     [
       submitOrder,
+      buyOption,
       exitOption,
       doCloseAll,
       doCancelAll,
@@ -3379,7 +3404,7 @@ export default function Scalping() {
                     riskLocked ||
                     pendingOrderKeys.has(`${peLeg.exchange}:${peLeg.symbol}:BUY`)
                   }
-                  onClick={() => submitOrder(peLeg, 'BUY')}
+                  onClick={() => void buyOption(peLeg)}
                   className="h-8 rounded bg-[#17479B] px-5 text-xs font-bold text-[#E6F2FF] hover:bg-[#2563EB] hover:text-white disabled:opacity-60"
                 >
                   Buy {peStrike || '—'} PE
@@ -3401,7 +3426,7 @@ export default function Scalping() {
                     riskLocked ||
                     pendingOrderKeys.has(`${ceLeg.exchange}:${ceLeg.symbol}:BUY`)
                   }
-                  onClick={() => submitOrder(ceLeg, 'BUY')}
+                  onClick={() => void buyOption(ceLeg)}
                   className="h-8 rounded bg-[#10B981] px-5 text-xs font-bold text-[#002113] hover:bg-[#4EDEA3] disabled:opacity-60"
                 >
                   Buy {ceStrike || '—'} CE
