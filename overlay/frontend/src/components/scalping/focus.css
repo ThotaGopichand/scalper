@@ -142,3 +142,14 @@ body:has([data-terminal=mobile]) dialog#mobile-option-chain[open]{inset:0;width:
 .open-pnl{white-space:nowrap;font-variant-numeric:tabular-nums}
 [data-terminal=mobile] footer button[aria-label="Positions and books"]:has(.open-pnl){line-height:1.1;padding-block:2px}
 [data-terminal=mobile] footer .open-pnl{display:block;font-size:11px;line-height:1.2}
+
+.focus-guard nav[aria-label="Open position charts"]{display:flex;gap:4px;min-width:0;max-width:34vw;overflow-x:auto;scrollbar-width:thin}
+.focus-guard .position-contract{display:inline-flex;align-items:center;gap:6px}
+.focus-guard button.position-chart-link{flex:none;gap:5px;padding:3px 7px;min-height:24px;border:1px solid #30566c;background:#112c40;color:#9bdeff;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}
+.focus-guard button.position-chart-link:is(:hover,:focus-visible){background:#164960;border-color:#72dfcb;color:#d2fff4}
+[data-terminal=mobile] .focus-guard button.position-chart-link{min-width:36px;min-height:36px}
+.position-preview{position:fixed;inset:0;margin:auto;width:min(920px,96vw);height:min(680px,86dvh);background:#10151c;color:#e0edf9;border:1px solid #35516b;border-radius:12px;padding:0}
+.position-preview[open]{display:grid;grid-template-rows:auto minmax(0,1fr)}
+.position-preview::backdrop{background:#03080eb8}
+.position-preview header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px}
+.position-preview small{display:block;color:#92b8ce;font-size:11px}

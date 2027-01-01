@@ -1706,6 +1706,14 @@ export default function Scalping() {
     [underlying, exchange, isEquityExch]
   )
 
+  function showPositionChart(side: 'CE' | 'PE', strike: string) {
+    if (side === 'PE') setPeStrike(strike)
+    else setCeStrike(strike)
+    setChainOpen(false)
+    if (desk.layout === 'Index') desk.setLayout(side === 'CE' ? 'Call' : 'Put')
+    else desk.showOption(side)
+  }
+
   const handleFlipOpenSide = useCallback(async () => {
     if (!armed) {
       showToast.error('One-Click is disarmed — enable it to trade', 'orders')
@@ -3313,6 +3321,7 @@ export default function Scalping() {
       {/* Compact Bottom Execution Toolbar */}
       {!maximizedPane && openPositionsCount > 0 && (
         <TradeGuard
+          charts={{ chain, exchange: foExchange, interval: chartTf, choose: showPositionChart }}
           actions={guardActions}
           rows={openPositionRows}
           enabled={!!underlyingSym}

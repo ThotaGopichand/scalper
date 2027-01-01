@@ -23,6 +23,10 @@ A dedicated, ultra-fast F&O Options & Spot Discretionary Scalping Terminal built
 
 Drag the grip in a desktop chart header onto another chart to swap them. Each preset keeps its own order in that browser. The mobile split view shares the available height equally in portrait. Both terminals include automatic premium estimates, directional open-interest levels, PCR, and journal history with daily net, brokerage, charges and a monthly trend. See the [feature guide](SCALPER_FEATURES.md). Earlier screenshots above show the original layout.
 
+### Open a position's chart
+
+Click the candlestick icon in the desktop position strip or beside a contract in the expanded list. On mobile, open the quick position controls above the buy buttons. For a contract in the current option chain, this selects its strike for that side, including the corresponding buy button. Two-chart layouts switch the premium pane between CE and PE in place. Three-chart layouts keep the opposite pane unchanged. For contracts outside the current chain, a separate chart opens without changing the trading selection.
+
 ### Chart indicators and NIFTY futures
 
 Open **ƒx** inside a desktop or mobile chart. Indicators start off. Set up to three EMA periods (2–500 bars), tap a colored line to change its color, then choose **Apply indicators**. Each EMA starts with the average of its first full period of loaded closes and updates with the forming bar. If there are fewer candles than the selected period, the EMA waits for more data.

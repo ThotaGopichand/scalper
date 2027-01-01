@@ -1,6 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react'
 import { it, expect, vi } from 'vitest'
-import { TradeGuard, TicketCost } from './Focus'
+import { TradeGuard, TicketCost, positionContract } from './Focus'
 import type { ScalpingPositionRow } from '@/types/scalping'
 
 vi.mock('@/stores/authStore', () => ({ useAuthStore: () => 'mock-key' }))
@@ -83,4 +83,22 @@ it('keeps position controls scoped to the expanded leg and disables duplicate ex
   expect(screen.getByText('Open P&L -₹1,300.00')).toBeTruthy()
   view.rerender(<TradeGuard {...props} rows={[{ ...row, ltp: 0 }]} />)
   expect(screen.getAllByText('Open P&L —')).toHaveLength(2)
+})
+
+it('matches each position by contract including expiry, side and exchange', () => {
+  const ce = { symbol: 'NIFTY29DEC2625000CE' },
+    pe = { symbol: 'NIFTY29DEC2625000PE' }
+  const charts = { exchange: 'NFO', chain: [{ ce, pe, strike: 25000 }] } as Parameters<
+    typeof positionContract
+  >[1]
+  expect(positionContract({ ...ce, exchange: 'NFO' }, charts)).toEqual({
+    side: 'CE',
+    strike: '25000',
+  })
+  expect(positionContract({ ...pe, exchange: 'NFO' }, charts)).toEqual({
+    side: 'PE',
+    strike: '25000',
+  })
+  expect(positionContract({ ...pe, exchange: 'BFO' }, charts)).toBeNull()
+  expect(positionContract({ symbol: 'NIFTY22DEC2625000PE', exchange: 'NFO' }, charts)).toBeNull()
 })

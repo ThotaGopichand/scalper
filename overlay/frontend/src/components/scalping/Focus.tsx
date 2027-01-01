@@ -2,8 +2,8 @@ import { RefreshCw } from 'lucide-react'
 import { tradingApi } from '@/api/trading'
 import { useAuthStore } from '@/stores/authStore'
 import { GuardButtons, type GuardActions } from './PositionDrawer'
-import { useRef, useEffect, useState } from 'react'
-import { Shield, ChevronDown, X } from 'lucide-react'
+import { lazy, Suspense, useRef, useEffect, useState } from 'react'
+import { Shield, ChevronDown, X, ChartCandlestick } from 'lucide-react'
 import type { OptionChainRow, ScalpingPositionRow } from '@/types/scalping'
 import type { TickView } from '@/lib/scalpingTick'
 import { useOIProfile } from '@/hooks/useOIProfile'
@@ -109,8 +109,77 @@ export function OpenPnl({
   )
 }
 
+type PositionCharts = {
+  exchange: string
+  interval: string
+  chain: OptionChainRow[]
+  choose: (side: 'CE' | 'PE', strike: string) => void
+}
+
+// Match the full exchange + contract. A strike alone can point at another expiry.
+export function positionContract(
+  row: Pick<ScalpingPositionRow, 'exchange' | 'symbol'>,
+  charts: Pick<PositionCharts, 'exchange' | 'chain'>
+) {
+  if (!row.symbol || row.exchange !== charts.exchange) return null
+  for (const r of charts.chain) {
+    if (r.ce?.symbol === row.symbol) return { side: 'CE' as const, strike: String(r.strike) }
+    if (r.pe?.symbol === row.symbol) return { side: 'PE' as const, strike: String(r.strike) }
+  }
+  return null
+}
+
+const PreviewChart = lazy(() => import('./ScalpChart').then((m) => ({ default: m.ScalpChart })))
+function PositionPreview({
+  row,
+  interval,
+  close,
+}: {
+  row: ScalpingPositionRow
+  interval: string
+  close: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      className="position-preview"
+      data-desk-modal=""
+      onCancel={close}
+      aria-label={'Position chart ' + row.symbol}
+    >
+      <header>
+        <div>
+          <b>
+            {row.symbol} · {row.exchange}
+          </b>
+          <small>Chart only · Trading selection unchanged</small>
+        </div>
+        <button type="button" aria-label="Close position chart" onClick={close}>
+          <X size={18} />
+        </button>
+      </header>
+      <Suspense fallback={<div>Loading chart…</div>}>
+        <PreviewChart
+          symbol={row.symbol}
+          exchange={row.exchange}
+          interval={interval}
+          title={row.symbol}
+          showOhlc={false}
+        />
+      </Suspense>
+    </dialog>
+  )
+}
+
 export function TradeGuard({
   compact = false,
+  charts,
   actions,
   rows,
   books,
@@ -119,6 +188,7 @@ export function TradeGuard({
   count,
 }: {
   compact?: boolean
+  charts?: PositionCharts
   actions: GuardActions
   rows: ScalpingPositionRow[]
   books: () => void
@@ -127,6 +197,32 @@ export function TradeGuard({
   count: number
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [preview, inspect] = useState<ScalpingPositionRow | null>(null)
+  function shortcut(r: ScalpingPositionRow, caption = false) {
+    if (!charts) return null
+    const match = positionContract(r, charts)
+    const label = 'Show chart for ' + r.symbol + ' · ' + r.product
+    return (
+      <button
+        type="button"
+        className="position-chart-link"
+        key={[r.exchange, r.symbol, r.product].join('/')}
+        title={label}
+        aria-label={label}
+        onClick={() => {
+          if (!match) {
+            inspect(r)
+            return
+          }
+          charts.choose(match.side, match.strike)
+          if (compact) setExpanded(false)
+        }}
+      >
+        <ChartCandlestick size={15} aria-hidden="true" />
+        {caption && <span>{match ? match.strike + ' ' + match.side : r.symbol}</span>}
+      </button>
+    )
+  }
   const row = rows[0]
   if (!row) return null
   return (
@@ -142,6 +238,11 @@ export function TradeGuard({
         </button>
         {!compact && (
           <>
+            {!expanded && charts && (
+              <nav aria-label="Open position charts">
+                {rows.map((r) => shortcut(r, rows.length > 1))}
+              </nav>
+            )}
             {rows.length === 1 && (
               <span>
                 {row.netQty} × {price(row.avgPrice)}
@@ -156,11 +257,15 @@ export function TradeGuard({
           </>
         )}
       </div>
+      {preview && charts && (
+        <PositionPreview row={preview} interval={charts.interval} close={() => inspect(null)} />
+      )}
       {expanded && (
         <section>
           {rows.map((r) => (
             <article key={[r.exchange, r.symbol, r.product].join('/')}>
-              <b>
+              <b className="position-contract">
+                {shortcut(r)}
                 {r.symbol} · {r.product}
               </b>{' '}
               <span>

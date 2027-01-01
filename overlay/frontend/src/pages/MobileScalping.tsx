@@ -1586,6 +1586,13 @@ export default function MobileScalping() {
     setActiveSide(side)
   }
 
+  function showPositionChart(side: 'CE' | 'PE', strike: string) {
+    if (side === 'PE') setPeStrike(strike)
+    else setCeStrike(strike)
+    setChainOpen(false)
+    handleSelectSide(side)
+  }
+
   const handleCycleLayout = () => {
     if (layoutMode === 'single' && activeSide === 'INDEX') setActiveSide('CE')
     setLayoutMode(layoutMode === 'split' ? 'single' : 'split')
@@ -2306,6 +2313,12 @@ export default function MobileScalping() {
                 <div className="flex items-center gap-1 landscape:grid landscape:grid-cols-2">
                   {!isLandscape && !zenMode && !maximizedPane && openPositionsCount > 0 && (
                     <TradeGuard
+                      charts={{
+                        chain,
+                        exchange: foExchange,
+                        interval: chartTf,
+                        choose: showPositionChart,
+                      }}
                       compact
                       actions={guardActions}
                       rows={openPositionRows}
