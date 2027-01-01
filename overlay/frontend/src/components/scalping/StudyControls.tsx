@@ -14,6 +14,7 @@ import {
   type Studies,
   type StudyLayer,
   type StudyBar,
+  type FixedEdge,
 } from '@/lib/scalpStudies'
 import './studies.css'
 
@@ -99,6 +100,14 @@ export function StudyControls({
       >
         ƒx{active.range !== 'Off' && <small>{scope === 'Spot' ? 'TPO' : 'VP'}</small>}
       </button>
+      {!open && active.range === 'Fixed' && (
+        <FixedHandles
+          key={[symbol, exchange, interval, active.from, active.to].join(':')}
+          layer={layer}
+          active={active}
+          scope={scope}
+        />
+      )}
       {open && (
         <Editor
           key={[symbol, exchange, interval].join(':')}
@@ -109,6 +118,147 @@ export function StudyControls({
         />
       )}
     </>
+  )
+}
+
+function FixedHandles({
+  layer,
+  active,
+  scope,
+}: {
+  layer: StudyLayer
+  active: Studies
+  scope: Scope
+}) {
+  const root = useRef<HTMLDivElement>(null)
+  const drag = useRef<{
+    id: number
+    edge: FixedEdge
+    start: [number, number]
+    x: number
+    scale: number
+    value?: string
+  } | null>(null)
+  const [label, display] = useState('')
+  const [failed, fail] = useState(false)
+
+  function stop(commit: boolean) {
+    const d = drag.current
+    if (!d) return
+    drag.current = null
+    layer.endDrag()
+    const el = root.current
+    if (el) {
+      delete el.dataset.deskModal
+      if (el.hasPointerCapture(d.id)) el.releasePointerCapture(d.id)
+    }
+    display('')
+    if (commit && d.value && d.value !== active[d.edge]) {
+      try {
+        saveStudies(scope, { ...active, [d.edge]: d.value })
+      } catch {
+        fail(true)
+      }
+    }
+  }
+
+  useEffect(() => {
+    const el = root.current!
+    const handles = el.querySelectorAll('button')
+    layer.onHandles = (left, right, width, height) => {
+      handles.forEach((handle, i) => {
+        const x = i ? right : left
+        const y = Math.round(height * 0.3) + (i && right - left < 44 ? 44 : 0)
+        const visible = x >= 0 && x <= width && height > 0
+        const pos = 'translate(' + Math.round(x) + 'px,' + y + 'px) translate(-50%,-50%)'
+        if (handle.style.visibility !== (visible ? 'visible' : 'hidden'))
+          handle.style.visibility = visible ? 'visible' : 'hidden'
+        if (visible && handle.style.transform !== pos) handle.style.transform = pos
+      })
+    }
+    layer.refreshHandles()
+    function cancel() {
+      if (!drag.current) return
+      drag.current = null
+      delete el.dataset.deskModal
+      layer.endDrag()
+      display('')
+    }
+    function key(e: KeyboardEvent) {
+      if (!drag.current) return
+      e.stopPropagation()
+      e.preventDefault()
+      if (e.key === 'Escape') cancel()
+    }
+    window.addEventListener('keydown', key, true)
+    window.addEventListener('blur', cancel)
+    return () => {
+      window.removeEventListener('keydown', key, true)
+      window.removeEventListener('blur', cancel)
+      layer.onHandles = undefined
+      layer.endDrag()
+    }
+  }, [layer])
+
+  function move(e: React.PointerEvent) {
+    const d = drag.current
+    if (!d || d.id !== e.pointerId) return
+    e.stopPropagation()
+    const value = layer.moveEdge(d.start, d.edge, (e.clientX - d.x) * d.scale)
+    if (value) {
+      d.value = value
+      display((d.edge === 'from' ? 'Start · ' : 'End · ') + value.replace('T', ' ') + ' IST')
+    }
+  }
+  return (
+    <div
+      className="study-edges"
+      ref={root}
+      onPointerMove={move}
+      onPointerUp={(e) => {
+        if (drag.current?.id === e.pointerId) {
+          move(e)
+          stop(true)
+        }
+      }}
+      onPointerCancel={(e) => {
+        if (drag.current?.id === e.pointerId) stop(false)
+      }}
+      onLostPointerCapture={(e) => {
+        if (drag.current?.id === e.pointerId) stop(false)
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {(['from', 'to'] as const).map((edge) => (
+        <button
+          key={edge}
+          type="button"
+          aria-label={'Drag profile ' + (edge === 'from' ? 'start' : 'end')}
+          title="Drag to adjust fixed range"
+          onPointerDown={(e) => {
+            const el = root.current!,
+              start = layer.getFixedRange()
+            if (!start || drag.current || !e.isPrimary || e.button !== 0) return
+            e.preventDefault()
+            e.stopPropagation()
+            fail(false)
+            el.dataset.deskModal = ''
+            el.setPointerCapture(e.pointerId)
+            drag.current = {
+              id: e.pointerId,
+              edge,
+              start,
+              x: e.clientX,
+              scale: el.clientWidth / el.getBoundingClientRect().width,
+            }
+            move(e)
+          }}
+        >
+          <span aria-hidden="true">Ⅱ</span>
+        </button>
+      ))}
+      {(label || failed) && <output>{failed ? 'Could not save range' : label}</output>}
+    </div>
   )
 }
 

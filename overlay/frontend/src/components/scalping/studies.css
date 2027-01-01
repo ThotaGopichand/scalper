@@ -45,3 +45,9 @@
 .study-prompt small{display:block;color:#9ab8cf;font-variant-numeric:tabular-nums;font-size:11px}
 .study-prompt button{cursor:pointer;pointer-events:auto;border-radius:6px;background:#233a4a;color:#edf6ff;min-height:34px;padding:0 9px}
 .study-prompt button:hover{background:#33556c}
+
+.study-edges{position:absolute;inset:0;z-index:11;pointer-events:none}
+.study-edges button{position:absolute;top:0;left:0;visibility:hidden;display:grid;place-items:center;pointer-events:auto;touch-action:none;cursor:ew-resize;user-select:none;width:38px;height:42px;padding:0;border:none;background:transparent}
+.study-edges button span{display:grid;place-items:center;width:18px;height:26px;border-radius:6px;border:1px solid #70dbc7;background:#113a3c;color:#b7fff0;font:700 13px system-ui;box-shadow:0 1px 5px #07131b88}
+.study-edges button:hover span,.study-edges[data-desk-modal] button span{background:#61e2c7;color:#082d29}
+.study-edges output{position:absolute;left:50%;transform:translateX(-50%);top:12%;padding:5px 9px;border-radius:6px;background:#0e242f;color:#a4f3e6;font:600 12px system-ui;white-space:nowrap}

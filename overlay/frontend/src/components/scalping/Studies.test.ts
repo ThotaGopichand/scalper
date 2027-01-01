@@ -7,6 +7,7 @@ import {
   initialStudies as defaults,
   istTime,
   pickedRange,
+  shiftEdge,
   normalize,
   studyScope,
   updateEma,
@@ -119,4 +120,13 @@ it('maps chart picks to inclusive IST candles in either direction', () => {
   expect(
     bounds(bars, { ...defaults, range: 'Fixed', ...pickedRange(bars[1].time, bars[1].time) }, 0, 5)
   ).toEqual([1, 1])
+})
+
+it('snaps fixed edges independently without crossing or leaving loaded history', () => {
+  expect(shiftEdge(bars, [1, 4], 'from', 1.6)).toEqual([3, 4])
+  expect(shiftEdge(bars, [1, 4], 'to', -1.4)).toEqual([1, 3])
+  expect(shiftEdge(bars, [1, 4], 'from', 9)).toEqual([4, 4])
+  expect(shiftEdge(bars, [1, 4], 'to', -9)).toEqual([1, 1])
+  expect(shiftEdge(bars, [1, 4], 'from', -9)).toEqual([0, 4])
+  expect(shiftEdge(bars, [1, 4], 'to', 9)).toEqual([1, 5])
 })

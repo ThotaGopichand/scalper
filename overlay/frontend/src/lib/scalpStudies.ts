@@ -170,7 +170,50 @@ export function pickedRange(a: number, b: number) {
   return { from: wallMinute(Math.min(a, b)), to: wallMinute(Math.max(a, b)) }
 }
 
+export type FixedEdge = 'from' | 'to'
+export function shiftEdge(
+  bars: StudyBar[],
+  range: [number, number],
+  edge: FixedEdge,
+  delta: number
+): [number, number] {
+  const [a, b] = range
+  return edge === 'from'
+    ? [Math.min(b, Math.max(0, a + Math.round(delta))), b]
+    : [a, Math.max(a, Math.min(bars.length - 1, b + Math.round(delta)))]
+}
 export class StudyLayer implements IPrimitive {
+  onHandles?: (left: number, right: number, width: number, height: number) => void
+  private dragRange?: [number, number]
+
+  getFixedRange() {
+    return this.fixed
+  }
+  moveEdge(start: [number, number], edge: FixedEdge, dx: number) {
+    if (!this.plot || !this.bars[start[0]] || !this.bars[start[1]] || this.v.range !== 'Fixed')
+      return
+    const scale = this.plot.timeScale
+    const delta = scale.xToIndex(dx) - scale.xToIndex(0)
+    if (!Number.isFinite(delta)) return
+    const next = shiftEdge(this.bars, start, edge, delta)
+    if (!this.dragRange || next[0] !== this.dragRange[0] || next[1] !== this.dragRange[1]) {
+      this.dragRange = next
+      this.dirty = true
+      this.host?.requestUpdate()
+    }
+    return wallMinute(this.bars[next[edge === 'from' ? 0 : 1]].time)
+  }
+  endDrag() {
+    if (!this.dragRange) return
+    this.dragRange = undefined
+    this.dirty = true
+    this.lastCalc = -Infinity
+    this.host?.requestUpdate()
+  }
+  refreshHandles() {
+    this.host?.requestUpdate()
+  }
+
   private plot?: Pick<PrimitiveRenderContext, 'timeScale' | 'plotWidth' | 'plotHeight'>
   private preview?: { first?: number; cursor?: number }
   private fixed?: [number, number]
@@ -192,10 +235,13 @@ export class StudyLayer implements IPrimitive {
     const b = this.preview?.cursor ?? a
     const find = (t: number | undefined) =>
       t == null ? -1 : this.bars.findIndex((bar) => bar.time === t)
-    const [first, last] = this.preview ? [find(a), find(b)] : (this.fixed ?? [-1, -1])
+    const [first, last] = this.preview
+      ? [find(a), find(b)]
+      : (this.dragRange ?? this.fixed ?? [-1, -1])
     if (first < 0 || last < 0) return
     const left = time.indexToX(Math.min(first, last) - 0.5)
     const right = time.indexToX(Math.max(first, last) + 0.5)
+    if (!this.preview) this.onHandles?.(left, right, rc.plotWidth, h)
     ctx.save()
     ctx.fillStyle = this.preview ? 'rgba(71,211,192,.16)' : 'rgba(71,211,192,.055)'
     ctx.fillRect(left, 0, right - left, h)
@@ -249,6 +295,7 @@ export class StudyLayer implements IPrimitive {
     return null
   }
   configure(v: Studies, tpo: boolean, bars: StudyBar[]) {
+    this.dragRange = undefined
     this.v = v
     this.tpo = tpo
     this.reset(bars)
@@ -258,7 +305,10 @@ export class StudyLayer implements IPrimitive {
     clearTimeout(this.timer)
     this.timer = undefined
     this.bars = bars
-    if (!bars.length) this.previous = []
+    if (!bars.length) {
+      this.previous = []
+      this.dragRange = undefined
+    }
     if (
       this.v.range === 'Previous' &&
       bars.length &&
@@ -288,11 +338,15 @@ export class StudyLayer implements IPrimitive {
     const v = this.v,
       b = this.bars
     this.plot = rc
+    if (!b.length) this.onHandles?.(-1, -1, 0, 0)
     if (!b.length || (!this.preview && !v.lines.some((l) => l.enabled) && v.range === 'Off')) return
     const { plotWidth: w, plotHeight: h, dpr: r, timeScale: time, priceScale: price } = rc
     const first = Math.max(0, Math.ceil(time.xToIndex(0))),
       last = Math.min(b.length - 1, Math.floor(time.xToIndex(w)))
-    if (!Number.isFinite(first + last) || last < first) return
+    if (!Number.isFinite(first + last) || last < first) {
+      this.onHandles?.(-1, -1, 0, 0)
+      return
+    }
     ctx.save()
     try {
       ctx.scale(r, r)
@@ -310,7 +364,7 @@ export class StudyLayer implements IPrimitive {
           const now = performance.now(),
             wait = 200 - (now - this.lastCalc)
           if (wait <= 0) {
-            const [start, end] = bounds(b, v, first, last)
+            const [start, end] = this.dragRange ?? bounds(b, v, first, last)
             this.fixed = v.range === 'Fixed' && start <= end ? [start, end] : undefined
             this.profile =
               v.range === 'Previous' && end < 0
@@ -324,7 +378,8 @@ export class StudyLayer implements IPrimitive {
               this.host?.requestUpdate()
             }, wait + 1)
         }
-        if (this.fixed) this.drawBand(ctx, rc)
+        if (this.fixed || this.dragRange) this.drawBand(ctx, rc)
+        else this.onHandles?.(-1, -1, 0, 0)
         const p = this.profile
         ctx.font = 'bold 11px system-ui'
         if (!p) {
