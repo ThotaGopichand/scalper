@@ -1,0 +1,111 @@
+import { scalpingApi } from '@/api/scalping'
+import { previousBars } from './StudyControls'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  bounds,
+  distribution,
+  initialStudies as defaults,
+  istTime,
+  normalize,
+  studyScope,
+  updateEma,
+} from '@/lib/scalpStudies'
+import { frontMonth } from './ReferenceFuture'
+
+const bars = [1, 2, 3, 4, 5, 6].map((close, i) => ({
+  time: istTime('2026-12-2' + (i < 3 ? 8 : 9) + 'T09:1' + (5 + (i % 3))),
+  low: close,
+  high: close,
+  volume: i === 3 ? 100 : 10,
+  close,
+}))
+
+describe('chart studies', () => {
+  it('seeds EMA from a full SMA, then replaces the live candle without double counting ticks', () => {
+    const values: number[] = []
+    updateEma(bars, 3, values, 0)
+    expect(values.slice(2)).toEqual([2, 3, 4, 5])
+    expect(values[1]).toBeNaN()
+    const changed = bars.map((x, i) => (i === 5 ? { ...x, close: 10 } : x))
+    updateEma(changed, 3, values, 5)
+    updateEma(changed, 3, values, 5)
+    expect(values[5]).toBe(7)
+  })
+  it('selects IST sessions, viewport and fixed wall times', () => {
+    expect(istTime('2026-12-29T09:15')).toBe(Date.UTC(2026, 11, 29, 9, 15) / 1000)
+    expect(bounds(bars, { ...defaults, range: 'Session' }, 1, 2)).toEqual([3, 5])
+    expect(bounds(bars, { ...defaults, range: 'Previous' }, 1, 2)).toEqual([0, 2])
+    expect(bounds(bars, { ...defaults, range: 'Visible' }, 1, 2)).toEqual([1, 2])
+    expect(
+      bounds(
+        bars,
+        { ...defaults, range: 'Fixed', from: '2026-12-29T09:15', to: '2026-12-29T09:16' },
+        1,
+        2
+      )
+    ).toEqual([3, 4])
+    expect(
+      bounds(
+        bars,
+        { ...defaults, range: 'Fixed', from: '2026-12-22T09:15', to: '2026-12-29T09:16' },
+        1,
+        2
+      )
+    ).toEqual([0, -1])
+  })
+  it('conserves distributed volume and expands the value area around the peak', () => {
+    const p = distribution(
+      [
+        { ...bars[0], low: 0, high: 4, volume: 40 },
+        { ...bars[1], low: 2, high: 2, volume: 40 },
+      ],
+      0,
+      1,
+      { ...defaults, rows: 4 },
+      false
+    )!
+    expect(Array.from(p.bins)).toEqual([10, 10, 50, 10])
+    expect([p.poc, p.val, p.vah]).toEqual([2.5, 1, 3])
+  })
+  it('keeps TPO independent from volume and suppresses unavailable volume', () => {
+    const flat = [{ ...bars[0], volume: 0 }]
+    expect(distribution(flat, 0, 0, defaults, false)).toBeNull()
+    expect(distribution(flat, 0, 0, defaults, true)?.poc).toBe(1)
+    expect(distribution(flat, -1, -1, defaults, true)).toBeNull()
+    expect(studyScope('NSE_INDEX', 'NIFTY')).toBe('Spot')
+    expect(studyScope('NFO', 'NIFTY29DEC2625000CE')).toBe('CE')
+    expect(studyScope('NFO', 'NIFTY29DEC26FUT')).toBe('Futures')
+  })
+  it('bounds settings restored from storage', () => {
+    expect(normalize({ ...defaults, rows: 99999, area: -1, lines: [] })).toEqual(defaults)
+  })
+  it('skips expired and malformed contracts and rolls at 15:30 IST', () => {
+    const rows = [
+      { symbol: 'BANKNIFTY29DEC26FUT', expiry: '29-DEC-26' },
+      { symbol: 'NIFTY26JAN27FUT', expiry: '26-JAN-2027' },
+      { symbol: 'NIFTY29DEC26FUT', expiry: '29DEC26' },
+    ]
+    expect(frontMonth(rows, Date.UTC(2026, 11, 29, 9, 59))).toBe('NIFTY29DEC26FUT')
+    expect(frontMonth(rows, Date.UTC(2026, 11, 29, 10))).toBe('NIFTY26JAN27FUT')
+    expect(frontMonth(rows, Date.UTC(2027, 1, 1))).toBe('')
+  })
+})
+
+it('fetches the prior available session at the original resolution without using the current day', async () => {
+  const result = {
+    status: 'success',
+    symbol: 'NIFTY',
+    exchange: 'NSE_INDEX',
+    date: null,
+    interval: '5m',
+    candles: bars.map((b) => ({ ...b, open: b.close })),
+  }
+  const get = vi.spyOn(scalpingApi, 'getHistory').mockResolvedValue(result)
+  try {
+    const data = await previousBars('NIFTY', 'NSE_INDEX', '1m', Math.floor(bars[4].time / 86400))
+    expect(get).toHaveBeenLastCalledWith('NIFTY', 'NSE_INDEX', '1m', '2026-12-28')
+    expect(data).toHaveLength(3)
+  } finally {
+    get.mockRestore()
+  }
+})

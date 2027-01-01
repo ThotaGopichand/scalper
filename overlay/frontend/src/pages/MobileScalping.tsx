@@ -1,3 +1,4 @@
+import { useReferenceFuture } from '@/components/scalping/ReferenceFuture'
 import { StrikeBook, TradeGuard, TicketCost, OpenPnl } from '@/components/scalping/Focus'
 import { sandboxExpired, expiredMessage } from '@/lib/scalpingExpiry'
 import { useScalpingBookRefresh } from '@/hooks/useScalpingBookRefresh'
@@ -433,7 +434,7 @@ export default function MobileScalping() {
       }
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || document.querySelector('[data-desk-modal]')) return
       if (chainOpen) {
         setChainOpen(false)
       } else if (armedEntryPick) {
@@ -503,6 +504,13 @@ export default function MobileScalping() {
   const foExchange = chainResp?.fo_exchange ?? exchange
   const underlyingSym = chainResp?.underlying_symbol ?? ''
   const underlyingExch = chainResp?.underlying_exchange ?? ''
+  const reference = useReferenceFuture(
+    underlying === 'NIFTY' &&
+      underlyingSym === 'NIFTY' &&
+      underlyingExch === 'NSE_INDEX' &&
+      foExchange === 'NFO',
+    !!armedEntryPick || (maximizedPane === 'INDEX' && !!drawTool)
+  )
 
   useEffect(() => {
     if (chainResp?.atm_strike == null || chain.length === 0) return
@@ -577,10 +585,14 @@ export default function MobileScalping() {
       accountPositions(
         positions,
         trackedKeys,
-        posLoaded && trackedLoaded &&
-          posResp?.status === 'success' && Array.isArray(posResp.data) &&
-          trackedResp?.status === 'success' && Array.isArray(trackedResp.data) &&
-          !trackedScope.hasMalformedRow && !trackedScope.hasUnknownExchange
+        posLoaded &&
+          trackedLoaded &&
+          posResp?.status === 'success' &&
+          Array.isArray(posResp.data) &&
+          trackedResp?.status === 'success' &&
+          Array.isArray(trackedResp.data) &&
+          !trackedScope.hasMalformedRow &&
+          !trackedScope.hasUnknownExchange
       ),
     [positions, trackedKeys, posLoaded, trackedLoaded, posResp, trackedResp, trackedScope]
   )
@@ -1822,7 +1834,16 @@ export default function MobileScalping() {
                       <Maximize2 size={16} />
                     </button>
                   )}
-                  {maximizedPane === 'INDEX' && (
+                  {maximizedPane === 'INDEX' && reference.symbol && (
+                    <button
+                      type="button"
+                      className="absolute top-2 right-3 z-20 rounded bg-[#1d3548] p-2 text-xs text-white"
+                      onClick={exitFullscreenPane}
+                    >
+                      Restore chart
+                    </button>
+                  )}
+                  {maximizedPane === 'INDEX' && !reference.symbol && (
                     <div className="mc-full">
                       <div className="mc-controls">{chartSwitch}</div>
                       <ChartDrawToolbar
@@ -1872,7 +1893,7 @@ export default function MobileScalping() {
                       />
                     </div>
                   )}
-                  {maximizedPane === 'INDEX' && !isLandscape && (
+                  {maximizedPane === 'INDEX' && !isLandscape && !reference.symbol && (
                     <div className="pointer-events-none absolute bottom-6 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#2D3137] bg-[#10141A]/85 px-2.5 py-0.5 font-mono text-[10px] text-[#86948A] backdrop-blur-sm">
                       Rotate device sideways if orientation stays portrait
                     </div>
@@ -1889,46 +1910,70 @@ export default function MobileScalping() {
                       </button>
                     </div>
                   )}
-                  <ScalpChart
-                    symbol={underlyingSym}
-                    exchange={underlyingExch}
-                    interval={chartTf}
-                    title={underlying}
-                    showOhlc={false}
-                    hideLegend
-                    compact
-                    mobileFont={mobileFont}
-                    priceAxisWidth={Math.ceil(mobileFont * 5.4 + 6)}
-                    hideTimeAxis={maximizedPane === null && splitMode && !isLandscape}
-                    themeId={chartTheme}
-                    linkGroup={maximizedPane === null && splitMode ? chartLinkGroup : null}
-                    alignNonce={alignNonce}
-                    spotTriggers={activeSpotTriggerItems}
-                    onUpdateSpotTrigger={
-                      openPositionsCount > 0 || activeSpotTriggerItems.length > 0
-                        ? handleIndexTriggerDragUpdate
-                        : undefined
-                    }
-                    onClearSpotTrigger={
-                      openPositionsCount > 0 || activeSpotTriggerItems.length > 0
-                        ? handleIndexTriggerClear
-                        : undefined
-                    }
-                    spotEntries={activeSpotEntryItems}
-                    onUpdateSpotEntry={handleSpotEntryDragUpdate}
-                    onClearSpotEntry={handleSpotEntryClear}
-                    armedEntryPick={armedEntryPick !== null}
-                    onPickEntryPrice={handlePickEntryPrice}
-                    enableDrawings={maximizedPane === 'INDEX'}
-                    activeDrawTool={maximizedPane === 'INDEX' ? drawTool : null}
-                    onDrawToolChange={setDrawTool}
-                    drawApiRef={indexDrawApiRef}
-                    showIndexLevels={showIndexLevels}
-                    prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
-                    showOiProfile={showOiProfile}
-                    oiProfile={oiLens.profile}
-                    onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
-                  />
+                  {reference.button}
+                  {reference.symbol ? (
+                    <>
+                      <ScalpChart
+                        key={reference.symbol}
+                        symbol={reference.symbol}
+                        exchange="NFO"
+                        interval={chartTf}
+                        title={reference.symbol}
+                        showOhlc={false}
+                        hideLegend
+                        compact
+                        mobileFont={mobileFont}
+                        priceAxisWidth={Math.ceil(mobileFont * 5.4 + 6)}
+                        hideTimeAxis={maximizedPane === null && splitMode && !isLandscape}
+                        themeId={chartTheme}
+                        linkGroup={maximizedPane === null && splitMode ? chartLinkGroup : null}
+                        alignNonce={alignNonce}
+                      />
+                    </>
+                  ) : (
+                    <ScalpChart
+                      symbol={underlyingSym}
+                      exchange={underlyingExch}
+                      interval={chartTf}
+                      title={underlying}
+                      showOhlc={false}
+                      hideLegend
+                      compact
+                      mobileFont={mobileFont}
+                      priceAxisWidth={Math.ceil(mobileFont * 5.4 + 6)}
+                      hideTimeAxis={maximizedPane === null && splitMode && !isLandscape}
+                      themeId={chartTheme}
+                      linkGroup={maximizedPane === null && splitMode ? chartLinkGroup : null}
+                      alignNonce={alignNonce}
+                      spotTriggers={activeSpotTriggerItems}
+                      onUpdateSpotTrigger={
+                        openPositionsCount > 0 || activeSpotTriggerItems.length > 0
+                          ? handleIndexTriggerDragUpdate
+                          : undefined
+                      }
+                      onClearSpotTrigger={
+                        openPositionsCount > 0 || activeSpotTriggerItems.length > 0
+                          ? handleIndexTriggerClear
+                          : undefined
+                      }
+                      spotEntries={activeSpotEntryItems}
+                      onUpdateSpotEntry={handleSpotEntryDragUpdate}
+                      onClearSpotEntry={handleSpotEntryClear}
+                      armedEntryPick={armedEntryPick !== null}
+                      onPickEntryPrice={handlePickEntryPrice}
+                      enableDrawings={maximizedPane === 'INDEX'}
+                      activeDrawTool={maximizedPane === 'INDEX' ? drawTool : null}
+                      onDrawToolChange={setDrawTool}
+                      drawApiRef={indexDrawApiRef}
+                      showIndexLevels={showIndexLevels}
+                      prevClose={
+                        mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null
+                      }
+                      showOiProfile={showOiProfile}
+                      oiProfile={oiLens.profile}
+                      onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
+                    />
+                  )}
                 </div>
               </section>
             )}
@@ -2557,7 +2602,7 @@ export default function MobileScalping() {
         brokerName={brokerName}
         onBrokerageRateChange={setBrokerageRate}
         appMode={appMode}
-        funds={fundsQuery.isError ? null : fundsQuery.data ?? null}
+        funds={fundsQuery.isError ? null : (fundsQuery.data ?? null)}
         fundsLoading={fundsQuery.isFetching}
         onRefreshFunds={refreshBooks}
         capitalBuyLegs={capitalBuyLegs}

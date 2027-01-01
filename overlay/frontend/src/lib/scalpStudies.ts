@@ -1,0 +1,348 @@
+import type { IPrimitive, PrimitiveHost, PrimitiveRenderContext } from 'openalgo-charts'
+
+export type StudyBar = { time: number; high: number; low: number; close: number; volume: number }
+export const scopes = ['Spot', 'CE', 'PE', 'Futures', 'Other'] as const
+export type Scope = (typeof scopes)[number]
+export function studyScope(exchange: string, symbol: string): Scope {
+  if (exchange.endsWith('_INDEX')) return 'Spot'
+  if (symbol.endsWith('FUT')) return 'Futures'
+  if (/\dCE$/.test(symbol)) return 'CE'
+  if (/\dPE$/.test(symbol)) return 'PE'
+  return 'Other'
+}
+export const ranges = ['Off', 'Session', 'Previous', 'Visible', 'Fixed'] as const
+export const colors = ['#ffc65c', '#5bbaff', '#c4a1ff', '#5fe4bd', '#ff8798']
+export const initialStudies = {
+  lines: [
+    { enabled: false, length: 9, color: colors[0] },
+    { enabled: false, length: 21, color: colors[1] },
+    { enabled: false, length: 50, color: colors[2] },
+  ],
+  range: 'Off' as (typeof ranges)[number],
+  rows: 48,
+  area: 70,
+  width: 18,
+  opacity: 44,
+  left: false,
+  levels: false,
+  nodes: false,
+  from: '',
+  to: '',
+}
+export type Studies = typeof initialStudies
+const key = (s: Scope) => 'scalper.studies.v1.' + s
+const bounded = (x: number, min: number, max: number, defaultValue: number) =>
+  Number.isInteger(x) && x >= min && x <= max ? x : defaultValue
+export function normalize(v: Studies): Studies {
+  const d = initialStudies
+  const date = (s: string) =>
+    typeof s === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(s) ? s : ''
+  return {
+    lines: d.lines.map((item, i) => {
+      const line = v?.lines?.[i]
+      return {
+        enabled: line?.enabled === true,
+        length: bounded(line?.length, 2, 500, item.length),
+        color: colors.includes(line?.color) ? line.color : item.color,
+      }
+    }),
+    range: ranges.includes(v?.range) ? v.range : 'Off',
+    rows: bounded(v?.rows, 12, 120, 48),
+    area: bounded(v?.area, 50, 95, 70),
+    width: bounded(v?.width, 8, 35, 18),
+    opacity: bounded(v?.opacity, 10, 90, 44),
+    left: v?.left === true,
+    levels: v?.levels === true,
+    nodes: v?.nodes === true,
+    from: date(v?.from),
+    to: date(v?.to),
+  }
+}
+export function loadStudies(s: Scope) {
+  try {
+    return normalize(JSON.parse(localStorage.getItem(key(s)) || 'null'))
+  } catch {
+    return initialStudies
+  }
+}
+export function saveStudies(s: Scope, v: Studies) {
+  localStorage.setItem(key(s), JSON.stringify(normalize(v)))
+  window.dispatchEvent(new Event('scalper-studies'))
+}
+export const studySnapshot = () => Object.fromEntries(scopes.map((s) => [s, loadStudies(s)]))
+export function restoreStudies(settings?: Partial<Record<Scope, Studies>>) {
+  for (const s of scopes) if (settings?.[s]) saveStudies(s, settings[s]!)
+}
+// ScalpChart stores IST wall seconds and subtracts the offset only at the chart API.
+const day = (t: number) => Math.floor(t / 86400)
+export const istTime = (s: string) => Date.parse(s + ':00Z') / 1000
+export function bounds(b: StudyBar[], v: Studies, first: number, last: number) {
+  let start = 0,
+    end = b.length - 1
+  if (end < 0 || v.range === 'Off') return [0, -1]
+  if (v.range === 'Visible') return [Math.max(0, first), Math.min(last, end)]
+  if (v.range === 'Fixed') {
+    const a = istTime(v.from),
+      z = istTime(v.to)
+    if (!(a <= z) || a < b[0].time || z > b[end].time) return [0, -1]
+    while (start <= end && b[start].time < a) start++
+    while (end >= start && b[end].time > z) end--
+  } else {
+    const today = day(b[end].time)
+    if (v.range === 'Previous') while (end >= 0 && day(b[end].time) === today) end--
+    start = end
+    while (start > 0 && day(b[start - 1].time) === day(b[end].time)) start--
+  }
+  return [start, end]
+}
+// Equal weight per touched bin for candle volume estimates. TPO counts one visit
+// per bar instead. A difference array keeps work linear in bars + price rows.
+export function distribution(b: StudyBar[], start: number, end: number, v: Studies, tpo: boolean) {
+  if (start < 0 || start > end || !b[end]) return null
+  let low = Infinity,
+    high = -Infinity
+  for (let i = start; i <= end; i++) {
+    low = Math.min(low, b[i].low)
+    high = Math.max(high, b[i].high)
+  }
+  if (!Number.isFinite(high - low)) return null
+  const rows = high === low ? 1 : v.rows,
+    step = (high - low) / rows
+  const index = (p: number) =>
+    step ? Math.min(rows - 1, Math.max(0, Math.floor((p - low) / step))) : 0
+  const bins = new Float64Array(rows + 1)
+  let total = 0
+  for (let i = start; i <= end; i++) {
+    const bar = b[i],
+      weight = tpo ? 1 : bar.volume
+    if (!(weight > 0 && Number.isFinite(weight))) continue
+    const a = index(bar.low),
+      z = index(bar.high),
+      n = z - a + 1
+    if (n <= 0) continue
+    const amount = tpo ? 1 : weight / n
+    bins[a] += amount
+    bins[z + 1] -= amount
+    total += tpo ? n : weight
+  }
+  if (!total) return null
+  let peak = 0
+  for (let i = 1; i < rows; i++) {
+    bins[i] += bins[i - 1]
+    if (bins[i] > bins[peak]) peak = i
+  }
+  let a = peak,
+    z = peak,
+    amount = bins[peak]
+  while (amount < (total * v.area) / 100 && (a > 0 || z < rows - 1)) {
+    if (z === rows - 1 || (a > 0 && bins[a - 1] >= bins[z + 1])) amount += bins[--a]
+    else amount += bins[++z]
+  }
+  return {
+    bins: bins.subarray(0, rows),
+    peak,
+    a,
+    z,
+    low,
+    step,
+    poc: low + (peak + 0.5) * step,
+    val: low + a * step,
+    vah: low + (z + 1) * step,
+  }
+}
+
+export function updateEma(b: StudyBar[], period: number, values: number[], start: number) {
+  values.length = b.length
+  const alpha = 2 / (period + 1)
+  for (let i = start; i < b.length; i++) {
+    if (i < period - 1) values[i] = NaN
+    else if (i === period - 1) {
+      let sum = 0
+      for (let j = 0; j < period; j++) sum += b[j].close
+      values[i] = sum / period
+    } else values[i] = values[i - 1] + alpha * (b[i].close - values[i - 1])
+  }
+}
+
+export class StudyLayer implements IPrimitive {
+  private host?: PrimitiveHost
+  private v = initialStudies
+  private series: number[][] = []
+  private bars: StudyBar[] = []
+  private profile: ReturnType<typeof distribution> = null
+  private timer?: ReturnType<typeof setTimeout>
+  private dirty = false
+  private view = ''
+  private lastCalc = -Infinity
+  private tpo = false
+  private previous: StudyBar[] = []
+  onMissingSession?: (dayNumber: number) => void
+  setPrevious(bars: StudyBar[]) {
+    this.previous = bars
+    this.dirty = true
+    this.host?.requestUpdate()
+  }
+  attached(host: PrimitiveHost) {
+    this.host = host
+  }
+  detached() {
+    clearTimeout(this.timer)
+    this.timer = undefined
+    this.host = undefined
+  }
+  zOrder() {
+    return 'normal' as const
+  }
+  autoscaleInfo() {
+    return null
+  }
+  hitTest() {
+    return null
+  }
+  hitBounds() {
+    return null
+  }
+  configure(v: Studies, tpo: boolean, bars: StudyBar[]) {
+    this.v = v
+    this.tpo = tpo
+    this.reset(bars)
+    this.host?.requestUpdate()
+  }
+  reset(bars: StudyBar[]) {
+    clearTimeout(this.timer)
+    this.timer = undefined
+    this.bars = bars
+    if (!bars.length) this.previous = []
+    if (
+      this.v.range === 'Previous' &&
+      bars.length &&
+      day(bars[0].time) === day(bars[bars.length - 1].time)
+    ) {
+      this.onMissingSession?.(day(bars[0].time))
+    }
+    this.profile = null
+    this.lastCalc = -Infinity
+    this.view = ''
+    this.dirty = true
+    this.series = this.v.lines.map((line) => {
+      const out: number[] = []
+      if (line.enabled) updateEma(bars, line.length, out, 0)
+      return out
+    })
+  }
+  tick() {
+    const n = this.bars.length
+    this.v.lines.forEach((line, i) => {
+      if (line.enabled) updateEma(this.bars, line.length, this.series[i], Math.max(0, n - 1))
+    })
+    if (this.v.range !== 'Previous') this.dirty = true
+  }
+  draw(ctx: CanvasRenderingContext2D, rc: PrimitiveRenderContext) {
+    const v = this.v,
+      b = this.bars
+    if (!b.length || (!v.lines.some((l) => l.enabled) && v.range === 'Off')) return
+    const { plotWidth: w, plotHeight: h, dpr: r, timeScale: time, priceScale: price } = rc
+    const first = Math.max(0, Math.ceil(time.xToIndex(0))),
+      last = Math.min(b.length - 1, Math.floor(time.xToIndex(w)))
+    if (!Number.isFinite(first + last) || last < first) return
+    ctx.save()
+    try {
+      ctx.scale(r, r)
+      ctx.beginPath()
+      ctx.rect(0, 0, w, h)
+      ctx.clip()
+      if (v.range !== 'Off') {
+        const view = v.range === 'Visible' ? first + ':' + last : String(day(b[b.length - 1].time))
+        if (view !== this.view) {
+          this.dirty = true
+          this.view = view
+        }
+        if (this.dirty) {
+          const now = performance.now(),
+            wait = 200 - (now - this.lastCalc)
+          if (wait <= 0) {
+            const [start, end] = bounds(b, v, first, last)
+            this.profile =
+              v.range === 'Previous' && end < 0
+                ? distribution(this.previous, 0, this.previous.length - 1, v, this.tpo)
+                : distribution(b, start, end, v, this.tpo)
+            this.lastCalc = now
+            this.dirty = false
+          } else if (!this.timer)
+            this.timer = setTimeout(() => {
+              this.timer = undefined
+              this.host?.requestUpdate()
+            }, wait + 1)
+        }
+        const p = this.profile
+        ctx.font = 'bold 11px system-ui'
+        if (!p) {
+          ctx.fillStyle = '#adbccd'
+          ctx.fillText(this.tpo ? 'No bars in range' : 'No volume in range', 8, h - 54)
+        } else {
+          const span = (w * v.width) / 100
+          if (!v.levels) {
+            ctx.globalAlpha = v.opacity / 100
+            p.bins.forEach((n, i) => {
+              if (n <= 0) return
+              const len = (span * n) / p.bins[p.peak],
+                y = price.priceToY(p.low + (i + 1) * p.step)
+              const size = Math.max(1, price.priceToY(p.low + i * p.step) - y - 0.5)
+              ctx.fillStyle =
+                i === p.peak ? '#ffc35c' : i >= p.a && i <= p.z ? '#62c5ff' : '#8c99b1'
+              if (v.nodes && i !== p.peak && i > 0 && i < p.bins.length - 1) {
+                if (n > p.bins[i - 1] && n > p.bins[i + 1]) ctx.fillStyle = '#46e4b1'
+                if (n < p.bins[i - 1] && n < p.bins[i + 1]) ctx.fillStyle = '#e899c3'
+              }
+              ctx.fillRect(v.left ? 0 : w - len, y, len, size)
+            })
+            ctx.globalAlpha = 1
+          }
+          const ys: number[] = []
+          for (const [name, value] of [
+            ['POC', p.poc],
+            ['VAH', p.vah],
+            ['VAL', p.val],
+          ] as const) {
+            const y = price.priceToY(value)
+            if (y < 0 || y > h) continue
+            ctx.strokeStyle = ctx.fillStyle = name === 'POC' ? '#ffc35c' : '#82bced'
+            ctx.setLineDash([4, 5])
+            ctx.beginPath()
+            ctx.moveTo(0, y)
+            ctx.lineTo(w, y)
+            ctx.stroke()
+            if (ys.every((old) => Math.abs(old - y) > 14)) {
+              ctx.textAlign = v.left ? 'left' : 'right'
+              const text = name + ' ' + value.toFixed(2)
+              const x = v.left ? 5 : w - 5
+              ctx.lineWidth = 3
+              ctx.strokeStyle = '#091320'
+              ctx.strokeText(text, x, y - 4)
+              ctx.lineWidth = 1
+              ctx.fillText(text, x, y - 4)
+              ys.push(y)
+            }
+          }
+        }
+      }
+      ctx.setLineDash([])
+      ctx.lineWidth = 1.6
+      v.lines.forEach((line, j) => {
+        if (!line.enabled) return
+        ctx.strokeStyle = line.color
+        ctx.beginPath()
+        for (
+          let i = Math.max(first - 1, line.length - 1);
+          i <= Math.min(b.length - 1, last + 1);
+          i++
+        ) {
+          ctx.lineTo(time.indexToX(i), price.priceToY(this.series[j][i]))
+        }
+        ctx.stroke()
+      })
+    } finally {
+      ctx.restore()
+    }
+  }
+}

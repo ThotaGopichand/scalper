@@ -1,3 +1,4 @@
+import { useReferenceFuture } from '@/components/scalping/ReferenceFuture'
 import { PaneGrip } from '@/components/scalping/PaneGrip'
 import { StrikeBook, TradeGuard, TicketCost } from '@/components/scalping/Focus'
 import { sandboxExpired, expiredMessage } from '@/lib/scalpingExpiry'
@@ -511,10 +512,14 @@ export default function Scalping() {
       accountPositions(
         positions,
         trackedKeys,
-        posLoaded && trackedLoaded &&
-          posResp?.status === 'success' && Array.isArray(posResp.data) &&
-          trackedResp?.status === 'success' && Array.isArray(trackedResp.data) &&
-          !trackedScope.hasMalformedRow && !trackedScope.hasUnknownExchange
+        posLoaded &&
+          trackedLoaded &&
+          posResp?.status === 'success' &&
+          Array.isArray(posResp.data) &&
+          trackedResp?.status === 'success' &&
+          Array.isArray(trackedResp.data) &&
+          !trackedScope.hasMalformedRow &&
+          !trackedScope.hasUnknownExchange
       ),
     [positions, trackedKeys, posLoaded, trackedLoaded, posResp, trackedResp, trackedScope]
   )
@@ -794,6 +799,13 @@ export default function Scalping() {
     tpPts: number
   } | null>(null)
   const singleDrawApiRef = useRef<{ undo: () => void; clearAll: () => void } | null>(null)
+  const reference = useReferenceFuture(
+    underlying === 'NIFTY' &&
+      underlyingSym === 'NIFTY' &&
+      underlyingExch === 'NSE_INDEX' &&
+      foExchange === 'NFO',
+    !!armedEntryPick || (maximizedPane === 'INDEX' && !!drawTool)
+  )
   const ceDrawApiRef = useRef<{ undo: () => void; clearAll: () => void } | null>(null)
   const indexDrawApiRef = useRef<{ undo: () => void; clearAll: () => void } | null>(null)
   const peDrawApiRef = useRef<{ undo: () => void; clearAll: () => void } | null>(null)
@@ -1323,8 +1335,11 @@ export default function Scalping() {
         }
       }
       const orderPendingKey = `${leg.exchange}:${leg.symbol}:${action}`
-      if (orderPendingRef.current.has(orderPendingKey) ||
-        closingKeysRef.current.has(leg.exchange + ':' + leg.symbol + ':' + s.product) || closingAllRef.current) {
+      if (
+        orderPendingRef.current.has(orderPendingKey) ||
+        closingKeysRef.current.has(leg.exchange + ':' + leg.symbol + ':' + s.product) ||
+        closingAllRef.current
+      ) {
         showToast.info('Order in progress. Check Orders before retrying.', 'orders')
         return false
       }
@@ -1401,11 +1416,13 @@ export default function Scalping() {
     async (leg: SelectedLeg | null) => {
       const id = ++buySequence.current
       const startedInSplit = splitView.current.desk.order.length === 2
-      if (!(await submitOrder(leg, 'BUY')) || !leg?.optionType || id < lastAcceptedBuy.current) return
+      if (!(await submitOrder(leg, 'BUY')) || !leg?.optionType || id < lastAcceptedBuy.current)
+        return
       lastAcceptedBuy.current = id
       const current = splitView.current
       const selected = leg.optionType === 'CE' ? stateRef.current.ceLeg : stateRef.current.peLeg
-      if (!startedInSplit || current.desk.order.length !== 2 || selected?.symbol !== leg.symbol) return
+      if (!startedInSplit || current.desk.order.length !== 2 || selected?.symbol !== leg.symbol)
+        return
       current.desk.showOption(leg.optionType)
       if (current.maximizedPane === 'CE' || current.maximizedPane === 'PE') {
         setMaximizedPane(leg.optionType)
@@ -1626,16 +1643,21 @@ export default function Scalping() {
         showToast.info(`No open ${side} position`, 'orders')
         return
       }
-      const results = await Promise.all(openSide.map((row) => {
-        if (orderPendingRef.current.has(row.exchange + ':' + row.symbol + ':BUY')) return false
-        return doCloseRow(row)
-      }))
+      const results = await Promise.all(
+        openSide.map((row) => {
+          if (orderPendingRef.current.has(row.exchange + ':' + row.symbol + ':BUY')) return false
+          return doCloseRow(row)
+        })
+      )
       const sent = results.filter(Boolean).length
       if (sent === openSide.length) {
         showToast.info(`${side} exit requests accepted: ${sent}. Verify fills in Orders.`, 'orders')
       } else {
         refreshBooks()
-        showToast.warning(`${side}: ${sent} of ${openSide.length} new exits accepted. Check Orders for pending or failed exits.`, 'orders')
+        showToast.warning(
+          `${side}: ${sent} of ${openSide.length} new exits accepted. Check Orders for pending or failed exits.`,
+          'orders'
+        )
       }
     },
     [positionRows, doCloseRow, posResp, trackedResp, refreshBooks]
@@ -2882,7 +2904,7 @@ export default function Scalping() {
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
                       <span className="font-mono text-[10px] text-[#86948A]">
-                        {underlyingExch} · {chartTf}
+                        {reference.symbol ? 'FUT' : underlyingExch} · {chartTf}
                       </span>
                     </div>
 
@@ -2921,38 +2943,43 @@ export default function Scalping() {
                           ? `Spot (${activeSpotTriggerItems.length})`
                           : 'Spot SL/TP'}
                       </button>
-                      <button
-                        type="button"
-                        aria-pressed={showIndexLevels}
-                        onClick={() => setShowIndexLevels((v) => !v)}
-                        title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
-                          showIndexLevels
-                            ? 'bg-[#2C3A4E] text-[#E2E8F0]'
-                            : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
-                        }`}
-                      >
-                        50s
-                      </button>
-                      {optionsMode && (
-                        <button
-                          type="button"
-                          aria-pressed={showOiProfile}
-                          onClick={() => setShowOiProfile((v) => !v)}
-                          title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
-                            showOiProfile
-                              ? 'bg-[#0C2D48] text-[#7DD3FC]'
-                              : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
-                          }`}
-                        >
-                          OI
-                        </button>
+                      {!reference.symbol && (
+                        <>
+                          <button
+                            type="button"
+                            aria-pressed={showIndexLevels}
+                            onClick={() => setShowIndexLevels((v) => !v)}
+                            title="Toggle 00/50 scale markers & daily +/-50/+/-100 point lines"
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                              showIndexLevels
+                                ? 'bg-[#2C3A4E] text-[#E2E8F0]'
+                                : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
+                            }`}
+                          >
+                            50s
+                          </button>
+                          {optionsMode && (
+                            <button
+                              type="button"
+                              aria-pressed={showOiProfile}
+                              onClick={() => setShowOiProfile((v) => !v)}
+                              title="Toggle live Call/Put OI bars + OI Support & Resistance (30s refresh)"
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${
+                                showOiProfile
+                                  ? 'bg-[#0C2D48] text-[#7DD3FC]'
+                                  : 'bg-[#222730] text-[#86948A] hover:bg-[#2E3440] hover:text-[#DFE2EB]'
+                              }`}
+                            >
+                              OI
+                            </button>
+                          )}
+                        </>
                       )}
                       <span className="text-xs font-bold text-[#DFE2EB]">
+                        {reference.symbol && 'Spot '}
                         {underlyingTick?.ltp != null ? underlyingTick.ltp.toFixed(spotDec) : '—'}
                       </span>
-                      {underlyingTick?.change_percent != null && (
+                      {!reference.symbol && underlyingTick?.change_percent != null && (
                         <span
                           className={`text-[11px] font-semibold ${
                             spotUp ? 'text-[#4EDEA3]' : 'text-[#EF4444]'
@@ -2977,7 +3004,16 @@ export default function Scalping() {
                   </div>
                 )}
                 <div className="relative flex-1 min-h-0">
-                  {maximizedPane === 'INDEX' && (
+                  {maximizedPane === 'INDEX' && reference.symbol && (
+                    <button
+                      type="button"
+                      className="absolute top-2 right-3 z-20 rounded bg-[#1d3548] p-2 text-xs text-white"
+                      onClick={() => setMaximizedPane(null)}
+                    >
+                      Restore chart
+                    </button>
+                  )}
+                  {maximizedPane === 'INDEX' && !reference.symbol && (
                     <ChartDrawToolbar
                       title={underlying || 'INDEX'}
                       ltpText={
@@ -3039,42 +3075,62 @@ export default function Scalping() {
                       </button>
                     </div>
                   )}
-                  <ScalpChart
-                    symbol={underlyingSym}
-                    exchange={underlyingExch}
-                    interval={chartTf}
-                    title={underlying || 'Underlying'}
-                    showOhlc={false}
-                    visibleBars={60}
-                    linkGroup={chartLinkGroup}
-                    alignNonce={alignNonce}
-                    themeId={chartTheme}
-                    spotTriggers={activeSpotTriggerItems}
-                    onUpdateSpotTrigger={
-                      openPositionsCount > 0 || activeSpotTriggerItems.length > 0
-                        ? handleIndexTriggerDragUpdate
-                        : undefined
-                    }
-                    onClearSpotTrigger={
-                      openPositionsCount > 0 || activeSpotTriggerItems.length > 0
-                        ? handleIndexTriggerClear
-                        : undefined
-                    }
-                    spotEntries={activeSpotEntryItems}
-                    onUpdateSpotEntry={handleSpotEntryDragUpdate}
-                    onClearSpotEntry={handleSpotEntryClear}
-                    armedEntryPick={armedEntryPick !== null}
-                    onPickEntryPrice={handlePickEntryPrice}
-                    enableDrawings={maximizedPane === 'INDEX'}
-                    activeDrawTool={maximizedPane === 'INDEX' ? drawTool : null}
-                    onDrawToolChange={setDrawTool}
-                    drawApiRef={indexDrawApiRef}
-                    showIndexLevels={showIndexLevels}
-                    prevClose={mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null}
-                    showOiProfile={showOiProfile}
-                    oiProfile={oiLens.profile}
-                    onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
-                  />
+                  {reference.button}
+                  {reference.symbol ? (
+                    <>
+                      <ScalpChart
+                        key={reference.symbol}
+                        symbol={reference.symbol}
+                        exchange="NFO"
+                        interval={chartTf}
+                        title={reference.symbol}
+                        showOhlc={false}
+                        visibleBars={60}
+                        linkGroup={chartLinkGroup}
+                        alignNonce={alignNonce}
+                        themeId={chartTheme}
+                      />
+                    </>
+                  ) : (
+                    <ScalpChart
+                      symbol={underlyingSym}
+                      exchange={underlyingExch}
+                      interval={chartTf}
+                      title={underlying || 'Underlying'}
+                      showOhlc={false}
+                      visibleBars={60}
+                      linkGroup={chartLinkGroup}
+                      alignNonce={alignNonce}
+                      themeId={chartTheme}
+                      spotTriggers={activeSpotTriggerItems}
+                      onUpdateSpotTrigger={
+                        openPositionsCount > 0 || activeSpotTriggerItems.length > 0
+                          ? handleIndexTriggerDragUpdate
+                          : undefined
+                      }
+                      onClearSpotTrigger={
+                        openPositionsCount > 0 || activeSpotTriggerItems.length > 0
+                          ? handleIndexTriggerClear
+                          : undefined
+                      }
+                      spotEntries={activeSpotEntryItems}
+                      onUpdateSpotEntry={handleSpotEntryDragUpdate}
+                      onClearSpotEntry={handleSpotEntryClear}
+                      armedEntryPick={armedEntryPick !== null}
+                      onPickEntryPrice={handlePickEntryPrice}
+                      enableDrawings={maximizedPane === 'INDEX'}
+                      activeDrawTool={maximizedPane === 'INDEX' ? drawTool : null}
+                      onDrawToolChange={setDrawTool}
+                      drawApiRef={indexDrawApiRef}
+                      showIndexLevels={showIndexLevels}
+                      prevClose={
+                        mqMap.get(`${underlyingExch}:${underlyingSym}`)?.prev_close ?? null
+                      }
+                      showOiProfile={showOiProfile}
+                      oiProfile={oiLens.profile}
+                      onInvalidLevel={(msg) => showToast.error(msg, 'orders')}
+                    />
+                  )}
                 </div>
               </section>
 
@@ -3516,7 +3572,7 @@ export default function Scalping() {
         brokerName={brokerName}
         onBrokerageRateChange={setBrokerageRate}
         appMode={appMode}
-        funds={fundsQuery.isError ? null : fundsQuery.data ?? null}
+        funds={fundsQuery.isError ? null : (fundsQuery.data ?? null)}
         fundsLoading={fundsQuery.isFetching}
         onRefreshFunds={refreshBooks}
         capitalBuyLegs={capitalBuyLegs}

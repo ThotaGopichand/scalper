@@ -23,6 +23,17 @@ A dedicated, ultra-fast F&O Options & Spot Discretionary Scalping Terminal built
 
 Drag the grip in a desktop chart header onto another chart to swap them. Each preset keeps its own order in that browser. The mobile split view shares the available height equally in portrait. Both terminals include automatic premium estimates, directional open-interest levels, PCR, and journal history with daily net, brokerage, charges and a monthly trend. See the [feature guide](SCALPER_FEATURES.md). Earlier screenshots above show the original layout.
 
+### Chart indicators and NIFTY futures
+
+Open **ƒx** inside a desktop or mobile chart. Indicators start off. Set up to three EMA periods (2–500 bars), tap a colored line to change its color, then choose **Apply indicators**. Each EMA starts with the average of its first full period of loaded closes and updates with the forming bar. If there are fewer candles than the selected period, the EMA waits for more data.
+
+- **Volume profile** on CE, PE and futures estimates volume at price by spreading each candle's volume evenly over the rows it touched. It cannot recover exact traded prices or aggressor direction. **Spot** offers time at price (TPO) instead. Each candle counts once per row touched.
+- **Session** uses the latest trading day on the chart. **Previous** uses the preceding available session. On short timeframes it can request extra history to find and load that date. **Visible** follows the viewport. **Fixed** uses inclusive candle start times in IST within loaded history.
+- **POC** marks the highest-weight row. **VAH** and **VAL** bound the area around it containing the selected share of volume or TPO counts. Change row count, opacity, width and alignment, highlight local peaks and valleys, or show only the levels.
+- Settings persist in the browser separately for spot, CE, PE, futures and other charts. **Apply to all charts** shares EMAs across charts and profiles across matching chart types. Workspace profiles also save these settings.
+
+On the NIFTY spot chart, **Spot ⇄ FUT** displays the nearest available unexpired NFO NIFTY future. Tap the contract label to return to spot. Reloading starts on spot. Futures prices can differ from spot. This view uses an additional quote subscription and futures history, and requires broker data for the contract. It does not select a futures order. ATM, spot entries and spot SL/TP remain tied to the index. Spot drawings, triggers and OI overlays stay on the spot chart. Return to spot to review or drag those lines.
+
 ## Before installing
 
 Use Git, Python 3.12 or newer, [uv](https://docs.astral.sh/uv/), and Node.js with npm. The fresh install uses [OpenAlgo d043002](https://github.com/marketcalls/openalgo/tree/d043002c976089f16d903448eb170219d27e2c14). Use Node 24.24.0 for that revision. On existing installations use the version in `frontend/.nvmrc`. Commands below use a shell with `python3` on PATH. On Windows substitute `python` if needed.

@@ -1,3 +1,4 @@
+import { studySnapshot, restoreStudies } from '@/lib/scalpStudies'
 import { paneOrder, swapPanes, type Pane } from './PaneGrip'
 import { parseBookTimestampMs } from '@/lib/scalpingBooks'
 import { pictures, type Shot } from '@/lib/capture'
@@ -133,7 +134,7 @@ export function useDesk(p: Input) {
   function showOption(side: 'CE' | 'PE') {
     if (order.length !== 2 || order.includes(side)) return
     const next = layout.startsWith('Stack') ? 'Stack ' + side : side === 'CE' ? 'Call' : 'Put'
-    setPreview({ layout: next, order: order.map(p => p === 'INDEX' ? p : side) })
+    setPreview({ layout: next, order: order.map((p) => (p === 'INDEX' ? p : side)) })
     saveLayout(next)
   }
   function swap(a: Pane, b: Pane) {
@@ -561,6 +562,7 @@ function Panel({ d }: { d: Model }) {
             layout: d.layout,
             ratio: d.ratio,
             be: d.beLine,
+            studies: studySnapshot(),
             drawings,
           },
         })
@@ -572,6 +574,7 @@ function Panel({ d }: { d: Model }) {
           layout: string
           ratio: number
           be: boolean
+          studies?: ReturnType<typeof studySnapshot>
           drawings: Record<string, string>
         } | null>(p.appMode, 'apply', { key: profile })
         if (!cfg) return say('No saved profile in this mode.')
@@ -582,6 +585,7 @@ function Panel({ d }: { d: Model }) {
           !(cfg.ratio >= 28 && cfg.ratio <= 74)
         )
           throw Error()
+        restoreStudies(cfg.studies)
         p.setChartTheme(cfg.theme)
         p.setChartTf(cfg.tf)
         d.setLayout(cfg.layout)

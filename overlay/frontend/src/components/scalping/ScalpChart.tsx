@@ -1,3 +1,5 @@
+import { StudyLayer, studyScope } from '@/lib/scalpStudies'
+import { StudyControls } from './StudyControls'
 /**
  * ScalpChart - a self-contained live candlestick + volume chart for the
  * scalping terminal.
@@ -488,6 +490,7 @@ export function ScalpChart({
   // Authoritative model: bucket time -> candle. Completed bars are reconciled
   // from broker history; the current bucket is built live from ticks.
   const candlesRef = useRef<Map<number, Candle>>(new Map())
+  const [studyLayer] = useState(() => new StudyLayer())
   const sortedRef = useRef<Candle[]>([])
   const idxByTimeRef = useRef<Map<number, number>>(new Map())
   const currentBucketRef = useRef<number | null>(null)
@@ -641,6 +644,7 @@ export function ScalpChart({
         data: oiProfileOptsRef.current.data,
       })
       chart.addPrimitive(oiPrim)
+      chart.addPrimitive(studyLayer)
       oiProfilePrimRef.current = oiPrim
     }
 
@@ -1115,6 +1119,7 @@ export function ScalpChart({
       }
       appliedPriceKeyRef.current = ''
       drawCtrlRef.current = null
+      if (typeof chart.addPrimitive === 'function') chart.removePrimitive?.(studyLayer)
       chart.destroy()
       // `destroy` releases the engine's listeners; clearing the host is what
       // guarantees the next symbol starts on an empty div rather than stacking
@@ -1152,6 +1157,7 @@ export function ScalpChart({
 
     candlesRef.current = new Map()
     sortedRef.current = []
+    studyLayer.reset(sortedRef.current)
     idxByTimeRef.current = new Map()
     currentBucketRef.current = null
     tradingDateRef.current = null
@@ -1172,6 +1178,7 @@ export function ScalpChart({
       if (!currentChart || !currentCandle || !currentVol) return
       const arr = Array.from(candlesRef.current.values()).sort((a, b) => a.time - b.time)
       sortedRef.current = arr
+      studyLayer.reset(arr)
       const idxMap = new Map<number, number>()
       arr.forEach((k, i) => idxMap.set(k.time, i))
       idxByTimeRef.current = idxMap
@@ -1927,6 +1934,7 @@ export function ScalpChart({
       arr[arr.length - 1] = bar
     }
 
+    studyLayer.tick()
     candle.update(toBar(bar))
     vol.update(volumeBar(bar, arr[arr.length - 2]?.close))
     renderLegendRef.current()
@@ -1983,6 +1991,14 @@ export function ScalpChart({
       style={{ backgroundColor: palette.background }}
     >
       <div ref={containerRef} className="absolute inset-0" />
+      <StudyControls
+        symbol={symbol}
+        exchange={exchange}
+        interval={interval}
+        scope={studyScope(exchange, symbol)}
+        layer={studyLayer}
+        bars={sortedRef}
+      />
       {!hideLegend && (
         <div
           className={`pointer-events-none absolute z-10 ${compact ? 'left-2 top-1' : 'left-3 top-1.5'}`}
