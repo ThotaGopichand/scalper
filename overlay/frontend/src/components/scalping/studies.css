@@ -38,3 +38,10 @@
 [data-terminal=mobile] .pane-expand~div .study-open{left:45px;top:6px;bottom:auto;min-height:34px}
 [data-terminal=mobile] .reference-toggle{bottom:30px;right:22%}
 .study-editor button:focus-visible,.reference-toggle:focus-visible,.study-open:focus-visible{outline:2px solid #75dbc9}
+
+.study-editor .study-pick-action{width:100%;margin:6px 0 10px;background:#123934;border-color:#328777;color:#85f2dd;min-height:40px;font-weight:600}
+.study-picker{position:absolute;inset:0;z-index:35;cursor:crosshair;touch-action:none;user-select:none;box-shadow:inset 0 0 0 1px #58d8bd}
+.study-prompt{position:absolute;top:6px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;width:max-content;max-width:98%;padding:4px 6px 4px 10px;border:1px solid #386961;border-radius:10px;background:#101e29f7;color:#befff4;font:600 12px/1.3 system-ui;pointer-events:none}
+.study-prompt small{display:block;color:#9ab8cf;font-variant-numeric:tabular-nums;font-size:11px}
+.study-prompt button{cursor:pointer;pointer-events:auto;border-radius:6px;background:#233a4a;color:#edf6ff;min-height:34px;padding:0 9px}
+.study-prompt button:hover{background:#33556c}

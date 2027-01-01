@@ -164,7 +164,52 @@ export function updateEma(b: StudyBar[], period: number, values: number[], start
   }
 }
 
+export const wallMinute = (time: number) => new Date(time * 1000).toISOString().slice(0, 16)
+
+export function pickedRange(a: number, b: number) {
+  return { from: wallMinute(Math.min(a, b)), to: wallMinute(Math.max(a, b)) }
+}
+
 export class StudyLayer implements IPrimitive {
+  private plot?: Pick<PrimitiveRenderContext, 'timeScale' | 'plotWidth' | 'plotHeight'>
+  private preview?: { first?: number; cursor?: number }
+  private fixed?: [number, number]
+
+  candleAt(x: number, y: number) {
+    const plot = this.plot
+    if (!plot || x < 0 || y < 0 || x >= plot.plotWidth || y >= plot.plotHeight) return undefined
+    return this.bars[Math.round(plot.timeScale.xToIndex(x))]?.time
+  }
+
+  previewRange(points?: { first?: number; cursor?: number }) {
+    this.preview = points
+    this.host?.requestUpdate()
+  }
+
+  private drawBand(ctx: CanvasRenderingContext2D, rc: PrimitiveRenderContext) {
+    const { timeScale: time, plotHeight: h } = rc
+    const a = this.preview?.first ?? this.preview?.cursor
+    const b = this.preview?.cursor ?? a
+    const find = (t: number | undefined) =>
+      t == null ? -1 : this.bars.findIndex((bar) => bar.time === t)
+    const [first, last] = this.preview ? [find(a), find(b)] : (this.fixed ?? [-1, -1])
+    if (first < 0 || last < 0) return
+    const left = time.indexToX(Math.min(first, last) - 0.5)
+    const right = time.indexToX(Math.max(first, last) + 0.5)
+    ctx.save()
+    ctx.fillStyle = this.preview ? 'rgba(71,211,192,.16)' : 'rgba(71,211,192,.055)'
+    ctx.fillRect(left, 0, right - left, h)
+    ctx.strokeStyle = this.preview ? '#69edd6' : '#409991'
+    ctx.setLineDash([4, 4])
+    ctx.beginPath()
+    for (const x of [left, right]) {
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x, h)
+    }
+    ctx.stroke()
+    ctx.restore()
+  }
+
   private host?: PrimitiveHost
   private v = initialStudies
   private series: number[][] = []
@@ -188,6 +233,7 @@ export class StudyLayer implements IPrimitive {
   detached() {
     clearTimeout(this.timer)
     this.timer = undefined
+    this.plot = undefined
     this.host = undefined
   }
   zOrder() {
@@ -220,6 +266,7 @@ export class StudyLayer implements IPrimitive {
     ) {
       this.onMissingSession?.(day(bars[0].time))
     }
+    this.fixed = undefined
     this.profile = null
     this.lastCalc = -Infinity
     this.view = ''
@@ -240,7 +287,8 @@ export class StudyLayer implements IPrimitive {
   draw(ctx: CanvasRenderingContext2D, rc: PrimitiveRenderContext) {
     const v = this.v,
       b = this.bars
-    if (!b.length || (!v.lines.some((l) => l.enabled) && v.range === 'Off')) return
+    this.plot = rc
+    if (!b.length || (!this.preview && !v.lines.some((l) => l.enabled) && v.range === 'Off')) return
     const { plotWidth: w, plotHeight: h, dpr: r, timeScale: time, priceScale: price } = rc
     const first = Math.max(0, Math.ceil(time.xToIndex(0))),
       last = Math.min(b.length - 1, Math.floor(time.xToIndex(w)))
@@ -251,7 +299,8 @@ export class StudyLayer implements IPrimitive {
       ctx.beginPath()
       ctx.rect(0, 0, w, h)
       ctx.clip()
-      if (v.range !== 'Off') {
+      if (this.preview) this.drawBand(ctx, rc)
+      if (!this.preview && v.range !== 'Off') {
         const view = v.range === 'Visible' ? first + ':' + last : String(day(b[b.length - 1].time))
         if (view !== this.view) {
           this.dirty = true
@@ -262,6 +311,7 @@ export class StudyLayer implements IPrimitive {
             wait = 200 - (now - this.lastCalc)
           if (wait <= 0) {
             const [start, end] = bounds(b, v, first, last)
+            this.fixed = v.range === 'Fixed' && start <= end ? [start, end] : undefined
             this.profile =
               v.range === 'Previous' && end < 0
                 ? distribution(this.previous, 0, this.previous.length - 1, v, this.tpo)
@@ -274,6 +324,7 @@ export class StudyLayer implements IPrimitive {
               this.host?.requestUpdate()
             }, wait + 1)
         }
+        if (this.fixed) this.drawBand(ctx, rc)
         const p = this.profile
         ctx.font = 'bold 11px system-ui'
         if (!p) {

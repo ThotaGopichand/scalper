@@ -6,6 +6,8 @@ import {
   istTime,
   loadStudies,
   ranges,
+  wallMinute,
+  pickedRange,
   saveStudies,
   scopes,
   type Scope,
@@ -97,23 +99,127 @@ export function StudyControls({
       >
         ƒx{active.range !== 'Off' && <small>{scope === 'Spot' ? 'TPO' : 'VP'}</small>}
       </button>
-      {open && <Editor scope={scope} initial={active} close={() => show(false)} />}
+      {open && (
+        <Editor
+          key={[symbol, exchange, interval].join(':')}
+          layer={layer}
+          scope={scope}
+          initial={active}
+          close={() => show(false)}
+        />
+      )}
     </>
   )
 }
 
-function Editor({ scope, initial, close }: { scope: Scope; initial: Studies; close: () => void }) {
+function RangePicker({
+  layer,
+  finish,
+  cancel,
+}: {
+  layer: StudyLayer
+  finish: (a: number, b: number) => void
+  cancel: () => void
+}) {
+  const [first, anchor] = useState<number>()
+  const [cursor, hover] = useState<number>()
+  const [hint, warn] = useState('')
+  const surface = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        cancel()
+      }
+    }
+    window.addEventListener('keydown', escape, true)
+    return () => window.removeEventListener('keydown', escape, true)
+  }, [cancel])
+  useEffect(() => () => layer.previewRange(), [layer])
+  useEffect(() => layer.previewRange({ first, cursor }), [first, cursor, layer])
+  function point(e: { clientX: number; clientY: number }) {
+    const el = surface.current!
+    const box = el.getBoundingClientRect()
+    return layer.candleAt(
+      ((e.clientX - box.left) * el.clientWidth) / box.width,
+      ((e.clientY - box.top) * el.clientHeight) / box.height
+    )
+  }
+  return (
+    <div
+      className="study-picker"
+      data-desk-modal=""
+      ref={surface}
+      onPointerMove={(e) => {
+        if (e.target === surface.current) hover(point(e))
+      }}
+      onPointerLeave={() => hover(undefined)}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (e.target !== surface.current) return
+        const t = point(e)
+        if (t == null) return warn('Choose a candle inside the plot')
+        warn('')
+        if (first === undefined) {
+          anchor(t)
+          hover(t)
+        } else finish(first, t)
+      }}
+    >
+      <div className="study-prompt">
+        <span role="status">
+          {hint || (first === undefined ? 'Select first candle' : 'Select last candle')}
+          <small>
+            {first !== undefined ? wallMinute(first).slice(11) : ''}
+            {first !== undefined && cursor !== undefined ? ' → ' : ''}
+            {cursor !== undefined ? wallMinute(cursor).slice(11) : ''}
+          </small>
+        </span>
+        {first !== undefined && (
+          <button
+            type="button"
+            onClick={() => {
+              anchor(undefined)
+              hover(undefined)
+              warn('')
+            }}
+          >
+            Undo
+          </button>
+        )}
+        <button type="button" onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function Editor({
+  layer,
+  scope,
+  initial,
+  close,
+}: {
+  layer: StudyLayer
+  scope: Scope
+  initial: Studies
+  close: () => void
+}) {
   const ref = useRef<HTMLDialogElement>(null)
   const [v, set] = useState(initial)
+  const [picking, pick] = useState(false)
   const [all, applyAll] = useState(false)
   const [problem, error] = useState('')
   const patch = (change: Partial<Studies>) => set({ ...v, ...change })
   useEffect(() => {
+    if (picking) return
     const dialog = ref.current!
     dialog.showModal()
     return () => dialog.close()
-  }, [])
-  function save() {
+  }, [picking])
+  function save(v: Studies) {
     if (v.range === 'Fixed' && !(istTime(v.from) <= istTime(v.to)))
       return error('Select a valid start and end time.')
     try {
@@ -123,9 +229,18 @@ function Editor({ scope, initial, close }: { scope: Scope; initial: Studies; clo
       }
       close()
     } catch {
+      pick(false)
       error('Browser storage unavailable. Enable storage to save.')
     }
   }
+  if (picking)
+    return (
+      <RangePicker
+        layer={layer}
+        cancel={() => pick(false)}
+        finish={(a, b) => save({ ...v, ...pickedRange(a, b) })}
+      />
+    )
   return (
     <dialog
       ref={ref}
@@ -140,7 +255,7 @@ function Editor({ scope, initial, close }: { scope: Scope; initial: Studies; clo
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          save()
+          save(v)
         }}
       >
         <header>
@@ -207,6 +322,25 @@ function Editor({ scope, initial, close }: { scope: Scope; initial: Studies; clo
               : 'Estimated from candle volume spread across each price range.'}{' '}
             {v.range !== 'Off' && 'Uses loaded bars only. Session follows the latest trading day.'}
           </p>
+          {v.range === 'Fixed' && (
+            <button
+              type="button"
+              className="study-pick-action"
+              onClick={(e) => {
+                const invalid = e.currentTarget.form?.querySelector<HTMLInputElement>(
+                  'input[type=number]:invalid'
+                )
+                if (invalid) {
+                  invalid.reportValidity()
+                  return
+                }
+                error('')
+                pick(true)
+              }}
+            >
+              Pick two candles on chart
+            </button>
+          )}
           {v.range === 'Fixed' &&
             (['from', 'to'] as const).map((k) => (
               <label key={k}>

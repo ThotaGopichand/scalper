@@ -6,6 +6,7 @@ import {
   distribution,
   initialStudies as defaults,
   istTime,
+  pickedRange,
   normalize,
   studyScope,
   updateEma,
@@ -108,4 +109,14 @@ it('fetches the prior available session at the original resolution without using
   } finally {
     get.mockRestore()
   }
+})
+
+it('maps chart picks to inclusive IST candles in either direction', () => {
+  const forward = pickedRange(bars[1].time, bars[4].time)
+  expect(forward).toEqual({ from: '2026-12-28T09:16', to: '2026-12-29T09:16' })
+  expect(pickedRange(bars[4].time, bars[1].time)).toEqual(forward)
+  expect(bounds(bars, { ...defaults, range: 'Fixed', ...forward }, 0, 5)).toEqual([1, 4])
+  expect(
+    bounds(bars, { ...defaults, range: 'Fixed', ...pickedRange(bars[1].time, bars[1].time) }, 0, 5)
+  ).toEqual([1, 1])
 })
