@@ -1,6 +1,13 @@
 import type { IPrimitive, PrimitiveHost, PrimitiveRenderContext } from 'openalgo-charts'
 
-export type StudyBar = { time: number; high: number; low: number; close: number; volume: number }
+export type StudyBar = {
+  open?: number
+  time: number
+  high: number
+  low: number
+  close: number
+  volume: number
+}
 export const scopes = ['Spot', 'CE', 'PE', 'Futures', 'Other'] as const
 export type Scope = (typeof scopes)[number]
 export function studyScope(exchange: string, symbol: string): Scope {
@@ -12,13 +19,14 @@ export function studyScope(exchange: string, symbol: string): Scope {
 }
 export const ranges = ['Off', 'Session', 'Previous', 'Visible', 'Fixed'] as const
 export const colors = ['#ffc65c', '#5bbaff', '#c4a1ff', '#5fe4bd', '#ff8798']
-export const initialStudies = {
-  lines: [
-    { enabled: false, length: 9, color: colors[0] },
-    { enabled: false, length: 21, color: colors[1] },
-    { enabled: false, length: 50, color: colors[2] },
-  ],
-  range: 'Off' as (typeof ranges)[number],
+export const sources = ['Close', 'Open', 'High', 'Low', 'HL2', 'HLC3', 'OHLC4'] as const
+export const strokes = ['Solid', 'Dashed', 'Dotted'] as const
+const pen = {
+  source: 'Close' as (typeof sources)[number],
+  style: 'Solid' as (typeof strokes)[number],
+  thickness: 1.6,
+}
+const profileDefaults = {
   rows: 48,
   area: 70,
   width: 18,
@@ -26,6 +34,21 @@ export const initialStudies = {
   left: false,
   levels: false,
   nodes: false,
+  POC: true,
+  VAH: true,
+  VAL: true,
+}
+type ProfileStyle = typeof profileDefaults
+export type Profile = Exclude<(typeof ranges)[number], 'Off'>
+export const initialStudies = {
+  ...profileDefaults,
+  profiles: {} as Partial<Record<Profile, ProfileStyle>>,
+  lines: [
+    { ...pen, enabled: false, length: 9, color: colors[0] },
+    { ...pen, enabled: false, length: 21, color: colors[1] },
+    { ...pen, enabled: false, length: 50, color: colors[2] },
+  ],
+  range: 'Off' as (typeof ranges)[number],
   from: '',
   to: '',
 }
@@ -33,6 +56,37 @@ export type Studies = typeof initialStudies
 const key = (s: Scope) => 'scalper.studies.v1.' + s
 const bounded = (x: number, min: number, max: number, defaultValue: number) =>
   Number.isInteger(x) && x >= min && x <= max ? x : defaultValue
+function profileStyle(v?: ProfileStyle): ProfileStyle {
+  const d = profileDefaults
+  return {
+    rows: bounded(v?.rows ?? d.rows, 12, 120, 48),
+    area: bounded(v?.area ?? d.area, 50, 95, 70),
+    width: bounded(v?.width ?? d.width, 8, 35, 18),
+    opacity: bounded(v?.opacity ?? d.opacity, 10, 90, 44),
+    left: v?.left === true,
+    levels: v?.levels === true,
+    nodes: v?.nodes === true,
+
+    POC: v?.POC !== false,
+    VAH: v?.VAH !== false,
+    VAL: v?.VAL !== false,
+  }
+}
+// Retain the flat fields for existing v1 preferences and saved workspaces.
+export function withRange(v: Studies, range: Studies['range']): Studies {
+  if (range === v.range) return v
+  const profiles = { ...v.profiles }
+  if (v.range !== 'Off') profiles[v.range] = profileStyle(v)
+  const style =
+    range === 'Off'
+      ? profileStyle(v)
+      : (profiles[range] ?? (Object.keys(profiles).length ? profileDefaults : profileStyle(v)))
+  return { ...v, ...style, profiles, range }
+}
+export const clearStudies = (v: Studies): Studies => ({
+  ...withRange(v, 'Off'),
+  lines: v.lines.map((l) => ({ ...l, enabled: false })),
+})
 export function normalize(v: Studies): Studies {
   const d = initialStudies
   const date = (s: string) =>
@@ -44,16 +98,18 @@ export function normalize(v: Studies): Studies {
         enabled: line?.enabled === true,
         length: bounded(line?.length, 2, 500, item.length),
         color: colors.includes(line?.color) ? line.color : item.color,
+        source: sources.includes(line?.source) ? line.source : pen.source,
+        style: strokes.includes(line?.style) ? line.style : pen.style,
+        thickness: [1, 1.6, 2, 3, 4].includes(line?.thickness) ? line.thickness : pen.thickness,
       }
     }),
     range: ranges.includes(v?.range) ? v.range : 'Off',
-    rows: bounded(v?.rows, 12, 120, 48),
-    area: bounded(v?.area, 50, 95, 70),
-    width: bounded(v?.width, 8, 35, 18),
-    opacity: bounded(v?.opacity, 10, 90, 44),
-    left: v?.left === true,
-    levels: v?.levels === true,
-    nodes: v?.nodes === true,
+    ...profileStyle(v),
+    profiles: Object.fromEntries(
+      ranges
+        .filter((k) => k !== 'Off' && v?.profiles?.[k])
+        .map((k) => [k, profileStyle(v.profiles[k as Profile])])
+    ),
     from: date(v?.from),
     to: date(v?.to),
   }
@@ -67,7 +123,7 @@ export function loadStudies(s: Scope) {
 }
 export function saveStudies(s: Scope, v: Studies) {
   localStorage.setItem(key(s), JSON.stringify(normalize(v)))
-  window.dispatchEvent(new Event('scalper-studies'))
+  window.dispatchEvent(new CustomEvent('scalper-studies', { detail: s }))
 }
 export const studySnapshot = () => Object.fromEntries(scopes.map((s) => [s, loadStudies(s)]))
 export function restoreStudies(settings?: Partial<Record<Scope, Studies>>) {
@@ -151,16 +207,40 @@ export function distribution(b: StudyBar[], start: number, end: number, v: Studi
   }
 }
 
-export function updateEma(b: StudyBar[], period: number, values: number[], start: number) {
+function price(b: StudyBar, source: (typeof sources)[number]) {
+  switch (source) {
+    case 'High':
+      return b.high
+    case 'Low':
+      return b.low
+    case 'Open':
+      return b.open ?? b.close
+    case 'HL2':
+      return (b.high + b.low) / 2
+    case 'HLC3':
+      return (b.high + b.low + b.close) / 3
+    case 'OHLC4':
+      return ((b.open ?? b.close) + b.high + b.low + b.close) / 4
+    default:
+      return b.close
+  }
+}
+export function updateEma(
+  b: StudyBar[],
+  period: number,
+  values: number[],
+  start: number,
+  source: (typeof sources)[number] = 'Close'
+) {
   values.length = b.length
   const alpha = 2 / (period + 1)
   for (let i = start; i < b.length; i++) {
     if (i < period - 1) values[i] = NaN
     else if (i === period - 1) {
       let sum = 0
-      for (let j = 0; j < period; j++) sum += b[j].close
+      for (let j = 0; j < period; j++) sum += price(b[j], source)
       values[i] = sum / period
-    } else values[i] = values[i - 1] + alpha * (b[i].close - values[i - 1])
+    } else values[i] = values[i - 1] + alpha * (price(b[i], source) - values[i - 1])
   }
 }
 
@@ -323,14 +403,15 @@ export class StudyLayer implements IPrimitive {
     this.dirty = true
     this.series = this.v.lines.map((line) => {
       const out: number[] = []
-      if (line.enabled) updateEma(bars, line.length, out, 0)
+      if (line.enabled) updateEma(bars, line.length, out, 0, line.source)
       return out
     })
   }
   tick() {
     const n = this.bars.length
     this.v.lines.forEach((line, i) => {
-      if (line.enabled) updateEma(this.bars, line.length, this.series[i], Math.max(0, n - 1))
+      if (line.enabled)
+        updateEma(this.bars, line.length, this.series[i], Math.max(0, n - 1), line.source)
     })
     if (this.v.range !== 'Previous') this.dirty = true
   }
@@ -410,6 +491,7 @@ export class StudyLayer implements IPrimitive {
             ['VAH', p.vah],
             ['VAL', p.val],
           ] as const) {
+            if (!v[name]) continue
             const y = price.priceToY(value)
             if (y < 0 || y > h) continue
             ctx.strokeStyle = ctx.fillStyle = name === 'POC' ? '#ffc35c' : '#82bced'
@@ -433,9 +515,12 @@ export class StudyLayer implements IPrimitive {
         }
       }
       ctx.setLineDash([])
-      ctx.lineWidth = 1.6
+
       v.lines.forEach((line, j) => {
         if (!line.enabled) return
+        ctx.lineWidth = line.thickness
+        ctx.lineCap = line.style === 'Dotted' ? 'round' : 'butt'
+        ctx.setLineDash(line.style === 'Solid' ? [] : line.style === 'Dashed' ? [7, 4] : [1, 4])
         ctx.strokeStyle = line.color
         ctx.beginPath()
         for (

@@ -9,6 +9,12 @@ import {
   pickedRange,
   shiftEdge,
   normalize,
+  clearStudies,
+  withRange,
+  saveStudies,
+  loadStudies,
+  studySnapshot,
+  restoreStudies,
   studyScope,
   updateEma,
 } from '@/lib/scalpStudies'
@@ -129,4 +135,76 @@ it('snaps fixed edges independently without crossing or leaving loaded history',
   expect(shiftEdge(bars, [1, 4], 'to', -9)).toEqual([1, 1])
   expect(shiftEdge(bars, [1, 4], 'from', -9)).toEqual([0, 4])
   expect(shiftEdge(bars, [1, 4], 'to', 9)).toEqual([1, 5])
+})
+
+describe('quick indicators', () => {
+  it('upgrades old colours and periods without losing the saved fixed range', () => {
+    const v = normalize(
+      JSON.parse(
+        JSON.stringify({
+          lines: [{ length: 15, color: '#5bbaff', enabled: true }],
+          range: 'Fixed',
+          from: '2026-12-29T09:15',
+          to: '2026-12-29T10:00',
+          rows: 60,
+        })
+      )
+    )
+    expect(v.lines[0]).toMatchObject({
+      length: 15,
+      source: 'Close',
+      style: 'Solid',
+      thickness: 1.6,
+      enabled: true,
+      color: '#5bbaff',
+    })
+    expect(v.POC && v.VAH && v.VAL).toBe(true)
+    const cleared = clearStudies(v)
+    expect(cleared.lines[0]).toMatchObject({ length: 15, enabled: false })
+    expect(cleared.range).toBe('Off')
+    expect(withRange(cleared, 'Fixed')).toMatchObject({ rows: 60, from: v.from, to: v.to })
+  })
+  it('remembers profile types independently, including after a workspace restore', () => {
+    const v = { ...withRange(defaults, 'Visible'), POC: false, width: 28, rows: 82, levels: true }
+    const next = { ...withRange(v, 'Session'), VAL: false, width: 11 }
+    expect(next.POC).toBe(true)
+    saveStudies('CE', next)
+    const saved = studySnapshot()
+    saveStudies('CE', defaults)
+    restoreStudies(saved)
+    const current = loadStudies('CE')
+    expect(current).toMatchObject({ range: 'Session', width: 11, VAL: false })
+    expect(withRange(current, 'Visible')).toMatchObject({
+      POC: false,
+      levels: true,
+      width: 28,
+      rows: 82,
+    })
+    expect(loadStudies('PE').range).toBe('Off')
+    localStorage.clear()
+  })
+  it('applies the chosen source to both historical and forming EMA candles', () => {
+    const points = bars.map((b, i) => ({
+      ...b,
+      open: 10 + i,
+      high: 20 + i,
+      low: 2 + i,
+      close: 8 + i,
+    }))
+    for (const [source, seed] of [
+      ['Close', 9],
+      ['High', 21],
+      ['Low', 3],
+      ['Open', 11],
+      ['HL2', 12],
+      ['HLC3', 11],
+      ['OHLC4', 11],
+    ] as const) {
+      const values: number[] = []
+      updateEma(points.slice(0, 3), 3, values, 0, source)
+      expect(values[2]).toBeCloseTo(seed)
+      updateEma(points, 3, values, 3, source)
+      expect(values[5]).toBeCloseTo(seed + 3)
+    }
+  })
 })

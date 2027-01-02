@@ -2,6 +2,11 @@ import { scalpingApi } from '@/api/scalping'
 import { useEffect, useRef, useState } from 'react'
 import {
   colors,
+  clearStudies,
+  withRange,
+  sources,
+  strokes,
+  type Profile,
   initialStudies,
   istTime,
   loadStudies,
@@ -16,6 +21,7 @@ import {
   type StudyBar,
   type FixedEdge,
 } from '@/lib/scalpStudies'
+import { Settings } from 'lucide-react'
 import './studies.css'
 
 // 1m charts normally hold only one session. Find the preceding trading
@@ -57,7 +63,6 @@ export function StudyControls({
   layer: StudyLayer
   bars: { current: StudyBar[] }
 }) {
-  const [open, show] = useState(false)
   const [active, set] = useState(() => loadStudies(scope))
   useEffect(() => {
     let disposed = false,
@@ -74,7 +79,8 @@ export function StudyControls({
           requested = -1
         })
     }
-    function sync() {
+    function sync(event?: Event) {
+      if (event instanceof CustomEvent && event.detail && event.detail !== scope) return
       const v = loadStudies(scope)
       set(v)
       layer.configure(v, scope === 'Spot', bars.current)
@@ -87,34 +93,296 @@ export function StudyControls({
       window.removeEventListener('scalper-studies', sync)
     }
   }, [scope, bars, layer, symbol, exchange, interval])
-  const on = active.range !== 'Off' || active.lines.some((l) => l.enabled)
+  return (
+    <QuickStudies
+      key={[symbol, exchange, interval].join(':')}
+      scope={scope}
+      active={active}
+      layer={layer}
+    />
+  )
+}
+
+type EditTarget = number | Profile | 'Settings'
+const profilePaths: Record<Profile, string> = {
+  Session: 'M4 3v18M7 5h8M7 9h13M7 13h10M7 17h6M7 21h3',
+  Visible: 'M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M6 12q6-9 12 0-6 9-12 0M12 11v2',
+  Fixed: 'M4 3v18M20 3v18M8 7h6M8 11h9M8 15h7M8 19h3',
+  Previous: 'M4 6v5h5M4 11a8 8 0 1 1 2 7M12 7v5l3 2',
+}
+const descriptions: Record<Profile, string> = {
+  Session: 'Latest trading session',
+  Visible: 'Candles in the current view',
+  Fixed: 'Pick two candles, then drag either edge',
+  Previous: 'Previous available trading session',
+}
+
+// When the editor replaces the pressed button, some mobile browsers retarget
+// the synthesized click to the field under the finger. Ignore only that release.
+function guardTouchRelease() {
+  const guard = new AbortController()
+  const options = { capture: true, signal: guard.signal }
+  const done = () => guard.abort()
+  window.addEventListener(
+    'touchend',
+    (e) => {
+      if (e.cancelable) e.preventDefault()
+      window.setTimeout(done, 500)
+    },
+    { ...options, once: true, passive: false }
+  )
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (e.detail === 0) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      done()
+    },
+    options
+  )
+  window.addEventListener('pointerdown', done, options)
+  window.addEventListener('touchcancel', done, options)
+  window.setTimeout(done, 6000)
+}
+
+function Shortcut({
+  name,
+  on,
+  action,
+  edit,
+  children,
+  color,
+}: {
+  name: string
+  on: boolean
+  action: () => void
+  edit: () => void
+  children: React.ReactNode
+  color?: string
+}) {
+  const press = useRef<{ x: number; y: number; timer: number } | null>(null)
+  const consumed = useRef(false)
+  function stop() {
+    if (press.current) window.clearTimeout(press.current.timer)
+    press.current = null
+  }
+  useEffect(() => stop, [])
+  return (
+    <button
+      type="button"
+      aria-label={name}
+      title={name + ' · Hold or right-click to customize'}
+      aria-pressed={on}
+      style={{ '--fx-color': color ?? '#69e2c6' } as React.CSSProperties}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        stop()
+        if (!consumed.current) {
+          if ((e.nativeEvent as PointerEvent).pointerType === 'touch') guardTouchRelease()
+          edit()
+        }
+      }}
+      onPointerDown={(e) => {
+        stop()
+        consumed.current = false
+        if (e.button !== 0 || !e.isPrimary) return
+        press.current = {
+          x: e.clientX,
+          y: e.clientY,
+          timer: window.setTimeout(() => {
+            consumed.current = true
+            stop()
+            if (e.pointerType === 'touch') guardTouchRelease()
+            edit()
+          }, 500),
+        }
+      }}
+      onPointerMove={(e) => {
+        const p = press.current
+        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) {
+          consumed.current = true
+          stop()
+        }
+      }}
+      onPointerUp={stop}
+      onPointerCancel={stop}
+      onPointerLeave={stop}
+      onClick={(e) => {
+        if (!consumed.current || e.detail === 0) action()
+        consumed.current = false
+      }}
+    >
+      {children}
+    </button>
+  )
+}
+
+function QuickStudies({
+  scope,
+  active,
+  layer,
+}: {
+  scope: Scope
+  active: Studies
+  layer: StudyLayer
+}) {
+  const root = useRef<HTMLDivElement>(null)
+  const [expanded, expand] = useState(false)
+  const [target, edit] = useState<EditTarget | null>(null)
+  const [picking, pick] = useState(false)
+  const [failure, warn] = useState(false)
+  const enabled = active.lines.filter((l) => l.enabled)
+  const on = active.range !== 'Off' || enabled.length > 0
+  const kind = scope === 'Spot' ? 'TPO' : 'volume profile'
+  const openEditor = (t: EditTarget) => {
+    expand(false)
+    edit(t)
+  }
+  function apply(v: Studies) {
+    try {
+      saveStudies(scope, v)
+      warn(false)
+    } catch {
+      warn(true)
+    }
+    expand(false)
+    pick(false)
+  }
+  useEffect(() => {
+    if (!expanded) return
+    function outside(e: PointerEvent) {
+      if (!root.current?.contains(e.target as Node)) expand(false)
+    }
+    function escape(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        e.preventDefault()
+        expand(false)
+        root.current?.querySelector('button')?.focus()
+      }
+    }
+    window.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', escape, true)
+    return () => {
+      window.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('keydown', escape, true)
+    }
+  }, [expanded])
   return (
     <>
-      <button
-        type="button"
-        className="study-open"
-        aria-label={'Indicators · ' + scope}
-        aria-haspopup="dialog"
-        data-active={on}
-        onClick={() => show(true)}
+      <div
+        className="fx-strip"
+        ref={root}
+        data-open={expanded}
+        data-desk-modal={expanded ? '' : undefined}
+        onBlur={(e) => {
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) expand(false)
+        }}
       >
-        ƒx{active.range !== 'Off' && <small>{scope === 'Spot' ? 'TPO' : 'VP'}</small>}
-      </button>
-      {!open && active.range === 'Fixed' && (
-        <FixedHandles
-          key={[symbol, exchange, interval, active.from, active.to].join(':')}
+        <button
+          type="button"
+          className="study-open"
+          title="Indicators"
+          aria-label={'Indicators · ' + scope}
+          data-active={on}
+          aria-expanded={expanded}
+          onClick={() => {
+            warn(false)
+            expand(!expanded)
+          }}
+        >
+          ƒx
+          {on && (
+            <span className="fx-dots" aria-hidden="true">
+              {enabled.map((l, i) => (
+                <i key={i} style={{ background: l.color }} />
+              ))}
+              {active.range !== 'Off' && <i />}
+            </span>
+          )}
+        </button>
+        {expanded && (
+          <>
+            <div className="fx-options" role="group" aria-label="Quick indicators">
+              {active.lines.map((l, i) => (
+                <Shortcut
+                  key={i}
+                  name={'EMA ' + l.length + ' · Line ' + (i + 1)}
+                  on={l.enabled}
+                  color={l.color}
+                  action={() =>
+                    apply({
+                      ...active,
+                      lines: active.lines.map((x, j) =>
+                        i === j ? { ...x, enabled: !x.enabled } : x
+                      ),
+                    })
+                  }
+                  edit={() => openEditor(i)}
+                >
+                  <svg viewBox="0 0 26 9" aria-hidden="true">
+                    <path d="M2 7C7 7 7 2 12 4S18 8 24 1" />
+                  </svg>
+                  <span>{l.length}</span>
+                </Shortcut>
+              ))}
+              <i />
+              {(['Session', 'Visible', 'Fixed', 'Previous'] as const).map((r) => (
+                <Shortcut
+                  key={r}
+                  name={r + ' ' + kind}
+                  on={active.range === r}
+                  edit={() => openEditor(r)}
+                  action={() => {
+                    if (r === 'Fixed' && active.range !== 'Fixed') {
+                      expand(false)
+                      pick(true)
+                    } else apply(withRange(active, active.range === r ? 'Off' : r))
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={profilePaths[r]} />
+                  </svg>
+                </Shortcut>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="fx-gear"
+              title="Indicator settings"
+              aria-label="Indicator settings"
+              aria-haspopup="dialog"
+              onClick={() => openEditor('Settings')}
+            >
+              <Settings size={18} />
+            </button>
+          </>
+        )}
+      </div>
+      {failure && (
+        <span className="fx-error" role="alert">
+          Could not save indicators
+        </span>
+      )}
+      {!picking && target === null && active.range === 'Fixed' && (
+        <FixedHandles key={active.from + active.to} layer={layer} active={active} scope={scope} />
+      )}
+      {picking && (
+        <RangePicker
           layer={layer}
-          active={active}
-          scope={scope}
+          cancel={() => pick(false)}
+          finish={(a, b) => apply({ ...withRange(active, 'Fixed'), ...pickedRange(a, b) })}
         />
       )}
-      {open && (
+      {target !== null && (
         <Editor
-          key={[symbol, exchange, interval].join(':')}
+          anchor={root}
+          target={target}
           layer={layer}
           scope={scope}
           initial={active}
-          close={() => show(false)}
+          close={() => edit(null)}
         />
       )}
     </>
@@ -351,31 +619,80 @@ function Editor({
   scope,
   initial,
   close,
+  target,
+  anchor,
 }: {
   layer: StudyLayer
   scope: Scope
   initial: Studies
   close: () => void
+  target: EditTarget
+  anchor: React.RefObject<HTMLDivElement | null>
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  const [v, set] = useState(initial)
+  const [tab, select] = useState(
+    typeof target === 'number' ? target : target === 'Settings' ? 0 : 3
+  )
+  const [v, set] = useState(() =>
+    typeof target === 'string' && target !== 'Settings' ? withRange(initial, target) : initial
+  )
   const [picking, pick] = useState(false)
-  const [all, applyAll] = useState(false)
+  const [copy, copyTo] = useState('current')
   const [problem, error] = useState('')
   const patch = (change: Partial<Studies>) => set({ ...v, ...change })
+  const line = v.lines[tab]
+  const change = (p: Partial<Studies['lines'][number]>) =>
+    patch({ lines: v.lines.map((l, i) => (i === tab ? { ...l, ...p } : l)) })
+  const name = scope === 'Spot' ? 'Time at price · TPO' : 'Volume profile'
   useEffect(() => {
     if (picking) return
     const dialog = ref.current!
     dialog.showModal()
-    return () => dialog.close()
-  }, [picking])
-  function save(v: Studies) {
-    if (v.range === 'Fixed' && !(istTime(v.from) <= istTime(v.to)))
-      return error('Select a valid start and end time.')
+    function position() {
+      const box = anchor.current?.getBoundingClientRect()
+      dialog.style.removeProperty('--fx-x')
+      dialog.style.removeProperty('--fx-y')
+      if (!box || window.matchMedia('(max-width:640px),(pointer:coarse)').matches) return
+      const x = Math.min(box.left, innerWidth - dialog.offsetWidth - 12)
+      const y = box.top > innerHeight / 2 ? box.bottom - dialog.offsetHeight : box.top
+      dialog.style.setProperty('--fx-x', Math.max(12, x) + 'px')
+      dialog.style.setProperty(
+        '--fx-y',
+        Math.max(12, Math.min(y, innerHeight - dialog.offsetHeight - 12)) + 'px'
+      )
+    }
+    position()
+    const watch = new ResizeObserver(position)
+    watch.observe(dialog)
+    window.addEventListener('resize', position)
+    return () => {
+      watch.disconnect()
+      window.removeEventListener('resize', position)
+      dialog.close()
+    }
+  }, [picking, anchor])
+  function save(value: Studies) {
+    const bad = value.lines.findIndex(
+      (l) => l.length < 2 || l.length > 500 || !Number.isInteger(l.length)
+    )
+    if (bad !== -1) {
+      pick(false)
+      select(bad)
+      error('Use a whole period from 2 to 500.')
+      return
+    }
+    if (value.range === 'Fixed' && !(istTime(value.from) <= istTime(value.to))) {
+      pick(false)
+      select(3)
+      error('Pick two candles or set both times.')
+      return
+    }
     try {
-      for (const s of all ? scopes : [scope]) {
-        const sameType = (s === 'Spot') === (scope === 'Spot')
-        saveStudies(s, sameType ? v : { ...loadStudies(s), lines: v.lines })
+      for (const s of scopes) {
+        if (s !== scope && copy !== 'all' && !(copy === 'options' && (s === 'CE' || s === 'PE')))
+          continue
+        const same = (s === 'Spot') === (scope === 'Spot')
+        saveStudies(s, same ? value : { ...loadStudies(s), lines: value.lines })
       }
       close()
     } catch {
@@ -403,6 +720,7 @@ function Editor({
       }}
     >
       <form
+        noValidate
         onSubmit={(e) => {
           e.preventDefault()
           save(v)
@@ -417,157 +735,250 @@ function Editor({
           </button>
         </header>
         <div className="study-body">
-          <h3>Exponential moving averages</h3>
-          {v.lines.map((line, i) => {
-            const update = (change: Partial<typeof line>) =>
-              patch({ lines: v.lines.map((x, j) => (j === i ? { ...x, ...change } : x)) })
-            return (
-              <div className="study-row" key={i}>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={line.enabled}
-                    onChange={(e) => update({ enabled: e.target.checked })}
-                  />
-                  EMA {i + 1}
-                </label>
-                <input
-                  aria-label={'Period ' + (i + 1)}
-                  type="number"
-                  required
-                  min={2}
-                  max={500}
-                  value={line.length || ''}
-                  onChange={(e) => update({ length: Number(e.target.value), enabled: true })}
-                />
-                <button
-                  type="button"
-                  aria-label={'Cycle EMA ' + (i + 1) + ' color'}
-                  style={{ color: line.color }}
-                  onClick={() =>
-                    update({ color: colors[(colors.indexOf(line.color) + 1) % colors.length] })
-                  }
-                >
-                  ━━
-                </button>
-              </div>
-            )
-          })}
-          <h3>{scope === 'Spot' ? 'Time at price · TPO' : 'Volume profile'}</h3>
-          <div className="study-range">
-            {ranges.map((r) => (
+          <div className="study-range fx-tabs">
+            {[0, 1, 2, 3].map((i) => (
               <button
                 type="button"
-                key={r}
-                aria-pressed={v.range === r}
-                onClick={() => patch({ range: r })}
+                key={i}
+                aria-pressed={tab === i}
+                onClick={() => {
+                  select(i)
+                  error('')
+                }}
               >
-                {r}
+                {i === 3 ? (scope === 'Spot' ? 'TPO' : 'Profile') : 'EMA ' + (i + 1)}
               </button>
             ))}
           </div>
-          <p>
-            {scope === 'Spot'
-              ? 'Spot has no volume. TPO counts bars touching each price row.'
-              : 'Estimated from candle volume spread across each price range.'}{' '}
-            {v.range !== 'Off' && 'Uses loaded bars only. Session follows the latest trading day.'}
-          </p>
-          {v.range === 'Fixed' && (
-            <button
-              type="button"
-              className="study-pick-action"
-              onClick={(e) => {
-                const invalid = e.currentTarget.form?.querySelector<HTMLInputElement>(
-                  'input[type=number]:invalid'
-                )
-                if (invalid) {
-                  invalid.reportValidity()
-                  return
-                }
-                error('')
-                pick(true)
-              }}
-            >
-              Pick two candles on chart
-            </button>
-          )}
-          {v.range === 'Fixed' &&
-            (['from', 'to'] as const).map((k) => (
-              <label key={k}>
-                {k === 'from' ? 'From' : 'To'} · IST
-                <input
-                  required
-                  type="datetime-local"
-                  value={v[k]}
-                  onChange={(e) => patch({ [k]: e.target.value })}
-                />
-              </label>
-            ))}
-          {v.range !== 'Off' && (
+          {line ? (
             <>
-              {(
-                [
-                  ['area', 'Value area %', 50, 95],
-                  ['rows', 'Price rows', 12, 120],
-                  ['width', 'Width %', 8, 35],
-                  ['opacity', 'Opacity %', 10, 90],
-                ] as const
-              ).map(([k, title, min, max]) => (
-                <label key={k}>
-                  {title}
-                  <input
-                    type="range"
-                    min={min}
-                    max={max}
-                    value={v[k]}
-                    onChange={(e) => patch({ [k]: Number(e.target.value) })}
-                  />
-                  <output>{v[k]}</output>
-                </label>
-              ))}
-              <label>
+              <label className="fx-enable">
                 <input
                   type="checkbox"
-                  checked={v.levels}
-                  onChange={(e) => patch({ levels: e.target.checked })}
+                  checked={line.enabled}
+                  onChange={(e) => change({ enabled: e.target.checked })}
                 />
-                Only POC, VAH and VAL
+                Show EMA {tab + 1}
+                <svg width="78" height="12" aria-hidden="true">
+                  <path
+                    d="M2 6H76"
+                    stroke={line.color}
+                    strokeWidth={line.thickness}
+                    strokeLinecap="round"
+                    strokeDasharray={
+                      line.style === 'Dashed' ? '7 4' : line.style === 'Dotted' ? '1 4' : undefined
+                    }
+                  />
+                </svg>
               </label>
-              {!v.levels && (
+              <p>
+                Exponential moving average of the selected price. The first value needs a full
+                period of candles.
+              </p>
+              <label>
+                Period
+                <input
+                  type="number"
+                  min={2}
+                  max={500}
+                  inputMode="numeric"
+                  value={line.length || ''}
+                  onChange={(e) => change({ length: Number(e.target.value) })}
+                />
+              </label>
+              <label>
+                Price source
+                <select
+                  value={line.source}
+                  onChange={(e) => change({ source: e.target.value as typeof line.source })}
+                >
+                  {sources.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Line style
+                <select
+                  value={line.style}
+                  onChange={(e) => change({ style: e.target.value as typeof line.style })}
+                >
+                  {strokes.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Thickness
+                <select
+                  value={line.thickness}
+                  onChange={(e) => change({ thickness: Number(e.target.value) })}
+                >
+                  {[1, 1.6, 2, 3, 4].map((c) => (
+                    <option value={c} key={c}>
+                      {c} px
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="fx-swatches">
+                Colour
+                {colors.map((c, i) => (
+                  <button
+                    type="button"
+                    key={c}
+                    aria-label={['Gold', 'Blue', 'Lilac', 'Mint', 'Rose'][i]}
+                    aria-pressed={line.color === c}
+                    onClick={() => change({ color: c })}
+                  >
+                    <i style={{ background: c }} />
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <h3>{name}</h3>
+              <div className="study-range">
+                {ranges.map((r) => (
+                  <button
+                    type="button"
+                    key={r}
+                    aria-pressed={v.range === r}
+                    onClick={() => {
+                      error('')
+                      set(withRange(v, r))
+                    }}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+              <p>
+                {v.range === 'Off'
+                  ? 'Select a profile to customize it.'
+                  : descriptions[v.range] + '.'}{' '}
+                {scope === 'Spot'
+                  ? 'TPO counts bars touching each price row.'
+                  : 'Volume at price is estimated from candles.'}
+              </p>
+              {v.range === 'Fixed' && (
                 <>
+                  <button type="button" className="study-pick-action" onClick={() => pick(true)}>
+                    Pick two candles on chart
+                  </button>
+                  {(['from', 'to'] as const).map((k) => (
+                    <label key={k}>
+                      {k === 'from' ? 'From' : 'To'} · IST
+                      <input
+                        type="datetime-local"
+                        value={v[k]}
+                        onChange={(e) => patch({ [k]: e.target.value })}
+                      />
+                    </label>
+                  ))}
+                </>
+              )}
+              {v.range !== 'Off' && (
+                <>
+                  {(
+                    [
+                      ['area', 'Value area %', 50, 95],
+                      ['rows', 'Price rows', 12, 120],
+                      ['width', 'Width %', 8, 35],
+                      ['opacity', 'Opacity %', 10, 90],
+                    ] as const
+                  ).map(([k, title, min, max]) => (
+                    <label key={k}>
+                      {title}
+                      <input
+                        type="range"
+                        min={min}
+                        max={max}
+                        value={v[k]}
+                        onChange={(e) => patch({ [k]: Number(e.target.value) })}
+                      />
+                      <output>{v[k]}</output>
+                    </label>
+                  ))}
+                  <div className="fx-levels">
+                    {(['POC', 'VAH', 'VAL'] as const).map((k) => (
+                      <label key={k}>
+                        <input
+                          type="checkbox"
+                          checked={v[k]}
+                          onChange={(e) => patch({ [k]: e.target.checked })}
+                        />
+                        {k}
+                      </label>
+                    ))}
+                  </div>
                   <label>
                     <input
                       type="checkbox"
-                      checked={v.left}
-                      onChange={(e) => patch({ left: e.target.checked })}
+                      checked={v.levels}
+                      onChange={(e) => patch({ levels: e.target.checked })}
                     />
-                    Align bars left
+                    Levels only
                   </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={v.nodes}
-                      onChange={(e) => patch({ nodes: e.target.checked })}
-                    />
-                    Highlight peaks (mint) and valleys (pink)
-                  </label>
+                  {!v.levels && (
+                    <>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={v.left}
+                          onChange={(e) => patch({ left: e.target.checked })}
+                        />
+                        Align bars left
+                      </label>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={v.nodes}
+                          onChange={(e) => patch({ nodes: e.target.checked })}
+                        />
+                        Highlight peaks (mint) and valleys (pink)
+                      </label>
+                    </>
+                  )}
                 </>
               )}
             </>
           )}
-          <label>
-            <input type="checkbox" checked={all} onChange={(e) => applyAll(e.target.checked)} />
-            Apply to all charts
+          <label className="fx-copy">
+            Apply to
+            <select value={copy} onChange={(e) => copyTo(e.target.value)}>
+              <option value="current">{scope} charts</option>
+              <option value="options">
+                {scope === 'CE' || scope === 'PE' ? 'CE and PE' : scope + ' + CE and PE'}
+              </option>
+              <option value="all">All charts</option>
+            </select>
           </label>
           <p>
-            {all
-              ? 'EMAs on all charts. Profiles only on matching chart types.'
-              : 'Saved across strikes and reloads for ' + scope + ' charts.'}
+            {copy === 'current'
+              ? 'Saved across strikes and reloads.'
+              : 'Copies EMAs to selected charts. TPO and volume settings stay separate.'}
           </p>
           {problem && <p role="alert">{problem}</p>}
         </div>
         <footer>
-          <button type="button" onClick={() => set(initialStudies)}>
+          <button
+            type="button"
+            onClick={() => {
+              set(clearStudies(v))
+              error('')
+            }}
+          >
+            Clear all
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              set(initialStudies)
+              error('')
+            }}
+          >
             Reset
           </button>
           <button type="submit">Apply indicators</button>
