@@ -1,3 +1,4 @@
+import { seedMinutes } from '@/lib/profileMinutes'
 import { groupThree } from '@/lib/desk'
 import type {
   ExpiryResponse,
@@ -116,6 +117,8 @@ export const scalpingApi = {
     }
     if (date) params.date = date
     const response = await webClient.get('/scalping/api/history', { params })
+    if ((interval === '3m' || interval === '1m') && Array.isArray(response.data?.candles))
+      seedMinutes(symbol,exchange,response.data.candles)
     if (interval === '3m' && Array.isArray(response.data?.candles))
       return { ...response.data, interval, candles: groupThree(response.data.candles) }
     return response.data

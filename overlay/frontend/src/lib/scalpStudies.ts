@@ -1,3 +1,4 @@
+import type { ProfileMinutes } from './profileMinutes'
 import type { IPrimitive, PrimitiveHost, PrimitiveRenderContext } from 'openalgo-charts'
 
 export type StudyBar = {
@@ -435,6 +436,12 @@ export class StudyLayer implements IPrimitive {
   private view = ''
   private lastCalc = -Infinity
   private tpo = false
+  minutes?: ProfileMinutes
+  private minuteStatus = ''
+  refreshMinutes() {
+    this.dirty = true
+    this.host?.requestUpdate()
+  }
   private previous: StudyBar[] = []
   onMissingSession?: (dayNumber: number) => void
   setPrevious(bars: StudyBar[]) {
@@ -541,10 +548,14 @@ export class StudyLayer implements IPrimitive {
           if (wait <= 0) {
             const [start, end] = this.dragRange ?? bounds(b, v, first, last)
             this.fixed = v.range === 'Fixed' && start <= end ? [start, end] : undefined
-            this.profile =
-              v.range === 'Previous' && end < 0
-                ? distribution(this.previous, 0, this.previous.length - 1, v, this.tpo)
-                : distribution(b, start, end, v, this.tpo)
+            this.minuteStatus = ''
+            if (v.range === 'Previous' && end < 0) {
+              this.profile = distribution(this.previous, 0, this.previous.length - 1, v, this.tpo)
+            } else if (this.minutes && !this.tpo) {
+              const { rows, status } = this.minutes.select(b, start, end)
+              this.minuteStatus = rows.length ? status : ''
+              this.profile = distribution(rows, 0, rows.length - 1, v, false)
+            } else this.profile = distribution(b, start, end, v, this.tpo)
             this.lastCalc = now
             this.dirty = false
           } else if (!this.timer)
@@ -647,6 +658,14 @@ export class StudyLayer implements IPrimitive {
               ys.push(y)
             }
           }
+          ctx.restore()
+        }
+        if (this.minutes && this.minuteStatus) {
+          ctx.save()
+          ctx.font = 'bold 11px system-ui'
+          ctx.textAlign = 'left'
+          ctx.fillStyle = this.minuteStatus === '1m' ? '#8db2bf' : '#ffca72'
+          ctx.fillText('VP · ' + this.minuteStatus, 8, h - 14)
           ctx.restore()
         }
       }

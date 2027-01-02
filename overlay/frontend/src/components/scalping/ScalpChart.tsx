@@ -1934,6 +1934,7 @@ export function ScalpChart({
       arr[arr.length - 1] = bar
     }
 
+    studyLayer.minutes?.tick(epochUtc + IST_OFFSET,ltp,tickVol)
     studyLayer.tick()
     candle.update(toBar(bar))
     vol.update(volumeBar(bar, arr[arr.length - 2]?.close))

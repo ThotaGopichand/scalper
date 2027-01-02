@@ -1,3 +1,4 @@
+import { ProfileMinutes } from '@/lib/profileMinutes'
 import { scalpingApi } from '@/api/scalping'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -72,9 +73,9 @@ export function StudyControls({
       requested = -1
     layer.setPrevious([])
     layer.onMissingSession = (session) => {
-      if (requested === session || !['1m', '3m'].includes(interval)) return
+      if (requested === session || (scope === 'Spot' && !['1m', '3m'].includes(interval))) return
       requested = session
-      void previousBars(symbol, exchange, interval, session)
+      void previousBars(symbol, exchange, scope === 'Spot' ? interval : '1m', session)
         .then((data) => {
           if (!disposed && session === requested) layer.setPrevious(data)
         })
@@ -86,12 +87,21 @@ export function StudyControls({
       if (event instanceof CustomEvent && event.detail && event.detail !== scope) return
       const v = loadStudies(scope)
       set(v)
+      layer.minutes?.stop()
+      layer.minutes =
+        scope !== 'Spot' && interval !== '1m' && v.range !== 'Off'
+          ? new ProfileMinutes(symbol, exchange, interval, scalpingApi.getHistory, () =>
+              layer.refreshMinutes()
+            )
+          : undefined
       layer.configure(v, scope === 'Spot', bars.current)
     }
     sync()
     window.addEventListener('scalper-studies', sync)
     return () => {
       disposed = true
+      layer.minutes?.stop()
+      layer.minutes = undefined
       layer.onMissingSession = undefined
       window.removeEventListener('scalper-studies', sync)
     }
@@ -1091,7 +1101,7 @@ function Editor({
                   : descriptions[v.range] + '.'}{' '}
                 {scope === 'Spot'
                   ? 'TPO counts bars touching each price row.'
-                  : 'Volume at price is estimated from candles.'}
+                  : 'Estimated from 1-minute candles. Missing data uses the chart interval.'}
               </p>
               {v.range === 'Rectangle' && (
                 <>

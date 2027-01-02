@@ -69,7 +69,7 @@ import { useThemeStore } from '@/stores/themeStore'
 // off at the one place a bar is handed to the chart. Handing it shifted times
 // would label every candle 5h30m late and push the countdown out by as much.
 const IST_OFFSET = 19800
-const INTERVAL_SEC: Record<string, number> = { '1m': 60, '5m': 300, '15m': 900 }
+const INTERVAL_SEC: Record<string, number> = { '1m': 60, '3m': 180, '5m': 300, '15m': 900 }
 const COMPACT_VISIBLE_BARS = 36
 const COMPACT_RIGHT_PAD = 2
 const DESKTOP_RIGHT_PAD = 3
@@ -1883,6 +1883,7 @@ export function ScalpChart({
       arr[arr.length - 1] = bar
     }
 
+    studyLayer.minutes?.tick(epochUtc + IST_OFFSET,ltp,tickVol)
     studyLayer.tick()
     candle.update(toBar(bar))
     vol.update(volumeBar(bar, arr[arr.length - 2]?.close))
