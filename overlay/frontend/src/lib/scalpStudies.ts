@@ -17,7 +17,7 @@ export function studyScope(exchange: string, symbol: string): Scope {
   if (/\dPE$/.test(symbol)) return 'PE'
   return 'Other'
 }
-export const ranges = ['Off', 'Session', 'Previous', 'Visible', 'Fixed'] as const
+export const ranges = ['Off', 'Session', 'Previous', 'Visible', 'Fixed', 'Rectangle'] as const
 export const colors = ['#ffc65c', '#5bbaff', '#c4a1ff', '#5fe4bd', '#ff8798']
 export const sources = ['Close', 'Open', 'High', 'Low', 'HL2', 'HLC3', 'OHLC4'] as const
 export const strokes = ['Solid', 'Dashed', 'Dotted'] as const
@@ -40,7 +40,17 @@ const profileDefaults = {
 }
 type ProfileStyle = typeof profileDefaults
 export type Profile = Exclude<(typeof ranges)[number], 'Off'>
+export type PriceBox = { from: string; to: string; low: number; high: number }
+export type BoxPoint = { time: number; price: number }
+export function makeBox(a: BoxPoint, b: BoxPoint): PriceBox {
+  return {
+    ...pickedRange(a.time, b.time),
+    low: Math.min(a.price, b.price),
+    high: Math.max(a.price, b.price),
+  }
+}
 export const initialStudies = {
+  box: null as PriceBox | null,
   ...profileDefaults,
   profiles: {} as Partial<Record<Profile, ProfileStyle>>,
   lines: [
@@ -110,6 +120,17 @@ export function normalize(v: Studies): Studies {
         .filter((k) => k !== 'Off' && v?.profiles?.[k])
         .map((k) => [k, profileStyle(v.profiles[k as Profile])])
     ),
+    box:
+      v?.box &&
+      date(v.box.from) &&
+      date(v.box.to) &&
+      v.box.from <= v.box.to &&
+      Number.isFinite(v.box.low) &&
+      v.box.low >= 0 &&
+      Number.isFinite(v.box.high) &&
+      v.box.high > v.box.low
+        ? { from: v.box.from, to: v.box.to, low: v.box.low, high: v.box.high }
+        : null,
     from: date(v?.from),
     to: date(v?.to),
   }
@@ -137,9 +158,11 @@ export function bounds(b: StudyBar[], v: Studies, first: number, last: number) {
     end = b.length - 1
   if (end < 0 || v.range === 'Off') return [0, -1]
   if (v.range === 'Visible') return [Math.max(0, first), Math.min(last, end)]
-  if (v.range === 'Fixed') {
-    const a = istTime(v.from),
-      z = istTime(v.to)
+  if (v.range === 'Fixed' || v.range === 'Rectangle') {
+    const range = v.range === 'Rectangle' ? v.box : v
+    if (!range) return [0, -1]
+    const a = istTime(range.from),
+      z = istTime(range.to)
     if (!(a <= z) || a < b[0].time || z > b[end].time) return [0, -1]
     while (start <= end && b[start].time < a) start++
     while (end >= start && b[end].time > z) end--
@@ -161,6 +184,13 @@ export function distribution(b: StudyBar[], start: number, end: number, v: Studi
     low = Math.min(low, b[i].low)
     high = Math.max(high, b[i].high)
   }
+  const box = v.range === 'Rectangle' ? v.box : null
+  if (v.range === 'Rectangle' && !box) return null
+  if (box) {
+    low = box.low
+    high = box.high
+    if (!(high > low)) return null
+  }
   if (!Number.isFinite(high - low)) return null
   const rows = high === low ? 1 : v.rows,
     step = (high - low) / rows
@@ -172,6 +202,43 @@ export function distribution(b: StudyBar[], start: number, end: number, v: Studi
     const bar = b[i],
       weight = tpo ? 1 : bar.volume
     if (!(weight > 0 && Number.isFinite(weight))) continue
+    if (box) {
+      if (bar.high < low || bar.low > high || bar.high < bar.low) continue
+      // A flat candle contributes all its volume to one bin. For non-flat
+      // candles integrate uniform volume density over the actual overlap.
+      if (bar.high > bar.low) {
+        const lo = Math.max(low, bar.low),
+          hi = Math.min(high, bar.high)
+        if (hi <= lo) continue
+        const first = index(lo),
+          last = Math.min(rows - 1, Math.max(first, Math.ceil((hi - low) / step) - 1))
+        const density = weight / (bar.high - bar.low)
+        if (tpo) {
+          bins[first]++
+          bins[last + 1]--
+          total += last - first + 1
+        } else {
+          total += (hi - lo) * density
+          if (first === last) {
+            const chunk = (hi - lo) * density
+            bins[first] += chunk
+            bins[first + 1] -= chunk
+          } else {
+            const head = (low + (first + 1) * step - lo) * density
+            const tail = (hi - (low + last * step)) * density
+            bins[first] += head
+            bins[first + 1] -= head
+            bins[last] += tail
+            bins[last + 1] -= tail
+            if (last > first + 1) {
+              bins[first + 1] += step * density
+              bins[last] -= step * density
+            }
+          }
+        }
+        continue
+      }
+    }
     const a = index(bar.low),
       z = index(bar.high),
       n = z - a + 1
@@ -195,6 +262,7 @@ export function distribution(b: StudyBar[], start: number, end: number, v: Studi
     else amount += bins[++z]
   }
   return {
+    total,
     bins: bins.subarray(0, rows),
     peak,
     a,
@@ -294,7 +362,28 @@ export class StudyLayer implements IPrimitive {
     this.host?.requestUpdate()
   }
 
-  private plot?: Pick<PrimitiveRenderContext, 'timeScale' | 'plotWidth' | 'plotHeight'>
+  private plot?: Pick<
+    PrimitiveRenderContext,
+    'timeScale' | 'priceScale' | 'plotWidth' | 'plotHeight'
+  >
+  onBox?: (coords?: number[]) => void
+  private tempBox?: PriceBox
+  boxPoint(x: number, y: number, clamp = false): BoxPoint | undefined {
+    const p = this.plot
+    if (!p || !this.bars.length) return
+    if (!clamp && (x < 0 || x >= p.plotWidth || y < 0 || y >= p.plotHeight)) return
+    const idx = Math.round(p.timeScale.xToIndex(Math.min(p.plotWidth, Math.max(0, x))))
+    const bar = this.bars[clamp ? Math.min(this.bars.length - 1, Math.max(0, idx)) : idx]
+    const value = p.priceScale.yToPrice(Math.max(0, Math.min(y, p.plotHeight)))
+    if (!bar || !Number.isFinite(value)) return
+    return { time: bar.time, price: Math.max(0, Math.round(value * 100) / 100) }
+  }
+  previewBox(box?: PriceBox) {
+    this.tempBox = box
+    this.dirty = true
+    if (!box) this.lastCalc = -Infinity
+    this.host?.requestUpdate()
+  }
   private preview?: { first?: number; cursor?: number }
   private fixed?: [number, number]
 
@@ -376,6 +465,7 @@ export class StudyLayer implements IPrimitive {
   }
   configure(v: Studies, tpo: boolean, bars: StudyBar[]) {
     this.dragRange = undefined
+    this.tempBox = undefined
     this.v = v
     this.tpo = tpo
     this.reset(bars)
@@ -416,16 +506,20 @@ export class StudyLayer implements IPrimitive {
     if (this.v.range !== 'Previous') this.dirty = true
   }
   draw(ctx: CanvasRenderingContext2D, rc: PrimitiveRenderContext) {
-    const v = this.v,
+    const v: Studies = this.tempBox ? { ...this.v, range: 'Rectangle', box: this.tempBox } : this.v,
       b = this.bars
     this.plot = rc
-    if (!b.length) this.onHandles?.(-1, -1, 0, 0)
+    if (!b.length) {
+      this.onHandles?.(-1, -1, 0, 0)
+      this.onBox?.()
+    }
     if (!b.length || (!this.preview && !v.lines.some((l) => l.enabled) && v.range === 'Off')) return
     const { plotWidth: w, plotHeight: h, dpr: r, timeScale: time, priceScale: price } = rc
     const first = Math.max(0, Math.ceil(time.xToIndex(0))),
       last = Math.min(b.length - 1, Math.floor(time.xToIndex(w)))
     if (!Number.isFinite(first + last) || last < first) {
       this.onHandles?.(-1, -1, 0, 0)
+      this.onBox?.()
       return
     }
     ctx.save()
@@ -461,13 +555,54 @@ export class StudyLayer implements IPrimitive {
         }
         if (this.fixed || this.dragRange) this.drawBand(ctx, rc)
         else this.onHandles?.(-1, -1, 0, 0)
+        let xMin = 0,
+          xMax = w
+        const box = v.range === 'Rectangle' ? v.box : null
         const p = this.profile
+        if (box) {
+          const [a, z] = bounds(b, v, first, last)
+          if (a > z) {
+            this.onBox?.()
+            ctx.fillStyle = '#b8c5d0'
+            ctx.fillText('Rectangle outside loaded history', 8, h - 54)
+          } else {
+            xMin = time.indexToX(a - 0.5)
+            xMax = time.indexToX(z + 0.5)
+            const top = price.priceToY(box.high),
+              bottom = price.priceToY(box.low)
+            this.onBox?.([xMin, top, xMax, bottom, w, h])
+            ctx.fillStyle = 'rgba(71,211,192,.08)'
+            ctx.fillRect(xMin, top, xMax - xMin, bottom - top)
+            ctx.strokeStyle = '#57cab9'
+            ctx.strokeRect(xMin, top, xMax - xMin, bottom - top)
+            ctx.font = 'bold 11px system-ui'
+            const text =
+              (this.tpo ? 'TPO ' : 'Vol ~') +
+              (p?.total ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 1 })
+            const size = ctx.measureText(text).width + 10
+            const left = Math.max(0, Math.min(w - size, (xMin + xMax - size) / 2))
+            const y = top > 24 ? top - 22 : bottom + 22 < h ? bottom + 5 : Math.max(1, top + 4)
+            if (xMax > 0 && xMin < w && top < h && bottom > 0) {
+              ctx.fillStyle = '#123831'
+              ctx.fillRect(left, y, size, 17)
+              ctx.fillStyle = '#a6f6e4'
+              ctx.fillText(text, left + 5, y + 12)
+            }
+          }
+        }
         ctx.font = 'bold 11px system-ui'
-        if (!p) {
+        if (!p && !box) {
           ctx.fillStyle = '#adbccd'
           ctx.fillText(this.tpo ? 'No bars in range' : 'No volume in range', 8, h - 54)
-        } else {
-          const span = (w * v.width) / 100
+        } else if (p) {
+          ctx.save()
+          if (box) {
+            const top = price.priceToY(box.high)
+            ctx.beginPath()
+            ctx.rect(xMin, top, xMax - xMin, price.priceToY(box.low) - top)
+            ctx.clip()
+          }
+          const span = ((xMax - xMin) * v.width) / 100
           if (!v.levels) {
             ctx.globalAlpha = v.opacity / 100
             p.bins.forEach((n, i) => {
@@ -481,7 +616,7 @@ export class StudyLayer implements IPrimitive {
                 if (n > p.bins[i - 1] && n > p.bins[i + 1]) ctx.fillStyle = '#46e4b1'
                 if (n < p.bins[i - 1] && n < p.bins[i + 1]) ctx.fillStyle = '#e899c3'
               }
-              ctx.fillRect(v.left ? 0 : w - len, y, len, size)
+              ctx.fillRect(v.left ? xMin : xMax - len, y, len, size)
             })
             ctx.globalAlpha = 1
           }
@@ -502,8 +637,8 @@ export class StudyLayer implements IPrimitive {
             ctx.stroke()
             if (ys.every((old) => Math.abs(old - y) > 14)) {
               ctx.textAlign = v.left ? 'left' : 'right'
-              const text = name + ' ' + value.toFixed(2)
-              const x = v.left ? 5 : w - 5
+              const text = box && xMax - xMin < 88 ? name : name + ' ' + value.toFixed(2)
+              const x = v.left ? xMin + 5 : xMax - 5
               ctx.lineWidth = 3
               ctx.strokeStyle = '#091320'
               ctx.strokeText(text, x, y - 4)
@@ -512,6 +647,7 @@ export class StudyLayer implements IPrimitive {
               ys.push(y)
             }
           }
+          ctx.restore()
         }
       }
       ctx.setLineDash([])

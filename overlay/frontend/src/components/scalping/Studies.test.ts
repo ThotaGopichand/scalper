@@ -7,6 +7,7 @@ import {
   initialStudies as defaults,
   istTime,
   pickedRange,
+  makeBox,
   shiftEdge,
   normalize,
   clearStudies,
@@ -206,5 +207,33 @@ describe('quick indicators', () => {
       updateEma(points, 3, values, 3, source)
       expect(values[5]).toBeCloseTo(seed + 3)
     }
+  })
+})
+
+describe('rectangle profile', () => {
+  const box = makeBox({ time: bars[4].time, price: 16 }, { time: bars[1].time, price: 12 })
+  const v = { ...withRange(defaults, 'Rectangle'), box, rows: 4 }
+  it('clips time and price, preserving fixed dates separately', () => {
+    expect(bounds(bars, v, 0, 5)).toEqual([1, 4])
+    expect(box.low).toBe(12)
+    expect(box.high).toBe(16)
+    expect(normalize(v).box).toEqual(box)
+    expect(withRange(v, 'Fixed').from).toBe('')
+  })
+  it('allocates fractional overlap instead of counting entire crossing candles', () => {
+    const b = [
+      { ...bars[0], low: 10, high: 20, volume: 100 },
+      { ...bars[0], low: 12.5, high: 14.5, volume: 40 },
+      { ...bars[0], low: 4, high: 6, volume: 500 },
+    ]
+    const result = distribution(b, 0, 2, v, false)!
+    expect(result.total).toBeCloseTo(80)
+    expect(Array.from(result.bins)).toEqual([20, 30, 20, 10])
+  })
+  it('accepts a flat in-box candle, excludes outside volume and counts TPO visits', () => {
+    const flat = { ...bars[0], low: 13, high: 13, volume: 23 }
+    expect(distribution([flat], 0, 0, v, false)?.total).toBe(23)
+    expect(distribution(bars, 0, 4, v, false)).toBeNull()
+    expect(distribution([{ ...flat, low: 11, high: 14, volume: 0 }], 0, 0, v, true)?.total).toBe(2)
   })
 })

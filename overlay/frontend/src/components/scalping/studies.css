@@ -117,3 +117,13 @@
  [data-terminal=mobile] .study-editor{width:min(100vw,520px);margin:auto auto 0}
  [data-terminal=mobile] .study-editor form{max-height:94dvh}
 }
+
+.fx-notice{position:absolute;z-index:17;top:22%;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;pointer-events:none;white-space:nowrap;border:1px solid #33645e;background:#0e242ff5;color:#c6f9ee;font:600 12px/1.4 system-ui;padding:6px 11px;border-radius:20px;box-shadow:0 3px 12px #02081260}
+.fx-notice::before{content:'';width:6px;height:6px;background:#72e2c6;border-radius:50%}
+@media(prefers-reduced-motion:no-preference){.fx-notice{animation:fx-confirm 2s ease both}@keyframes fx-confirm{0%,100%{opacity:0}8%,86%{opacity:1}}}
+
+.study-edges.box-edges button{cursor:nwse-resize;transform:translate(-50%,-50%);width:32px;height:32px}
+.study-edges.box-edges button span{width:12px;height:12px;border:2px solid #8defdb;border-radius:3px;background:#173d45}
+.fx-strip[data-open=true] .fx-options{scrollbar-width:thin}
+[data-terminal=mobile] .fx-options{scrollbar-width:none}
+@media (min-width:370px) and (max-width:425px){[data-terminal=mobile] .fx-strip[data-open=true]{--fx-size:32px}}

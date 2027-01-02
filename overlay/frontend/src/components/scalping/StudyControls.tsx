@@ -20,6 +20,9 @@ import {
   type StudyLayer,
   type StudyBar,
   type FixedEdge,
+  makeBox,
+  type PriceBox,
+  type BoxPoint,
 } from '@/lib/scalpStudies'
 import { Settings } from 'lucide-react'
 import './studies.css'
@@ -107,12 +110,14 @@ type EditTarget = number | Profile | 'Settings'
 const profilePaths: Record<Profile, string> = {
   Session: 'M4 3v18M7 5h8M7 9h13M7 13h10M7 17h6M7 21h3',
   Visible: 'M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M6 12q6-9 12 0-6 9-12 0M12 11v2',
+  Rectangle: 'M3 4h18v16H3zM6 8h7M6 12h12M6 16h9',
   Fixed: 'M4 3v18M20 3v18M8 7h6M8 11h9M8 15h7M8 19h3',
   Previous: 'M4 6v5h5M4 11a8 8 0 1 1 2 7M12 7v5l3 2',
 }
 const descriptions: Record<Profile, string> = {
   Session: 'Latest trading session',
   Visible: 'Candles in the current view',
+  Rectangle: 'Only the time and price area inside your box is counted',
   Fixed: 'Pick two candles, then drag either edge',
   Previous: 'Previous available trading session',
 }
@@ -231,10 +236,21 @@ function QuickStudies({
   const [expanded, expand] = useState(false)
   const [target, edit] = useState<EditTarget | null>(null)
   const [picking, pick] = useState(false)
+  const [drawing, draw] = useState(false)
   const [failure, warn] = useState(false)
   const enabled = active.lines.filter((l) => l.enabled)
   const on = active.range !== 'Off' || enabled.length > 0
   const kind = scope === 'Spot' ? 'TPO' : 'volume profile'
+  const previousRange = useRef(active.range)
+  const [notice, notify] = useState('')
+  useEffect(() => {
+    if (previousRange.current === active.range) return
+    previousRange.current = active.range
+    const label = scope === 'Spot' ? 'TPO' : 'Volume profile'
+    notify(label + ' \u00b7 ' + (active.range === 'Off' ? 'Off' : active.range))
+    const timer = window.setTimeout(() => notify(''), 2000)
+    return () => window.clearTimeout(timer)
+  }, [active.range, scope])
   const openEditor = (t: EditTarget) => {
     expand(false)
     edit(t)
@@ -247,6 +263,7 @@ function QuickStudies({
       warn(true)
     }
     expand(false)
+    draw(false)
     pick(false)
   }
   useEffect(() => {
@@ -283,7 +300,7 @@ function QuickStudies({
         <button
           type="button"
           className="study-open"
-          title="Indicators"
+          title={active.range === 'Off' ? 'Indicators' : active.range + ' ' + kind}
           aria-label={'Indicators · ' + scope}
           data-active={on}
           aria-expanded={expanded}
@@ -328,14 +345,17 @@ function QuickStudies({
                 </Shortcut>
               ))}
               <i />
-              {(['Session', 'Visible', 'Fixed', 'Previous'] as const).map((r) => (
+              {(['Session', 'Visible', 'Fixed', 'Previous', 'Rectangle'] as const).map((r) => (
                 <Shortcut
                   key={r}
                   name={r + ' ' + kind}
                   on={active.range === r}
                   edit={() => openEditor(r)}
                   action={() => {
-                    if (r === 'Fixed' && active.range !== 'Fixed') {
+                    if (r === 'Rectangle' && active.range !== 'Rectangle') {
+                      expand(false)
+                      draw(true)
+                    } else if (r === 'Fixed' && active.range !== 'Fixed') {
                       expand(false)
                       pick(true)
                     } else apply(withRange(active, active.range === r ? 'Off' : r))
@@ -360,12 +380,26 @@ function QuickStudies({
           </>
         )}
       </div>
+      {notice && !drawing && !expanded && !picking && target === null && (
+        <span className="fx-notice" role="status">
+          {notice}
+        </span>
+      )}
       {failure && (
         <span className="fx-error" role="alert">
           Could not save indicators
         </span>
       )}
-      {!picking && target === null && active.range === 'Fixed' && (
+      {!picking && target === null && (drawing || (active.range === 'Rectangle' && active.box)) && (
+        <BoxControl
+          key={drawing ? 'new' : 'saved'}
+          layer={layer}
+          box={drawing ? undefined : (active.box ?? undefined)}
+          cancel={() => draw(false)}
+          finish={(box) => apply({ ...withRange(active, 'Rectangle'), box })}
+        />
+      )}
+      {!drawing && !picking && target === null && active.range === 'Fixed' && (
         <FixedHandles key={active.from + active.to} layer={layer} active={active} scope={scope} />
       )}
       {picking && (
@@ -530,6 +564,194 @@ function FixedHandles({
   )
 }
 
+function BoxControl({
+  layer,
+  box,
+  finish,
+  cancel,
+}: {
+  layer: StudyLayer
+  box?: PriceBox
+  finish: (box: PriceBox) => void
+  cancel: () => void
+}) {
+  const root = useRef<HTMLDivElement>(null)
+  const [first, setFirst] = useState<BoxPoint>()
+  const [hint, warn] = useState('')
+  const [dragging, drag] = useState(false)
+  const press = useRef<{
+    id: number
+    x: number
+    y: number
+    origin: BoxPoint
+    opposite?: BoxPoint
+  } | null>(null)
+  const latest = useRef(cancel)
+  latest.current = cancel
+  useEffect(() => {
+    const el = root.current!
+    if (box) {
+      const corners = el.querySelectorAll('button')
+      layer.onBox = (coords) => {
+        corners.forEach((btn, i) => {
+          const [x, y] = coords?.slice(i * 2, i * 2 + 2) ?? [-1, -1]
+          const visible = coords && x >= 0 && y >= 0 && x <= coords[4] && y <= coords[5]
+          const pos = Math.round(x) + 'px ' + Math.round(y) + 'px'
+          if (btn.style.translate !== pos) btn.style.translate = pos
+          btn.style.visibility = visible ? 'visible' : 'hidden'
+        })
+      }
+      layer.refreshHandles()
+    }
+    function abandon() {
+      press.current = null
+      drag(false)
+      layer.previewBox()
+      if (!box) latest.current()
+    }
+    function key(e: KeyboardEvent) {
+      if (box && !press.current) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        abandon()
+      }
+    }
+    window.addEventListener('keydown', key, true)
+    window.addEventListener('blur', abandon)
+    return () => {
+      window.removeEventListener('keydown', key, true)
+      window.removeEventListener('blur', abandon)
+      if (box) layer.onBox = undefined
+      layer.previewBox()
+    }
+  }, [box, layer])
+  function point(e: React.PointerEvent, clamp = false) {
+    const el = root.current!,
+      r = el.getBoundingClientRect()
+    return layer.boxPoint(
+      ((e.clientX - r.left) * el.clientWidth) / r.width,
+      ((e.clientY - r.top) * el.clientHeight) / r.height,
+      clamp
+    )
+  }
+  function start(e: React.PointerEvent, opposite?: BoxPoint) {
+    if (press.current || !e.isPrimary || e.button !== 0) return
+    e.stopPropagation()
+    e.preventDefault()
+    const origin = point(e, !!box)
+    if (!origin) {
+      warn('Choose a point inside the chart')
+      return
+    }
+    warn('')
+    root.current!.setPointerCapture(e.pointerId)
+    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, origin, opposite }
+    drag(true)
+  }
+  function update(e: React.PointerEvent, done = false) {
+    const d = press.current
+    if (d && e.pointerId !== d.id) return
+    const end = point(e, !!d)
+    if (!end) return
+    const moved = d && Math.hypot(d.x - e.clientX, d.y - e.clientY) >= 5
+    const anchor = d?.opposite ?? first ?? (moved ? d?.origin : undefined)
+    if (done) {
+      press.current = null
+      drag(false)
+      if (!d || (!moved && box)) return layer.previewBox()
+      if (!anchor) {
+        setFirst(end)
+        return
+      }
+    }
+    if (!anchor) return
+    const next = makeBox(anchor, end)
+    if (next.high <= next.low) {
+      if (done) {
+        layer.previewBox()
+        warn('Choose two different prices')
+      }
+      return
+    }
+    if (done) {
+      layer.previewBox()
+      finish(next)
+    } else layer.previewBox(next)
+  }
+  function abort(e: React.PointerEvent) {
+    if (press.current?.id !== e.pointerId) return
+    press.current = null
+    drag(false)
+    layer.previewBox()
+  }
+  return (
+    <div
+      ref={root}
+      className={box ? 'study-edges box-edges' : 'study-picker'}
+      data-desk-modal={!box || dragging ? '' : undefined}
+      onPointerDown={(e) => {
+        if (!box && e.target === root.current) start(e)
+      }}
+      onPointerMove={(e) => {
+        if (press.current || (!box && first && e.target === root.current)) update(e)
+      }}
+      onPointerUp={(e) => {
+        if (press.current?.id === e.pointerId) update(e, true)
+      }}
+      onPointerCancel={abort}
+      onLostPointerCapture={abort}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {box ? (
+        <>
+          {[true, false].map((left) => (
+            <button
+              type="button"
+              key={String(left)}
+              aria-label={left ? 'Drag upper left corner' : 'Drag lower right corner'}
+              onPointerDown={(e) =>
+                start(e, {
+                  time: istTime(left ? box.to : box.from),
+                  price: left ? box.low : box.high,
+                })
+              }
+            >
+              <span />
+            </button>
+          ))}
+        </>
+      ) : (
+        <div className="study-prompt">
+          <span role="status">
+            {hint || (first ? 'Tap opposite corner' : 'Drag a box or tap two corners')}
+            {first && (
+              <small>
+                {wallMinute(first.time).slice(11)} · {first.price.toFixed(2)}
+              </small>
+            )}
+          </span>
+          {first && (
+            <button
+              type="button"
+              onClick={() => {
+                layer.previewBox()
+                warn('')
+                setFirst(undefined)
+              }}
+            >
+              Undo
+            </button>
+          )}
+          <button type="button" onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function RangePicker({
   layer,
   finish,
@@ -681,6 +903,11 @@ function Editor({
       error('Use a whole period from 2 to 500.')
       return
     }
+    if (value.range === 'Rectangle' && !value.box) {
+      select(3)
+      error('Draw a rectangle first.')
+      return
+    }
     if (value.range === 'Fixed' && !(istTime(value.from) <= istTime(value.to))) {
       pick(false)
       select(3)
@@ -700,6 +927,10 @@ function Editor({
       error('Browser storage unavailable. Enable storage to save.')
     }
   }
+  if (picking && v.range === 'Rectangle')
+    return (
+      <BoxControl layer={layer} cancel={() => pick(false)} finish={(box) => save({ ...v, box })} />
+    )
   if (picking)
     return (
       <RangePicker
@@ -862,6 +1093,20 @@ function Editor({
                   ? 'TPO counts bars touching each price row.'
                   : 'Volume at price is estimated from candles.'}
               </p>
+              {v.range === 'Rectangle' && (
+                <>
+                  <button type="button" className="study-pick-action" onClick={() => pick(true)}>
+                    Draw rectangle on chart
+                  </button>
+                  {v.box && (
+                    <p>
+                      {v.box.from.replace('T', ' ')} to {v.box.to.replace('T', ' ')} IST
+                      <br />
+                      {v.box.low.toFixed(2)} to {v.box.high.toFixed(2)}
+                    </p>
+                  )}
+                </>
+              )}
               {v.range === 'Fixed' && (
                 <>
                   <button type="button" className="study-pick-action" onClick={() => pick(true)}>
